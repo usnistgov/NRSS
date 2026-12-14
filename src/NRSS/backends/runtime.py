@@ -44,11 +44,6 @@ class BackendRuntime(ABC):
         return None
 
 def get_backend_runtime(backend_name: str) -> BackendRuntime:
-    if backend_name == "cyrsoxs":
-        from .cyrsoxs import CyrsoxsBackendRuntime
-
-        return CyrsoxsBackendRuntime()
-
     if backend_name == "cupy-rsoxs":
         from .cupy_rsoxs import CupyRsoxsBackendRuntime
 

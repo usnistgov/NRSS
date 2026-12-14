@@ -767,7 +767,7 @@ def test_bragg_3d_lattice_pybind(case_id: str, nrss_path: ComputationPath):
     _run_case_subprocess(case_id, nrss_path)
 
 
-@pytest.mark.path_subset("cupy_tensor_coeff", "cupy_direct_polarization")
+@pytest.mark.path_subset("cupy_tensor_coeff")
 @pytest.mark.gpu
 @pytest.mark.physics_validation
 def test_bragg_off_axis_registration(nrss_path: ComputationPath):
@@ -787,7 +787,7 @@ def test_bragg_off_axis_registration(nrss_path: ComputationPath):
         assert abs(m["dark"]) < 2.e-6, m
 
 
-@pytest.mark.path_subset("cupy_tensor_coeff", "cupy_direct_polarization")
+@pytest.mark.path_subset("cupy_tensor_coeff")
 @pytest.mark.gpu
 @pytest.mark.physics_validation
 @pytest.mark.parametrize("explicit_z", (256, 1024))

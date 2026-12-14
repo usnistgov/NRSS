@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import os
+
+from NRSS.backends.registry import warn_redirect
 
 
 @dataclass(frozen=True)
@@ -19,17 +21,6 @@ class ComputationPath:
 
 PEER_PATHS: tuple[ComputationPath, ...] = (
     ComputationPath(
-        id="legacy_cyrsoxs",
-        backend="cyrsoxs",
-        backend_options={},
-        category="legacy",
-        supports_cli=True,
-        supports_reference_parity=True,
-        resident_mode=None,
-        field_namespace="numpy",
-        ownership_policy=None,
-    ),
-    ComputationPath(
         id="cupy_tensor_coeff",
         backend="cupy-rsoxs",
         backend_options={"execution_path": "tensor_coeff"},
@@ -40,17 +31,7 @@ PEER_PATHS: tuple[ComputationPath, ...] = (
         field_namespace="cupy",
         ownership_policy="borrow",
     ),
-    ComputationPath(
-        id="cupy_direct_polarization",
-        backend="cupy-rsoxs",
-        backend_options={"execution_path": "direct_polarization"},
-        category="cupy",
-        supports_cli=False,
-        supports_reference_parity=True,
-        resident_mode="device",
-        field_namespace="cupy",
-        ownership_policy="borrow",
-    ),
+
 )
 
 PATHS_BY_ID = {path.id: path for path in PEER_PATHS}
@@ -60,14 +41,16 @@ SPEED_VARIANTS = ("compact_c2c", "compact_r2c")
 
 
 def get_computation_path(path_id: str) -> ComputationPath:
+    if path_id in {"legacy_cyrsoxs", "cupy_direct_polarization"}:
+        warn_redirect("test path", repr(path_id), "'cupy_tensor_coeff'")
+        path_id = "cupy_tensor_coeff"
     try:
         path = PATHS_BY_ID[path_id]
     except KeyError as exc:
         known = ", ".join(PATHS_BY_ID)
         raise ValueError(f"Unknown NRSS computation path {path_id!r}. Known paths: {known}.") from exc
-    variant = os.environ.get(SPEED_VARIANT_ENV)
-    if path.id == "cupy_tensor_coeff" and variant:
-        return replace(path, backend_options={**path.backend_options, "energy_basis_mode": variant})
+    if os.environ.get(SPEED_VARIANT_ENV) == "compact_c2c":
+        warn_redirect("test speed variant", "'compact_c2c'", "'compact_r2c'")
     return path
 
 

@@ -5,6 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "NRSS"
 description = "NIST RSoXS Simulation Suite"
+requires-python = ">=3.11"
 readme = "README.md"
 license = {file = "LICENSE"}
 authors = [
@@ -20,17 +21,23 @@ classifiers = [
     "Programming Language :: Python :: 3",
 ]
 dependencies = [
-    "cupy-cuda12x",
+    "cupy-cuda13x>=14.0.1",
     "h5py",
     "matplotlib",
     "numpy",
     "pandas",
     "PyHyperScattering>=0.1.7",
+    "six",
     "scikit-image",
     "scipy",
     "tqdm",
+    "xarray",
 ]
 dynamic = ["version"]
+
+[dependency-groups]
+dev = ["pytest"]
+docs = ["sphinx>=8.2,<10", "pydata-sphinx-theme==0.20.0", "sphinx-design==0.7.0"]
 
 [project.urls]
 Homepage = "https://github.com/usnistgov/NRSS/"

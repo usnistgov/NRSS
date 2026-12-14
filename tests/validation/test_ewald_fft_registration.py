@@ -5,7 +5,7 @@ import pytest
 from tests.validation.lib.ewald_registration import detector_run, intensity
 
 
-@pytest.mark.path_subset("cupy_tensor_coeff", "cupy_direct_polarization")
+@pytest.mark.path_subset("cupy_tensor_coeff")
 @pytest.mark.physics_validation
 @pytest.mark.gpu
 @pytest.mark.parametrize("shape", [(1,9,10), (2,9,10), (8,9,10)])

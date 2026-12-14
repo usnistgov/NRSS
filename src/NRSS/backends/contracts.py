@@ -69,35 +69,23 @@ _BACKEND_ARRAY_CONTRACTS = {
         "runtime_namespace": "cupy",
         "runtime_device": "gpu",
         "default_dtype": "float32",
-        "supported_dtypes": ("float32", "float16"),
-        "default_execution_path": "direct_polarization",
-        "supported_execution_paths": (
-            "tensor_coeff",
-            "direct_polarization",
-        ),
+        "supported_dtypes": ("float32",),
+        "default_execution_path": "tensor_coeff",
+        "supported_execution_paths": ("tensor_coeff",),
         "default_mixed_precision_mode": None,
-        "supported_mixed_precision_modes": (
-            None,
-            "reduced_morphology_bit_depth",
-        ),
+        "supported_mixed_precision_modes": (None,),
         "default_z_collapse_mode": None,
-        "supported_z_collapse_modes": (
-            None,
-            "mean",
-        ),
-        "default_kernel_preload_stage": "off",
+        "supported_z_collapse_modes": (None,),
+        "default_kernel_preload_stage": "a1",
         "supported_kernel_preload_stages": (
             "off",
             "a1",
             "a2",
         ),
-        "default_igor_shift_backend": "nvrtc",
+        "default_igor_shift_backend": "nvcc",
         "default_direct_polarization_backend": "nvrtc",
         "default_direct_isotropic_mode": None,
-        "supported_direct_isotropic_modes": (
-            None,
-            "cached_base",
-        ),
+        "supported_direct_isotropic_modes": (None,),
         "default_energy_progress_bar": True,
         "default_result_residency": "host",
         "default_result_chunk_size": 1,
@@ -405,15 +393,15 @@ def normalize_backend_options(
     backend_name: str,
     backend_options: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    from .registry import warn_redirect
+
     spec = _backend_contract_spec(backend_name)
     options = {} if backend_options is None else dict(backend_options)
 
     if backend_name == "cupy-rsoxs" and "dtype" in options:
         raise BackendOptionError(
             "Backend 'cupy-rsoxs' does not expose a generic dtype option. "
-            "Remove backend_options['dtype']; for the approved reduced-precision "
-            "path use backend_options={'mixed_precision_mode': "
-            "'reduced_morphology_bit_depth'}."
+            "Remove backend_options['dtype'] to use float32."
         )
 
     unknown = sorted(set(options) - set(spec["supported_backend_options"]))
@@ -441,8 +429,13 @@ def normalize_backend_options(
             "default": spec["default_execution_path"],
             "tensor": "tensor_coeff",
             "direct": "direct_polarization",
+            "cupy_tensor_coeff": "tensor_coeff",
+            "cupy_direct_polarization": "direct_polarization",
         }
         execution_path = aliases.get(execution_path, execution_path)
+        if execution_path == "direct_polarization":
+            warn_redirect("execution_path", repr(execution_path), "'tensor_coeff'")
+            execution_path = "tensor_coeff"
         if execution_path not in spec["supported_execution_paths"]:
             raise BackendOptionError(
                 f"Backend {backend_name!r} does not support execution_path {execution_path!r}. "
@@ -456,7 +449,9 @@ def normalize_backend_options(
             raise BackendOptionError(
                 "energy_basis_mode must be None, 'auto', 'compact_c2c', 'compact_r2c', or 'direct_r2c'."
             )
-        normalized_options["energy_basis_mode"] = mode
+        if mode not in ("auto", "compact_r2c"):
+            warn_redirect("energy_basis_mode", repr(mode), "'compact_r2c'")
+        normalized_options["energy_basis_mode"] = "compact_r2c"
     if "virtual_z_pad_to" in options:
         depth = options["virtual_z_pad_to"]
         if isinstance(depth, (bool, np.bool_)) or not isinstance(depth, (int, np.integer)) or depth < 1:
@@ -482,6 +477,9 @@ def normalize_backend_options(
         mixed_precision_mode = normalize_mixed_precision_mode_name(
             options.get("mixed_precision_mode", spec["default_mixed_precision_mode"])
         )
+        if mixed_precision_mode == "reduced_morphology_bit_depth":
+            warn_redirect("mixed_precision_mode", repr(mixed_precision_mode), "None")
+            mixed_precision_mode = None
         if mixed_precision_mode not in spec["supported_mixed_precision_modes"]:
             supported_modes = tuple(
                 "None" if mode is None else mode
@@ -496,6 +494,9 @@ def normalize_backend_options(
         z_collapse_mode = normalize_z_collapse_mode_name(
             options.get("z_collapse_mode", spec.get("default_z_collapse_mode"))
         )
+        if z_collapse_mode == "mean":
+            warn_redirect("z_collapse_mode", repr(z_collapse_mode), "None")
+            z_collapse_mode = None
         if z_collapse_mode not in spec.get("supported_z_collapse_modes", (None,)):
             supported_modes = tuple(
                 "None" if mode is None else mode
@@ -506,16 +507,6 @@ def normalize_backend_options(
                 f"{z_collapse_mode!r}. Supported modes: {', '.join(supported_modes)}."
             )
         normalized_options["z_collapse_mode"] = z_collapse_mode
-
-    if (
-        backend_name == "cupy-rsoxs"
-        and normalized_options.get("z_collapse_mode") is not None
-        and normalized_options.get("mixed_precision_mode") is not None
-    ):
-        raise BackendOptionError(
-            "Backend 'cupy-rsoxs' does not yet support combining z_collapse_mode "
-            "with mixed_precision_mode. Disable one of those expert options."
-        )
 
     if "kernel_preload_stage" in spec["supported_backend_options"]:
         default_kernel_preload_stage = spec.get("default_kernel_preload_stage", "off")
@@ -556,6 +547,9 @@ def normalize_backend_options(
         direct_isotropic_mode = normalize_direct_isotropic_mode_name(
             options.get("direct_isotropic_mode", spec.get("default_direct_isotropic_mode"))
         )
+        if direct_isotropic_mode == "cached_base":
+            warn_redirect("direct_isotropic_mode", repr(direct_isotropic_mode), "None")
+            direct_isotropic_mode = None
         if direct_isotropic_mode not in spec.get("supported_direct_isotropic_modes", (None,)):
             supported_modes = tuple(
                 "None" if mode is None else mode

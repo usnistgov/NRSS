@@ -4,12 +4,38 @@ from dataclasses import dataclass
 from functools import lru_cache
 import importlib.util
 import os
+import warnings
 
 from .contracts import resolve_backend_array_contract
 
 
-KNOWN_BACKEND_ORDER = ("cupy-rsoxs", "cyrsoxs")
-DEFAULT_BACKEND_ORDER = ("cupy-rsoxs", "cyrsoxs")
+KNOWN_BACKEND_ORDER = ("cupy-rsoxs",)
+DEFAULT_BACKEND_ORDER = KNOWN_BACKEND_ORDER
+_LEGACY_BACKEND_NAMES = {
+    "cyrsoxs", "legacy-cyrsoxs", "cupy-tensor-coeff", "cupy-direct-polarization",
+}
+
+
+@lru_cache(maxsize=None)
+def warn_redirect(option: str, requested: str, effective: str) -> None:
+    warnings.warn(
+        f"NRSS {option}={requested} is deprecated. Use {effective}. "
+        "The CuPy compact R2C solver uses full-depth float32 fields.",
+        FutureWarning,
+        stacklevel=3,
+    )
+
+
+def requested_backend_name(preferred: str | None) -> str | None:
+    return preferred if preferred is not None else os.environ.get("NRSS_BACKEND")
+
+
+def _canonical_backend_name(name: str) -> str:
+    candidate = name.strip().lower().replace("_", "-")
+    if candidate in _LEGACY_BACKEND_NAMES:
+        warn_redirect("backend", repr(candidate), "'cupy-rsoxs'")
+        return "cupy-rsoxs"
+    return candidate
 
 
 class BackendSelectionError(RuntimeError):
@@ -52,47 +78,6 @@ def _find_import_target(*candidates: str) -> str | None:
         except (ImportError, ValueError, AttributeError):
             continue
     return None
-
-
-def _detect_cyrsoxs() -> BackendInfo:
-    contract = resolve_backend_array_contract("cyrsoxs")
-    import_target = _find_import_target("CyRSoXS")
-    if import_target is None:
-        return BackendInfo(
-            name="cyrsoxs",
-            available=False,
-            implemented=True,
-            import_target=None,
-            reason="CyRSoXS Python bindings are not importable.",
-            supports_cli=True,
-            supports_reference_parity=True,
-            supports_device_input=False,
-            supports_backend_native_output=False,
-            default_resident_mode=contract["default_resident_mode"],
-            supported_resident_modes=contract["supported_resident_modes"],
-            default_dtype=contract["default_dtype"],
-            supported_dtypes=contract["supported_dtypes"],
-            supported_backend_options=contract["supported_backend_options"],
-            description="Legacy CyRSoXS backend accessed through Python bindings.",
-        )
-
-    return BackendInfo(
-        name="cyrsoxs",
-        available=True,
-        implemented=True,
-        import_target=import_target,
-        reason=None,
-        supports_cli=True,
-        supports_reference_parity=True,
-        supports_device_input=False,
-        supports_backend_native_output=False,
-        default_resident_mode=contract["default_resident_mode"],
-        supported_resident_modes=contract["supported_resident_modes"],
-        default_dtype=contract["default_dtype"],
-        supported_dtypes=contract["supported_dtypes"],
-        supported_backend_options=contract["supported_backend_options"],
-        description="Legacy CyRSoXS backend accessed through Python bindings.",
-    )
 
 
 def _detect_cupy_rsoxs() -> BackendInfo:
@@ -158,9 +143,7 @@ def _detect_cupy_rsoxs() -> BackendInfo:
 
 @lru_cache(maxsize=None)
 def get_backend_info(name: str) -> BackendInfo:
-    if name == "cyrsoxs":
-        return _detect_cyrsoxs()
-    if name == "cupy-rsoxs":
+    if _canonical_backend_name(name) == "cupy-rsoxs":
         return _detect_cupy_rsoxs()
     raise UnknownBackendError(
         f"Unknown NRSS backend {name!r}. Known backends: {', '.join(KNOWN_BACKEND_ORDER)}."
@@ -188,13 +171,10 @@ def format_backend_availability() -> str:
 
 
 def resolve_backend_name(preferred: str | None = None) -> str:
-    if preferred is None:
-        env_backend = os.environ.get("NRSS_BACKEND")
-        if env_backend is not None and env_backend.strip():
-            preferred = env_backend.strip()
+    preferred = requested_backend_name(preferred)
 
     if preferred is not None and preferred.strip():
-        candidate = preferred.strip()
+        candidate = _canonical_backend_name(preferred)
         if candidate == "default":
             preferred = None
         else:

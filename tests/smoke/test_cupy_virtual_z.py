@@ -60,8 +60,6 @@ def test_virtual_pad_material_validates_registration_and_optics_when_bound(targe
 @pytest.mark.parametrize(("options", "message"), [
     ({"virtual_z_pad_to": 2}, "at least the occupied"),
     ({"virtual_z_pad_to": 7, "virtual_z_method": "residues"}, "multiple of the occupied"),
-    ({"virtual_z_pad_to": 6, "execution_path": "direct_polarization"}, "compact tensor"),
-    ({"virtual_z_pad_to": 6, "z_collapse_mode": "mean"}, "full-depth"),
 ])
 def test_virtual_z_rejects_ineligible_geometry(options, message):
     morph = Morphology(

@@ -62,12 +62,16 @@ def test_projection_accepts_endpoint_hits_and_masks_unsupported_samples():
 @pytest.mark.parametrize("shape", [(1, 7, 8), (6, 7, 8)])
 def test_replacement_averages_neighbor_amplitudes_only_at_dc(shape):
     rng = np.random.default_rng(905)
-    spectrum = (rng.normal(size=shape) + 1j*rng.normal(size=shape)).astype(np.complex64)
+    from NRSS.backends._cupy_energy_basis import _repair_r2c_dc
+
+    image = rng.normal(size=shape).astype(np.float32)
+    full = np.fft.fftn(image)
+    spectrum = np.fft.rfftn(image)
     expected = spectrum.copy()
     indices = [(0,0,1),(0,0,-1),(0,1,0),(0,-1,0)]
     if shape[0] > 1:
         indices += [(1,0,0),(-1,0,0)]
-    expected[0,0,0] = np.mean([spectrum[i] for i in indices], dtype=np.complex128)
-    CupyRsoxsBackendRuntime()._replace_dc_component(spectrum)
+    expected[0,0,0] = np.mean([full[i] for i in indices], dtype=np.complex128)
+    _repair_r2c_dc(spectrum, shape)
     np.testing.assert_allclose(spectrum[0,0,0], expected[0,0,0], rtol=2e-6, atol=2e-7)
     np.testing.assert_array_equal(spectrum.ravel()[1:], expected.ravel()[1:])

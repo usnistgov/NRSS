@@ -11,6 +11,50 @@ import numpy as np
 XYZ_ENERGY_TILE_KEY = "_private_xyz_energy_tile"
 
 
+def _reclaim_workspace(cp):
+    cp.cuda.get_current_stream().synchronize()
+    cp.fft.config.clear_plan_cache()
+    cp.get_default_memory_pool().free_all_blocks()
+
+
+def _try_basis(build_basis, energies, cp):
+    try:
+        return build_basis(energies)
+    except cp.cuda.memory.OutOfMemoryError:
+        # Return through a fresh frame so the failed allocation traceback can
+        # release the buffers before the pool is trimmed.
+        return None
+
+
+def _project_smaller_basis_tiles(
+    runtime, morphology, cp, ndimage, recorder, energies, build_basis, projection_demand, shape,
+):
+    start = 0
+    width = max(1, len(energies) // 2)
+    while start < len(energies):
+        tile = energies[start:start + width]
+        basis = _try_basis(build_basis, tile, cp)
+        if basis is None:
+            _reclaim_workspace(cp)
+            if width == 1:
+                free_bytes, _ = cp.cuda.runtime.memGetInfo()
+                field_bytes = math.prod(shape) * np.dtype(np.float32).itemsize
+                raise RuntimeError(
+                    f"Compact R2C for ZYX shape {shape} exceeded available GPU memory with one energy. "
+                    f"One real working field needs {field_bytes / 2**20:.0f} MiB "
+                    f"and CUDA reports {free_bytes / 2**20:.0f} MiB free. "
+                    "Reduce the morphology size or free GPU memory."
+                )
+            width = max(1, width // 2)
+            continue
+        for index, energy in enumerate(tile):
+            yield runtime._run_energy_from_basis(
+                morphology, basis, "compact_r2c", index, energy, cp, ndimage, recorder, projection_demand,
+            )
+        del basis
+        start += len(tile)
+
+
 def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_xarray):
     recorder = runtime._segment_recorder(morphology, cp)
     morphology._backend_timings = {}
@@ -43,7 +87,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
     window = None
     energy_basis = None
     tiled_energies = None
-    basis_mode, basis_fallback = runtime._energy_basis_selection(morphology)
+    basis_mode = "compact_r2c"
     virtual_shape = runtime._virtual_padding_shape(morphology)
     padding_attrs = runtime._virtual_padding_metadata(morphology, virtual_shape)
     if q_max is not None:
@@ -68,12 +112,11 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
                 )
                 radial_window = RadialQWindow.plan(reduction_plan, q_max, cp)
                 reduction_plan = replace(reduction_plan, source_q_count=radial_window.source_q_count)
-        if basis_mode == "compact_r2c":
-            from ._cupy_q_window import ProjectionDemand
+        from ._cupy_q_window import ProjectionDemand
 
-            projection_demand = ProjectionDemand.plan(
-                runtime, morphology, logical_shape[1:], detector_window, reduction_plan,
-            )
+        projection_demand = ProjectionDemand.plan(
+            runtime, morphology, logical_shape[1:], detector_window, reduction_plan,
+        )
     virtual_options = {"shape_override": virtual_shape, "recorder": recorder} if padding_attrs else {}
     if projection_demand is not None and projection_demand.source.shape != projection_demand.logical_shape:
         virtual_options["pixel_region"] = projection_demand.source
@@ -88,68 +131,49 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         virtual_options["xyz_plan"] = xyz_plan
     result_data = None
     try:
-        if basis_mode is None and runtime._kernel_preload_stage(morphology) == "a2":
-            recorder.measure(
-                "A2",
-                lambda: runtime._preload_active_rawkernels(morphology, cp, stage="a2"),
-            )
         window = recorder.measure(
             "C",
             lambda: runtime._window_tensor(
                 morphology,
                 cp,
                 shape_override=virtual_shape or runtime._segment_c_shape_override(morphology),
-                separable=basis_mode == "compact_r2c",
+                separable=True,
                 lateral_only=virtual_shape is not None,
             ),
         )
-        if basis_mode is not None:
-            from ._cupy_energy_basis import build_energy_basis
+        from ._cupy_energy_basis import build_energy_basis
 
-            try:
-                energy_basis = recorder.measure(
-                    "basis_build",
-                    lambda: build_energy_basis(
-                        runtime, morphology, cp, runtime_materials, energies, window, basis_mode, recorder.execution,
-                        **virtual_options,
-                    ),
-                )
-            except cp.cuda.memory.OutOfMemoryError as exc:
-                if virtual_shape is not None:
-                    if basis_mode == "compact_r2c" and "virtual_3d_pad_to" in morphology.backend_options:
-                        message = f"Virtual XYZ padding to {virtual_shape} exceeded available GPU memory."
-                    else:
-                        message = f"Virtual z padding to {virtual_shape[0]} planes exceeded available GPU memory."
-                    raise RuntimeError(message) from exc
-                if morphology._energy_basis_mode != "auto":
-                    raise
-                basis_fallback = "energy basis allocation exceeded available GPU memory"
-            if basis_fallback is None:
-                if recorder.execution is not None:
-                    recorder.execution.record_basis(energy_basis)
-                runtime_materials = None
-                window = None
-            else:
-                # Return unused workspace to CUDA before allocating the
-                # conventional per-energy fields.
-                cp.cuda.get_current_stream().synchronize()
-                cp.fft.config.clear_plan_cache()
-                cp.get_default_memory_pool().free_all_blocks()
-                if basis_mode == "compact_r2c" and window is not None:
-                    zy, x = window
-                    window = recorder.measure("C", lambda: zy * x)
-                    del zy, x
-                stage = runtime._kernel_preload_stage(morphology)
-                if stage != "off":
-                    recorder.measure("A2", lambda: runtime._preload_active_rawkernels(morphology, cp, stage=stage))
+        def build_basis(tile):
+            basis = recorder.measure(
+                "basis_build",
+                lambda: build_energy_basis(
+                    runtime, morphology, cp, runtime_materials, tile, window, basis_mode, recorder.execution,
+                    **virtual_options,
+                ),
+            )
+            if recorder.execution is not None:
+                recorder.execution.record_basis(basis)
+            return basis
+
+        energy_basis = _try_basis(build_basis, energies, cp)
         if energy_basis is None:
-            projection_demand = None
+            _reclaim_workspace(cp)
+            energy_basis = _try_basis(build_basis, energies, cp)
+        if energy_basis is None:
+            _reclaim_workspace(cp)
+            tiled_energies = _project_smaller_basis_tiles(
+                runtime, morphology, cp, ndimage, recorder, energies, build_basis,
+                projection_demand, runtime._shape_tuple(morphology, virtual_shape),
+            )
+        else:
+            runtime_materials = None
+            window = None
         if projection_demand is not None and reduction_plan is not None:
             reduction_plan = replace(reduction_plan, projection_demand=projection_demand)
         tile_request = morphology._backend_runtime_state.get(
             XYZ_ENERGY_TILE_KEY, xyz_plan.energy_tile if xyz_plan is not None else None,
         )
-        if tile_request is not None:
+        if energy_basis is not None and tile_request is not None:
             from ._cupy_energy_tiles import make_xyz_energy_projector
 
             projector = make_xyz_energy_projector(
@@ -175,18 +199,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         ) as energy_iter:
             for energy_index, energy in energy_iter:
                 with recorder.range("energy"):
-                    if energy_basis is None:
-                        projection = runtime._run_single_energy(
-                            morphology=morphology,
-                            runtime_materials=runtime_materials,
-                            energy=energy,
-                            cp=cp,
-                            ndimage=ndimage,
-                            window=window,
-                            recorder=recorder,
-                            fallback_reason=basis_fallback,
-                        )
-                    elif tiled_energies is not None:
+                    if tiled_energies is not None:
                         projection = next(tiled_energies)
                     else:
                         projection = runtime._run_energy_from_basis(

@@ -13,6 +13,7 @@ if str(SRC_PATH) not in sys.path:
 
 from NRSS.backends import (
     BackendUnavailableError,
+    UnknownBackendError,
     format_backend_availability,
     get_backend_info,
     resolve_backend_name,
@@ -61,7 +62,7 @@ def _explicit_backend_request(config) -> str | None:
         return None
     try:
         return resolve_backend_name(requested)
-    except BackendUnavailableError as exc:
+    except (BackendUnavailableError, UnknownBackendError) as exc:
         raise pytest.UsageError(str(exc)) from exc
 
 
@@ -135,7 +136,7 @@ def _paths_from_subset_marker(marker) -> tuple[ComputationPath, ...]:
                 "pytest.mark.path_subset expects one or more computation-path id strings."
             )
         paths.append(get_computation_path(arg))
-    return tuple(paths)
+    return tuple({path.id: path for path in paths}.values())
 
 
 def _parametrize_nrss_path(metafunc, paths: tuple[ComputationPath, ...]) -> None:

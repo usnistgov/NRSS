@@ -409,85 +409,7 @@ def test_cupy_optimization_harness_isotropic_comparison_retains_cuda_prewarm_met
     assert comparison["cuda_prewarm_applied_mode"] == "before_prepare_inputs"
 
 
-@pytest.mark.backend_agnostic_contract
-@pytest.mark.cyrsoxs_only
-def test_cyrsoxs_timing_harness_parser_accepts_cuda_prewarm_mode():
-    """Ensure the dev cyrsoxs timing harness accepts the CUDA prewarm option surface."""
-    from tests.validation.dev.cyrsoxs_timing.run_cyrsoxs_timing_matrix import build_parser
 
-    args = build_parser().parse_args(["--cuda-prewarm", "before_prepare_inputs"])
-    assert args.cuda_prewarm == "before_prepare_inputs"
-
-
-@pytest.mark.backend_agnostic_contract
-@pytest.mark.cyrsoxs_only
-def test_cyrsoxs_timing_harness_default_case_uses_host_borrow_contract():
-    """Ensure the default cyrsoxs timing case mirrors the host-style cupy dev contract."""
-    from tests.validation.dev.cyrsoxs_timing.run_cyrsoxs_timing_matrix import _timing_cases
-
-    cases = _timing_cases(
-        isotropic_representations=("legacy_zero_array",),
-        cuda_prewarm_mode="off",
-        size_labels=("small",),
-        include_triple_no_rotation=False,
-        include_triple_limited=False,
-        include_full_small_check=False,
-        no_rotation_energy_counts=(),
-        rotation_specs=(),
-        energy_lists=(),
-        worker_warmup_runs=0,
-    )
-
-    assert len(cases) == 1
-    case = cases[0]
-    assert case.label == "core_shell_small_single_no_rotation_host_cyrsoxs"
-    assert case.backend == "cyrsoxs"
-    assert case.resident_mode == "host"
-    assert case.field_namespace == "numpy"
-    assert case.input_policy == "strict"
-    assert case.ownership_policy == "borrow"
-
-
-@pytest.mark.backend_agnostic_contract
-@pytest.mark.cyrsoxs_only
-def test_cyrsoxs_timing_harness_isotropic_comparison_retains_cuda_prewarm_metadata():
-    """Ensure paired cyrsoxs isotropic comparison summaries preserve the prewarm metadata."""
-    from tests.validation.dev.cyrsoxs_timing.run_cyrsoxs_timing_matrix import (
-        _build_isotropic_representation_comparisons,
-    )
-
-    comparisons = _build_isotropic_representation_comparisons(
-        {
-            "core_shell_small_single_no_rotation_host_cyrsoxs_legacy_zero_array": {
-                "label": "core_shell_small_single_no_rotation_host_cyrsoxs_legacy_zero_array",
-                "status": "ok",
-                "resident_mode": "host",
-                "shape_label": "small",
-                "energies_ev": [285.0],
-                "eangle_rotation": [0.0, 0.0, 0.0],
-                "isotropic_representation": "legacy_zero_array",
-                "cuda_prewarm_requested_mode": "before_prepare_inputs",
-                "cuda_prewarm_applied_mode": "before_prepare_inputs",
-                "primary_seconds": 2.0,
-            },
-            "core_shell_small_single_no_rotation_host_cyrsoxs_enum_contract": {
-                "label": "core_shell_small_single_no_rotation_host_cyrsoxs_enum_contract",
-                "status": "ok",
-                "resident_mode": "host",
-                "shape_label": "small",
-                "energies_ev": [285.0],
-                "eangle_rotation": [0.0, 0.0, 0.0],
-                "isotropic_representation": "enum_contract",
-                "cuda_prewarm_requested_mode": "before_prepare_inputs",
-                "cuda_prewarm_applied_mode": "before_prepare_inputs",
-                "primary_seconds": 1.5,
-            },
-        }
-    )
-
-    comparison = comparisons["core_shell_small_single_no_rotation_host_cyrsoxs"]
-    assert comparison["cuda_prewarm_mode"] == "before_prepare_inputs"
-    assert comparison["cuda_prewarm_applied_mode"] == "before_prepare_inputs"
 
 
 @pytest.mark.backend_agnostic_contract
@@ -708,10 +630,9 @@ def test_backend_registry_reports_known_backends():
     infos = available_backends(include_unavailable=True)
     names = {info.name for info in infos}
 
-    assert "cyrsoxs" in names
-    assert "cupy-rsoxs" in names
-    assert "cyrsoxs" in format_backend_availability()
-    assert get_backend_info("cyrsoxs").name == "cyrsoxs"
+    assert names == {"cupy-rsoxs"}
+    assert "cupy-rsoxs" in format_backend_availability()
+    assert get_backend_info("cyrsoxs").name == "cupy-rsoxs"
     assert get_backend_info("cupy-rsoxs").name == "cupy-rsoxs"
     assert get_backend_info("cyrsoxs").default_dtype == "float32"
     assert get_backend_info("cyrsoxs").supported_dtypes == ("float32",)
@@ -733,11 +654,6 @@ def test_unknown_backend_fails_cleanly():
     with pytest.raises(UnknownBackendError, match="Unknown NRSS backend"):
         Morphology(1, create_cy_object=False, backend="definitely-not-a-backend")
 
-
-@pytest.mark.cyrsoxs_only
-def test_cyrsoxs_import_available_for_legacy_backend():
-    """Verify the legacy CyRSoXS backend remains importable when selected."""
-    _import_cyrsoxs_required()
 
 
 @pytest.mark.backend_agnostic_contract
@@ -863,7 +779,7 @@ def test_cupy_backend_array_contract_defaults_to_host_resident_numpy():
     assert contract["device"] == "cpu"
     assert contract["mixed_precision_mode"] is None
     assert contract["z_collapse_mode"] is None
-    assert contract["options"]["execution_path"] == "direct_polarization"
+    assert contract["options"]["execution_path"] == "tensor_coeff"
     assert contract["options"]["mixed_precision_mode"] is None
     assert contract["options"]["z_collapse_mode"] is None
     assert contract["options"]["result_residency"] == "host"
@@ -872,7 +788,7 @@ def test_cupy_backend_array_contract_defaults_to_host_resident_numpy():
     assert contract["options"]["total_chi_wedge_deg"] == 90.0
     assert runtime_contract["namespace"] == "cupy"
     assert runtime_contract["device"] == "gpu"
-    assert runtime_contract["options"]["execution_path"] == "direct_polarization"
+    assert runtime_contract["options"]["execution_path"] == "tensor_coeff"
     assert runtime_contract["options"]["mixed_precision_mode"] is None
     assert runtime_contract["options"]["z_collapse_mode"] is None
     assert runtime_contract["options"]["result_residency"] == "host"
@@ -939,7 +855,7 @@ def test_cupy_backend_rejects_legacy_dtype_option_with_migration_error():
 
 def _expected_cupy_backend_options(
     *,
-    execution_path: str = "direct_polarization",
+    execution_path: str = "tensor_coeff",
     mixed_precision_mode: str | None = None,
     z_collapse_mode: str | None = None,
     direct_isotropic_mode: str | None = None,
@@ -950,11 +866,8 @@ def _expected_cupy_backend_options(
     result_q_grid_mode: str = "intersection",
     total_chi_wedge_deg: float = 90.0,
 ) -> dict[str, str | bool | int | float | None]:
-    kernel_preload_stage = "off"
-    igor_shift_backend = "nvrtc"
-    if execution_path == "direct_polarization":
-        kernel_preload_stage = "a1"
-        igor_shift_backend = "nvcc"
+    kernel_preload_stage = "a1"
+    igor_shift_backend = "nvcc"
 
     return {
         "execution_path": execution_path,
@@ -984,10 +897,10 @@ def test_cupy_backend_accepts_mixed_precision_backend_option():
         create_cy_object=False,
     )
     assert morph.backend_options == _expected_cupy_backend_options(
-        mixed_precision_mode="reduced_morphology_bit_depth",
+        mixed_precision_mode=None,
     )
-    assert morph.backend_array_contract["dtype"] == "float16"
-    assert morph.runtime_compute_contract["dtype"] == "float16"
+    assert morph.backend_array_contract["dtype"] == "float32"
+    assert morph.runtime_compute_contract["dtype"] == "float32"
     assert morph.runtime_compute_contract["runtime_compute_dtype"] == "float32"
 
 
@@ -1015,7 +928,7 @@ def test_cupy_backend_accepts_execution_path_backend_option():
         create_cy_object=False,
     )
     assert morph.backend_options == _expected_cupy_backend_options(
-        execution_path="direct_polarization",
+        execution_path="tensor_coeff",
     )
 
 
@@ -1051,9 +964,9 @@ def test_cupy_backend_accepts_z_collapse_backend_option():
         create_cy_object=False,
     )
     assert morph.backend_options == _expected_cupy_backend_options(
-        z_collapse_mode="mean",
+        z_collapse_mode=None,
     )
-    assert morph.z_collapse_mode == "mean"
+    assert morph.z_collapse_mode is None
 
 
 @pytest.mark.backend_specific
@@ -1070,7 +983,7 @@ def test_cupy_backend_accepts_z_collapse_aliases_and_orthogonal_options():
         create_cy_object=False,
     )
     assert morph.backend_options == _expected_cupy_backend_options(
-        execution_path="direct_polarization",
+        execution_path="tensor_coeff",
     )
 
 
@@ -1623,21 +1536,14 @@ def test_cupy_backend_rejects_unknown_z_collapse_backend_option():
 
 @pytest.mark.backend_specific
 @pytest.mark.cpu
-def test_cupy_backend_rejects_z_collapse_with_mixed_precision_mode():
-    """Ensure z_collapse_mode is mutually exclusive with the half-input mixed-precision path for now."""
-    with pytest.raises(
-        BackendOptionError,
-        match="does not yet support combining z_collapse_mode with mixed_precision_mode",
-    ):
-        Morphology(
-            1,
-            backend="cupy-rsoxs",
-            backend_options={
-                "z_collapse_mode": "mean",
-                "mixed_precision_mode": "reduced_morphology_bit_depth",
-            },
-            create_cy_object=False,
-        )
+def test_cupy_backend_redirects_old_approximation_options_together():
+    morph = Morphology(
+        1, backend="cupy-rsoxs", create_cy_object=False,
+        backend_options={"z_collapse_mode": "mean", "mixed_precision_mode": "reduced_morphology_bit_depth"},
+    )
+    assert morph.z_collapse_mode is None
+    assert morph.mixed_precision_mode is None
+    assert morph.runtime_dtype == "float32"
 
 
 @pytest.mark.gpu
@@ -1833,51 +1739,10 @@ def test_cupy_device_resident_morphology_normalizes_material_arrays_to_cupy():
         _release_cupy_memory()
 
 
-@pytest.mark.backend_specific
-@pytest.mark.cpu
-def test_cupy_mixed_precision_mode_overrides_coerce_and_requires_strict_host_float16_inputs():
-    """Ensure mixed_precision_mode behaves as strict and rejects host inputs that would need coercion."""
-    shape = (1, 4, 4)
-    vfrac_1 = np.ones(shape, dtype=np.float32)
-    vfrac_2 = np.zeros(shape, dtype=np.float32)
-    zeros = np.zeros(shape, dtype=np.float32)
-
-    mat1 = Material(
-        materialID=1,
-        Vfrac=vfrac_1,
-        S=zeros.copy(),
-        theta=zeros.copy(),
-        psi=zeros.copy(),
-        energies=[285.0],
-        opt_constants={285.0: [1e-4, 2e-4, 1e-4, 2e-4]},
-        name="mat1",
-    )
-    mat2 = Material(
-        materialID=2,
-        Vfrac=vfrac_2,
-        S=zeros.copy(),
-        theta=zeros.copy(),
-        psi=zeros.copy(),
-        energies=[285.0],
-        opt_constants={285.0: [0.0, 0.0, 0.0, 0.0]},
-        name="mat2",
-    )
-
-    with pytest.raises(TypeError, match="mixed_precision_mode"):
-        Morphology(
-            2,
-            materials={1: mat1, 2: mat2},
-            PhysSize=5.0,
-            backend="cupy-rsoxs",
-            backend_options={"mixed_precision_mode": "reduced_morphology_bit_depth"},
-            input_policy="coerce",
-            create_cy_object=False,
-        )
-
 
 @pytest.mark.backend_specific
 @pytest.mark.cpu
-def test_cupy_mixed_precision_host_resident_accepts_authoritative_numpy_float16_inputs():
+def test_cupy_mixed_precision_host_resident_promotes_legacy_numpy_float16_inputs():
     """Ensure host-resident mixed_precision_mode accepts strict authoritative NumPy float16 arrays."""
     morph = _build_two_material_isotropic_block_morphology(
         backend="cupy-rsoxs",
@@ -1891,95 +1756,16 @@ def test_cupy_mixed_precision_host_resident_accepts_authoritative_numpy_float16_
         array_dtype=np.float16,
     )
 
-    assert morph.backend_dtype == "float16"
-    assert morph.runtime_dtype == "float16"
+    assert morph.backend_dtype == "float32"
+    assert morph.runtime_dtype == "float32"
     for material in morph.materials.values():
         for field_name in ("Vfrac", "S", "theta", "psi"):
             arr = getattr(material, field_name)
-            assert str(arr.dtype) == "float16"
+            assert str(arr.dtype) == "float32"
             assert inspect_array(arr)["namespace"] == "numpy"
     morph.check_materials(quiet=True)
 
 
-@pytest.mark.backend_specific
-@pytest.mark.cpu
-def test_cupy_mixed_precision_closure_budget_is_voxelwise_abs_1e_3():
-    """Ensure mixed_precision_mode applies the expert-mode voxelwise closure budget."""
-    shape = (1, 2, 2)
-    ones = np.ones(shape, dtype=np.float16)
-    zeros = np.zeros(shape, dtype=np.float16)
-
-    def _build(delta: float) -> Morphology:
-        vfrac_1 = ones.copy()
-        vfrac_2 = zeros.copy()
-        vfrac_2[0, 0, 0] = np.float16(delta)
-        mat1 = Material(
-            materialID=1,
-            Vfrac=vfrac_1,
-            S=zeros.copy(),
-            theta=zeros.copy(),
-            psi=zeros.copy(),
-            energies=[285.0],
-            opt_constants={285.0: [1e-4, 2e-4, 1e-4, 2e-4]},
-            name="mat1",
-        )
-        mat2 = Material(
-            materialID=2,
-            Vfrac=vfrac_2,
-            S=zeros.copy(),
-            theta=zeros.copy(),
-            psi=zeros.copy(),
-            energies=[285.0],
-            opt_constants={285.0: [0.0, 0.0, 0.0, 0.0]},
-            name="mat2",
-        )
-        return Morphology(
-            2,
-            materials={1: mat1, 2: mat2},
-            PhysSize=5.0,
-            backend="cupy-rsoxs",
-            backend_options={"mixed_precision_mode": "reduced_morphology_bit_depth"},
-            input_policy="strict",
-            create_cy_object=False,
-        )
-
-    morph_ok = _build(9.5e-4)
-    morph_ok.check_materials(quiet=True)
-
-    morph_bad = _build(1.5e-3)
-    with pytest.raises(AssertionError, match="voxelwise closure budget"):
-        morph_bad.check_materials(quiet=True)
-
-
-@pytest.mark.gpu
-def test_cupy_mixed_precision_device_resident_accepts_authoritative_cupy_float16_inputs():
-    """Ensure device-resident mixed_precision_mode accepts strict authoritative CuPy float16 arrays."""
-    morph = None
-    try:
-        morph = _build_two_material_isotropic_block_morphology(
-            backend="cupy-rsoxs",
-            backend_options={"mixed_precision_mode": "reduced_morphology_bit_depth"},
-            resident_mode="device",
-            field_namespace="cupy",
-            isotropic_representation="legacy_zero_array",
-            array_dtype=np.float16,
-        )
-
-        assert morph.backend_dtype == "float16"
-        assert morph.runtime_dtype == "float16"
-        for material in morph.materials.values():
-            for field_name in ("Vfrac", "S", "theta", "psi"):
-                arr = getattr(material, field_name)
-                assert str(arr.dtype) == "float16"
-                assert inspect_array(arr)["namespace"] == "cupy"
-        morph.check_materials(quiet=True)
-    finally:
-        if morph is not None:
-            try:
-                morph.release_runtime()
-            except Exception:
-                pass
-        _release_cupy_memory()
 
 
 @pytest.mark.backend_specific
@@ -2065,19 +1851,6 @@ def test_cupy_host_resident_strict_rejects_cupy_authoritative_inputs():
         _release_cupy_memory()
 
 
-@pytest.mark.backend_specific
-@pytest.mark.cpu
-@pytest.mark.cyrsoxs_only
-def test_cyrsoxs_backend_rejects_non_default_dtype_option():
-    """Ensure the legacy cyrsoxs backend rejects unsupported dtype options up front."""
-    with pytest.raises(BackendOptionError, match="does not support dtype"):
-        Morphology(
-            1,
-            backend="cyrsoxs",
-            backend_options={"dtype": "float16"},
-            create_cy_object=False,
-        )
-
 
 @pytest.mark.backend_specific
 @pytest.mark.cpu
@@ -2116,79 +1889,6 @@ def test_morphology_construction_rejects_unrecognized_array_types(nrss_backend):
             create_cy_object=False,
         )
 
-
-@pytest.mark.gpu
-@pytest.mark.cyrsoxs_only
-def test_cyrsoxs_morphology_normalizes_cupy_inputs_to_host_contract():
-    """Ensure CuPy material fields are normalized to the legacy NumPy host contract for cyrsoxs."""
-    cp = _import_cupy_required()
-    try:
-        energies = [285.0]
-        shape = (1, 8, 8)
-        zeros = cp.asfortranarray(cp.zeros(shape, dtype=cp.float64))
-
-        mat1 = Material(
-            materialID=1,
-            Vfrac=cp.asfortranarray(cp.ones(shape, dtype=cp.float64)),
-            S=zeros.copy(),
-            theta=zeros.copy(),
-            psi=zeros.copy(),
-            energies=energies,
-            opt_constants={285.0: [0.0, 0.0, 0.0, 0.0]},
-            name="vacuum_1",
-        )
-        mat2 = Material(
-            materialID=2,
-            Vfrac=cp.asfortranarray(cp.zeros(shape, dtype=cp.float64)),
-            S=zeros.copy(),
-            theta=zeros.copy(),
-            psi=zeros.copy(),
-            energies=energies,
-            opt_constants={285.0: [0.0, 0.0, 0.0, 0.0]},
-            name="vacuum_2",
-        )
-
-        config = {
-            "CaseType": 0,
-            "MorphologyType": 0,
-            "Energies": energies,
-            "EAngleRotation": [0.0, 0.0, 0.0],
-            "RotMask": 1,
-            "WindowingType": 0,
-            "AlgorithmType": 0,
-            "ReferenceFrame": 1,
-            "EwaldsInterpolation": 1,
-        }
-
-        morph = Morphology(
-            2,
-            materials={1: mat1, 2: mat2},
-            PhysSize=5.0,
-            config=config,
-            backend="cyrsoxs",
-            create_cy_object=True,
-        )
-
-        for material in morph.materials.values():
-            for field_name in ("Vfrac", "S", "theta", "psi"):
-                arr = getattr(material, field_name)
-                info = inspect_array(arr)
-                assert info["namespace"] == "numpy"
-                assert str(arr.dtype) == "float32"
-                assert info["c_contiguous"]
-
-        assert any(
-            plan.transfer == "device_to_host"
-            for plan in morph.construction_backend_coercion_report
-            if plan.original_namespace == "cupy"
-        )
-        morph.check_materials(quiet=True)
-        morph.validate_all(quiet=True)
-        assert morph.inputData is not None
-        assert morph.OpticalConstants is not None
-        assert morph.voxelData is not None
-    finally:
-        _release_cupy_memory()
 
 
 @pytest.mark.gpu
@@ -2267,43 +1967,6 @@ def test_cupy_host_resident_runtime_stages_authoritative_numpy_fields_to_device(
                 pass
         _release_cupy_memory()
 
-
-@pytest.mark.gpu
-def test_cupy_mixed_precision_host_runtime_stages_numpy_float16_fields_to_device_without_widening():
-    """Ensure host-resident mixed mode stages authoritative NumPy float16 fields to CuPy float16."""
-    cp = _import_cupy_required()
-    morph = None
-    try:
-        morph = _build_two_material_isotropic_block_morphology(
-            backend="cupy-rsoxs",
-            backend_options={"mixed_precision_mode": "reduced_morphology_bit_depth"},
-            resident_mode="host",
-            field_namespace="numpy",
-            isotropic_representation="legacy_zero_array",
-            array_dtype=np.float16,
-        )
-        result = morph.run(stdout=False, stderr=False, return_xarray=False)
-        cp.cuda.Stream.null.synchronize()
-        assert list(result.to_backend_array().shape) == [1, 16, 16]
-        assert inspect_array(result.to_backend_array())["namespace"] == "numpy"
-        assert morph.last_runtime_staging_report
-        assert all(
-            plan.target_namespace == "cupy" and plan.target_dtype == "float16"
-            for plan in morph.last_runtime_staging_report
-            if plan.original_namespace != "missing"
-        )
-        assert any(
-            plan.transfer == "host_to_device"
-            for plan in morph.last_runtime_staging_report
-            if plan.original_namespace == "numpy"
-        )
-    finally:
-        if morph is not None:
-            try:
-                morph.release_runtime()
-            except Exception:
-                pass
-        _release_cupy_memory()
 
 
 @pytest.mark.gpu
@@ -2573,134 +2236,7 @@ def test_cupy_execution_paths_and_isotropic_representations_match_on_fully_isotr
         )
 
 
-@pytest.mark.gpu
-def test_cupy_direct_polarization_matches_tensor_coeff_on_anisotropic_sphere():
-    """Ensure direct_polarization remains numerically aligned with tensor_coeff on a small anisotropic sphere."""
-    if not _has_visible_gpu():
-        pytest.skip("No visible NVIDIA GPU found for anisotropic execution-path comparison.")
 
-    for eangle_rotation in ([0.0, 0.0, 0.0], [0.0, 5.0, 165.0]):
-        outputs = {}
-        for execution_path in ("tensor_coeff", "direct_polarization"):
-            morph = None
-            try:
-                morph = _build_two_material_sphere_morphology(
-                    energies=[285.0],
-                    eangle_rotation=eangle_rotation,
-                    backend="cupy-rsoxs",
-                    backend_options={"execution_path": execution_path},
-                    resident_mode="host",
-                    input_policy="strict",
-                    ownership_policy="borrow",
-                )
-                outputs[execution_path] = morph.run(
-                    stdout=False,
-                    stderr=False,
-                    return_xarray=True,
-                ).values.copy()
-            finally:
-                if morph is not None:
-                    try:
-                        morph.release_runtime()
-                    except Exception:
-                        pass
-                _release_cupy_memory()
-
-        np.testing.assert_allclose(
-            outputs["direct_polarization"],
-            outputs["tensor_coeff"],
-            rtol=1e-4,
-            atol=5e-2,
-        )
-
-
-@pytest.mark.gpu
-def test_cupy_z_collapse_direct_polarization_matches_tensor_coeff_on_anisotropic_sphere():
-    """Ensure z-collapsed direct_polarization stays aligned with z-collapsed tensor_coeff on a small anisotropic sphere."""
-    if not _has_visible_gpu():
-        pytest.skip("No visible NVIDIA GPU found for anisotropic execution-path comparison.")
-
-    for eangle_rotation in ([0.0, 0.0, 0.0], [0.0, 5.0, 165.0]):
-        outputs = {}
-        for execution_path in ("tensor_coeff", "direct_polarization"):
-            morph = None
-            try:
-                morph = _build_two_material_sphere_morphology(
-                    energies=[285.0],
-                    eangle_rotation=eangle_rotation,
-                    backend="cupy-rsoxs",
-                    backend_options={
-                        "execution_path": execution_path,
-                        "z_collapse_mode": "mean",
-                    },
-                    resident_mode="host",
-                    input_policy="strict",
-                    ownership_policy="borrow",
-                )
-                outputs[execution_path] = morph.run(
-                    stdout=False,
-                    stderr=False,
-                    return_xarray=True,
-                ).values.copy()
-            finally:
-                if morph is not None:
-                    try:
-                        morph.release_runtime()
-                    except Exception:
-                        pass
-                _release_cupy_memory()
-
-        np.testing.assert_allclose(
-            outputs["direct_polarization"],
-            outputs["tensor_coeff"],
-            rtol=1e-4,
-            atol=5e-2,
-        )
-
-
-@pytest.mark.gpu
-def test_cupy_mixed_precision_direct_polarization_matches_tensor_coeff_on_anisotropic_sphere():
-    """Ensure mixed mode preserves execution-path parity on a small anisotropic sphere."""
-    if not _has_visible_gpu():
-        pytest.skip("No visible NVIDIA GPU found for mixed-precision anisotropic execution-path comparison.")
-
-    outputs = {}
-    for execution_path in ("tensor_coeff", "direct_polarization"):
-        morph = None
-        try:
-            morph = _build_two_material_sphere_morphology(
-                energies=[285.0],
-                eangle_rotation=[0.0, 5.0, 165.0],
-                backend="cupy-rsoxs",
-                backend_options={
-                    "execution_path": execution_path,
-                    "mixed_precision_mode": "reduced_morphology_bit_depth",
-                },
-                resident_mode="host",
-                input_policy="coerce",
-                ownership_policy="borrow",
-                field_namespace="numpy",
-                array_dtype=np.float16,
-            )
-            outputs[execution_path] = morph.run(
-                stdout=False,
-                stderr=False,
-                return_xarray=True,
-            ).values.copy()
-        finally:
-            if morph is not None:
-                try:
-                    morph.release_runtime()
-                except Exception:
-                    pass
-            _release_cupy_memory()
-
-    np.testing.assert_allclose(
-        outputs["direct_polarization"],
-        outputs["tensor_coeff"],
-        rtol=3e-3,
-        atol=8e-2,
-    )
 
 
 @pytest.mark.gpu
@@ -3112,160 +2648,10 @@ def test_write_and_read_config_roundtrip(tmp_path: Path):
     assert parsed["EAngleRotation"] == [0.0, 0.0, 0.0]
 
 
-@pytest.mark.cyrsoxs_only
-def test_pybind_morphology_object_lifecycle_smoke():
-    """Exercise pybind object creation/update/validation without full simulation workflow."""
-    # Tiny deterministic morphology to exercise the pybind wiring without launching a full simulation.
-    energies = [285.0]
-    shape = (1, 8, 8)
-    zeros = np.zeros(shape, dtype=np.float32)
-
-    mat1 = Material(
-        materialID=1,
-        Vfrac=np.ones(shape, dtype=np.float32),
-        S=zeros.copy(),
-        theta=zeros.copy(),
-        psi=zeros.copy(),
-        energies=energies,
-        opt_constants={285.0: [0.0, 0.0, 0.0, 0.0]},
-        name="vacuum_1",
-    )
-    mat2 = Material(
-        materialID=2,
-        Vfrac=zeros.copy(),
-        S=zeros.copy(),
-        theta=zeros.copy(),
-        psi=zeros.copy(),
-        energies=energies,
-        opt_constants={285.0: [0.0, 0.0, 0.0, 0.0]},
-        name="vacuum_2",
-    )
-
-    config = {
-        "CaseType": 0,
-        "MorphologyType": 0,
-        "Energies": energies,
-        "EAngleRotation": [0.0, 0.0, 0.0],
-        "RotMask": 1,
-        "WindowingType": 0,
-        "AlgorithmType": 0,
-        "ReferenceFrame": 1,
-        "EwaldsInterpolation": 1,
-    }
-
-    morph = Morphology(
-        2,
-        materials={1: mat1, 2: mat2},
-        PhysSize=5.0,
-        config=config,
-        create_cy_object=True,
-    )
-
-    morph.create_update_cy()
-
-    assert morph.inputData is not None
-    assert morph.OpticalConstants is not None
-    assert morph.voxelData is not None
-    assert morph.inputData.validate()
-    assert morph.OpticalConstants.validate()
-    assert morph.voxelData.validate()
 
 
 @pytest.mark.gpu
-@pytest.mark.cyrsoxs_only
-def test_cyrsoxs_release_runtime_unlocks_mutation_and_rebuilds_pybind_objects():
-    """Ensure release_runtime clears pybind runtime state and permits clean reruns after mutation."""
-    if not _has_visible_gpu():
-        pytest.skip("No visible NVIDIA GPU found for pybind lifecycle reset smoke test.")
-
-    energies = [285.0]
-    shape = (1, 8, 8)
-    zeros = np.zeros(shape, dtype=np.float32)
-
-    mat1 = Material(
-        materialID=1,
-        Vfrac=np.ones(shape, dtype=np.float32),
-        S=zeros.copy(),
-        theta=zeros.copy(),
-        psi=zeros.copy(),
-        energies=energies,
-        opt_constants={285.0: [1e-4, 2e-4, 1e-4, 2e-4]},
-        name="poly",
-    )
-    mat2 = Material(
-        materialID=2,
-        Vfrac=zeros.copy(),
-        S=zeros.copy(),
-        theta=zeros.copy(),
-        psi=zeros.copy(),
-        energies=energies,
-        opt_constants={285.0: [0.0, 0.0, 0.0, 0.0]},
-        name="vacuum",
-    )
-    config = {
-        "CaseType": 0,
-        "MorphologyType": 0,
-        "Energies": energies,
-        "EAngleRotation": [0.0, 0.0, 0.0],
-        "RotMask": 1,
-        "WindowingType": 0,
-        "AlgorithmType": 0,
-        "ReferenceFrame": 1,
-        "EwaldsInterpolation": 1,
-    }
-
-    morph = Morphology(
-        2,
-        materials={1: mat1, 2: mat2},
-        PhysSize=5.0,
-        config=config,
-        backend="cyrsoxs",
-        create_cy_object=True,
-    )
-    try:
-        scattering = morph.run(stdout=False, stderr=False, return_xarray=True)
-
-        assert scattering.shape == (1, 8, 8)
-        assert morph.simulated
-        assert morph._results_locked
-        assert morph.scatteringPattern is not None
-        assert morph.inputData is not None
-        assert morph.OpticalConstants is not None
-        assert morph.voxelData is not None
-
-        with pytest.raises(RuntimeError, match="Cannot mutate Morphology\\.PhysSize"):
-            morph.PhysSize = 6.0
-        with pytest.raises(RuntimeError, match="Cannot mutate Material\\.S"):
-            morph.materials[1].S = np.full(shape, 0.25, dtype=np.float32)
-
-        morph.release_runtime()
-
-        assert not morph.simulated
-        assert not morph._results_locked
-        assert morph.scatteringPattern is None
-        assert morph.inputData is None
-        assert morph.OpticalConstants is None
-        assert morph.voxelData is None
-        assert morph.backend_timings == {}
-
-        morph.PhysSize = 6.0
-        morph.materials[1].S = np.full(shape, 0.25, dtype=np.float32)
-
-        rerun = morph.run(stdout=False, stderr=False, return_xarray=True)
-
-        assert rerun.shape == (1, 8, 8)
-        assert morph.simulated
-        assert morph._results_locked
-        assert morph.scatteringPattern is not None
-        assert morph.inputData is not None
-        assert morph.OpticalConstants is not None
-        assert morph.voxelData is not None
-    finally:
-        morph.release_runtime()
-
-
-@pytest.mark.gpu
-@pytest.mark.path_subset("cupy_tensor_coeff", "cupy_direct_polarization")
+@pytest.mark.path_subset("cupy_tensor_coeff")
 def test_cupy_return_xarray_includes_minimal_reduction_metadata(nrss_path: ComputationPath):
     """Ensure detached CuPy results carry reduction metadata and the detector-grid convention."""
     if not _has_visible_gpu():
@@ -3291,146 +2677,6 @@ def test_cupy_return_xarray_includes_minimal_reduction_metadata(nrss_path: Compu
         _release_cupy_memory()
 
 
-@pytest.mark.gpu
-@pytest.mark.cyrsoxs_only
-def test_cyrsoxs_return_xarray_includes_minimal_reduction_metadata():
-    """Ensure detached legacy cyrsoxs xarray results carry the minimal attrs needed for reduction."""
-    if not _has_visible_gpu():
-        pytest.skip("No visible NVIDIA GPU found for cyrsoxs xarray metadata smoke test.")
-
-    energies = [285.0]
-    shape = (1, 8, 8)
-    zeros = np.zeros(shape, dtype=np.float32)
-
-    mat1 = Material(
-        materialID=1,
-        Vfrac=np.ones(shape, dtype=np.float32),
-        S=zeros.copy(),
-        theta=zeros.copy(),
-        psi=zeros.copy(),
-        energies=energies,
-        opt_constants={285.0: [1e-4, 2e-4, 1e-4, 2e-4]},
-        name="poly",
-    )
-    mat2 = Material(
-        materialID=2,
-        Vfrac=zeros.copy(),
-        S=zeros.copy(),
-        theta=zeros.copy(),
-        psi=zeros.copy(),
-        energies=energies,
-        opt_constants={285.0: [0.0, 0.0, 0.0, 0.0]},
-        name="vacuum",
-    )
-    config = {
-        "CaseType": 0,
-        "MorphologyType": 0,
-        "Energies": energies,
-        "EAngleRotation": [0.0, 0.0, 0.0],
-        "RotMask": 1,
-        "WindowingType": 0,
-        "AlgorithmType": 0,
-        "ReferenceFrame": 1,
-        "EwaldsInterpolation": 1,
-    }
-
-    morph = Morphology(
-        2,
-        materials={1: mat1, 2: mat2},
-        PhysSize=5.0,
-        config=config,
-        backend="cyrsoxs",
-        create_cy_object=True,
-    )
-    try:
-        scattering = morph.run(stdout=False, stderr=False, return_xarray=True)
-        assert scattering.attrs == {"phys_size_nm": 5.0, "z_dim": 1}
-        assert scattering.dims == ("energy", "qy", "qx")
-    finally:
-        morph.release_runtime()
-
-
-@pytest.mark.cyrsoxs_only
-def test_vacuum_named_matches_explicit_zero_constants():
-    """Verify named vacuum optical constants match explicit all-zero constants."""
-    energies = [285.0, 286.0]
-    shape = (1, 4, 4)
-    zeros = np.zeros(shape, dtype=np.float32)
-    ones = np.ones(shape, dtype=np.float32)
-
-    mat1 = Material(
-        materialID=1,
-        Vfrac=ones.copy(),
-        S=zeros.copy(),
-        theta=zeros.copy(),
-        psi=zeros.copy(),
-        energies=energies,
-        opt_constants={e: [1e-4, 2e-4, 1e-4, 2e-4] for e in energies},
-        name="poly",
-    )
-    vacuum_named = Material(
-        materialID=2,
-        Vfrac=zeros.copy(),
-        energies=energies,
-        name="vacuum",
-    )
-    vacuum_explicit = Material(
-        materialID=2,
-        Vfrac=zeros.copy(),
-        S=zeros.copy(),
-        theta=zeros.copy(),
-        psi=zeros.copy(),
-        energies=energies,
-        opt_constants={e: [0.0, 0.0, 0.0, 0.0] for e in energies},
-        name="vacuum_explicit",
-    )
-
-    assert vacuum_named.S is SFieldMode.ISOTROPIC
-    assert vacuum_named.theta is None
-    assert vacuum_named.psi is None
-    assert vacuum_named.opt_constants == vacuum_explicit.opt_constants
-
-    config = {
-        "CaseType": 0,
-        "MorphologyType": 0,
-        "Energies": energies,
-        "EAngleRotation": [0.0, 0.0, 0.0],
-        "RotMask": 1,
-        "WindowingType": 0,
-        "AlgorithmType": 0,
-        "ReferenceFrame": 1,
-        "EwaldsInterpolation": 1,
-    }
-
-    morph_named = Morphology(
-        2,
-        materials={1: mat1.copy(), 2: vacuum_named},
-        PhysSize=5.0,
-        config=config,
-        create_cy_object=True,
-    )
-    morph_explicit = Morphology(
-        2,
-        materials={1: mat1.copy(), 2: vacuum_explicit},
-        PhysSize=5.0,
-        config=config,
-        create_cy_object=True,
-    )
-
-    morph_named.check_materials(quiet=True)
-    morph_explicit.check_materials(quiet=True)
-    morph_named.validate_all(quiet=True)
-    morph_explicit.validate_all(quiet=True)
-
-    assert morph_named.materials[2].S is SFieldMode.ISOTROPIC
-    assert morph_named.materials[2].theta is None
-    assert morph_named.materials[2].psi is None
-    assert morph_named.materials[2]._explicit_isotropic_contract is True
-
-    for e in energies:
-        named_vals = morph_named.materials[2].opt_constants[e]
-        explicit_vals = morph_explicit.materials[2].opt_constants[e]
-        assert np.allclose(named_vals, explicit_vals, atol=0.0)
 
 
 @pytest.mark.backend_agnostic_contract
@@ -4712,7 +3958,7 @@ def test_pyhyperscattering_integrator_to_xarray_smoke(nrss_path: ComputationPath
 
 
 @pytest.mark.gpu
-@pytest.mark.path_subset("cupy_tensor_coeff", "cupy_direct_polarization")
+@pytest.mark.path_subset("cupy_tensor_coeff")
 def test_cupy_internal_integrated_result_matches_nrssintegrator_multi_energy_smoke(
     nrss_path: ComputationPath,
 ):
@@ -4905,7 +4151,7 @@ def test_cupy_internal_integrated_result_matches_nrssintegrator_multi_energy_smo
 
 
 @pytest.mark.gpu
-@pytest.mark.path_subset("cupy_tensor_coeff", "cupy_direct_polarization")
+@pytest.mark.path_subset("cupy_tensor_coeff")
 def test_cupy_internal_integrator_union_q_grid_retains_hard_xray_support(
     nrss_path: ComputationPath,
 ):
@@ -5046,142 +4292,9 @@ def test_cupy_tensor_coeff_host_and_device_residency_parity(nrss_path: Computati
     _assert_scattering_similarity(host, device)
 
 
-@pytest.mark.gpu
-@pytest.mark.path_subset("cupy_direct_polarization")
-def test_cupy_direct_polarization_host_and_device_residency_parity(nrss_path: ComputationPath):
-    """Check a simple maintained direct_polarization case matches between host and device residency."""
-    if not _has_visible_gpu():
-        pytest.skip("No visible NVIDIA GPU found for CuPy direct-path parity smoke test.")
-
-    host = _run_tiny_pybind_simulation(
-        runtime_kwargs={
-            "backend": nrss_path.backend,
-            "backend_options": nrss_path.backend_options,
-            "resident_mode": "host",
-            "ownership_policy": "borrow",
-            "field_namespace": "numpy",
-        }
-    )
-    device = _run_tiny_pybind_simulation(runtime_kwargs=_path_runtime_kwargs(nrss_path))
-    _assert_scattering_similarity(host, device)
 
 
-@pytest.mark.gpu
-@pytest.mark.cyrsoxs_only
-@pytest.mark.reference_parity
-def test_cli_serialized_run_matches_pybind_smoke(tmp_path: Path):
-    """Compare pybind output to CLI output from serialized morphology/constants/config."""
-    if not _has_visible_gpu():
-        pytest.skip("No visible NVIDIA GPU found for CLI-vs-pybind smoke test.")
-    if shutil.which("CyRSoXS") is None:
-        pytest.skip("CyRSoXS CLI executable not found on PATH.")
 
-    energies = [285.0]
-    morph = _build_two_material_sphere_morphology(
-        energies=energies,
-        shape=(32, 32, 32),
-        sphere_diameter_vox=16,
-    )
-
-    # Intentionally use a single Morphology instance:
-    # 1) run pybind, then 2) serialize that same object for CLI parity.
-    pybind_vals = morph.run(stdout=False, stderr=False, return_xarray=True).values.copy()
-    run_path = tmp_path / "cli_serialized_from_pybind_morph"
-    cli_vals = _run_cli_from_serialized_morphology(morph, run_path=run_path)
-
-    assert (run_path / "morphology.hdf5").exists()
-    assert (run_path / "config.txt").exists()
-    assert (run_path / "HDF5").exists()
-
-    _assert_scattering_parity(pybind_vals, cli_vals)
-
-
-@pytest.mark.gpu
-@pytest.mark.cyrsoxs_only
-@pytest.mark.reference_parity
-def test_cli_serialized_multi_energy_matches_pybind_smoke(tmp_path: Path):
-    """Compare pybind/CLI parity for a small multi-energy simulation."""
-    if not _has_visible_gpu():
-        pytest.skip("No visible NVIDIA GPU found for multi-energy parity smoke test.")
-    if shutil.which("CyRSoXS") is None:
-        pytest.skip("CyRSoXS CLI executable not found on PATH.")
-
-    energies = [285.0, 286.0]
-    morph = _build_two_material_sphere_morphology(energies=energies, shape=(32, 32, 32))
-    pybind_vals = morph.run(stdout=False, stderr=False, return_xarray=True).values.copy()
-    cli_vals = _run_cli_from_serialized_morphology(
-        morph, run_path=tmp_path / "cli_multi_energy_parity"
-    )
-
-    assert pybind_vals.shape == (2, 32, 32)
-    assert cli_vals.shape == (2, 32, 32)
-    _assert_scattering_parity(pybind_vals, cli_vals)
-
-
-@pytest.mark.gpu
-@pytest.mark.cyrsoxs_only
-@pytest.mark.reference_parity
-def test_cli_serialized_2d_disk_matches_pybind_smoke(tmp_path: Path):
-    """Compare pybind/CLI parity for a 2D (1x32x32) morphology."""
-    if not _has_visible_gpu():
-        pytest.skip("No visible NVIDIA GPU found for 2D CLI parity smoke test.")
-    if shutil.which("CyRSoXS") is None:
-        pytest.skip("CyRSoXS CLI executable not found on PATH.")
-
-    morph = _build_two_material_sphere_morphology(
-        energies=[285.0],
-        shape=(1, 32, 32),
-        sphere_diameter_vox=16,
-    )
-    pybind_vals = morph.run(stdout=False, stderr=False, return_xarray=True).values.copy()
-    cli_vals = _run_cli_from_serialized_morphology(morph, run_path=tmp_path / "cli_2d_parity")
-
-    assert pybind_vals.shape == (1, 32, 32)
-    assert cli_vals.shape == (1, 32, 32)
-    _assert_scattering_parity(
-        pybind_vals,
-        cli_vals,
-        # Full GPU-smoke runs showed occasional 2D scalar-sum drift and a
-        # single-pixel hotspot delta while the bulk/log-shape checks stayed tight.
-        # Keep the percentile/log-shape guards tight and let the absolute-hotspot
-        # bound control this one center-pixel outlier. The max-log guard only
-        # needs to exclude pathological reshaping, not this known hotspot wobble.
-        rtol_scalar=1.2e-1,
-        rtol_max=1e-3,
-        p95_abs_max=1e-7,
-        max_abs_max=1.2e-4,
-        p95_log_max=8e-2,
-        max_log_max=8e-1,
-    )
-
-
-@pytest.mark.gpu
-@pytest.mark.cyrsoxs_only
-@pytest.mark.parametrize(
-    "config_overrides",
-    [
-        {"AlgorithmType": 0, "WindowingType": 0, "EwaldsInterpolation": 1, "RotMask": 1},
-        {"AlgorithmType": 1, "WindowingType": 0, "EwaldsInterpolation": 1, "RotMask": 1},
-        {"AlgorithmType": 0, "WindowingType": 1, "EwaldsInterpolation": 0, "RotMask": 1},
-    ],
-)
-def test_gpu_config_switch_matrix_smoke(config_overrides: dict):
-    """Verify key GPU config switches execute and return finite non-trivial output."""
-    if not _has_visible_gpu():
-        pytest.skip("No visible NVIDIA GPU found for config-switch smoke test.")
-
-    morph = _build_two_material_sphere_morphology(
-        energies=[285.0],
-        shape=(32, 32, 32),
-        config_overrides=config_overrides,
-    )
-    arr = morph.run(stdout=False, stderr=False, return_xarray=True).values.copy()
-    arr_safe = _sanitize_scattering(arr)
-
-    assert arr.shape == (1, 32, 32)
-    assert float(np.isfinite(arr).mean()) >= 0.99
-    assert float(arr_safe.max()) > 1e-3
-    assert float(arr_safe.sum()) > 1e-2
 
 
 @pytest.mark.gpu

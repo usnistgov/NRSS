@@ -10,10 +10,10 @@ from NRSS.morphology import Material, Morphology
 @pytest.mark.parametrize(
     ("options", "mode"),
     [
-        ({}, "auto"),
-        ({"execution_path": "tensor_coeff"}, "auto"),
-        ({"execution_path": "direct_polarization"}, None),
-        ({"energy_basis_mode": None}, None),
+        ({}, "compact_r2c"),
+        ({"execution_path": "tensor_coeff"}, "compact_r2c"),
+        ({"execution_path": "direct_polarization"}, "compact_r2c"),
+        ({"energy_basis_mode": None}, "compact_r2c"),
     ],
 )
 def test_energy_basis_defaults_respect_explicit_backend_options(options, mode):
@@ -27,18 +27,24 @@ def test_energy_basis_defaults_respect_explicit_backend_options(options, mode):
 @pytest.mark.path_subset("cupy_tensor_coeff")
 @pytest.mark.parametrize(
     ("energy_count", "shape"),
-    [(1, (1, 24, 28)), (20, (32, 512, 512))],
+    [(1, (1, 24, 28)), (4, (7, 24, 28))],
     ids=["single_energy_single_slice", "energy_scan"],
 )
 @pytest.mark.parametrize("allocation_failure", [False, True], ids=["basis", "memory_fallback"])
 def test_energy_basis_automatic_dispatch(nrss_path, energy_count, shape, allocation_failure, monkeypatch):
-    """An eligible scan builds its basis once or recovers with the dense route."""
+    """Compact basis dispatch retries allocations without changing the numerical route."""
     cp = pytest.importorskip("cupy")
     from NRSS.backends import _cupy_energy_basis
 
+    attempts = []
     if allocation_failure:
-        def allocation_error(*args, **kwargs):
-            raise cp.cuda.memory.OutOfMemoryError(1024, 0)
+        build = _cupy_energy_basis.build_energy_basis
+
+        def allocation_error(runtime, morph, xp, fields, energies, *args, **kwargs):
+            attempts.append(len(energies))
+            if len(attempts) == 1 or len(energies) > 2:
+                raise cp.cuda.memory.OutOfMemoryError(1024, 0)
+            return build(runtime, morph, xp, fields, energies, *args, **kwargs)
 
         monkeypatch.setattr(_cupy_energy_basis, "build_energy_basis", allocation_error)
 
@@ -67,59 +73,17 @@ def test_energy_basis_automatic_dispatch(nrss_path, energy_count, shape, allocat
         assert np.any(result.to_backend_array() > 0)
         assert morphology.materials[1].Vfrac is phase
         report = morphology.backend_timings["execution"]
+        assert report["routes"] == ["compact_r2c"]
+        assert report["fallback_reasons"] == []
         if allocation_failure:
-            assert report["routes"] == ["direct_polarization"]
-            assert report["fft_count"] == 3 * energy_count
-            assert report["basis_builds"] == 0
-            assert report["fallback_reasons"] == ["energy basis allocation exceeded available GPU memory"]
+            assert attempts == ([1, 1] if energy_count == 1 else [4, 4, 2, 2])
+            assert report["basis_builds"] == (1 if energy_count == 1 else 2)
+            retry_result = result.to_backend_array().copy()
+            monkeypatch.setattr(_cupy_energy_basis, "build_energy_basis", build)
+            expected = morphology.run(stdout=False, stderr=False, return_xarray=False)
+            np.testing.assert_array_equal(retry_result, expected.to_backend_array())
         else:
-            assert report["routes"] == ["compact_r2c"]
             assert report["fft_count"] == 2
             assert report["basis_builds"] == 1
-            assert report["fallback_reasons"] == []
     finally:
         morphology.release_runtime()
-
-
-@pytest.mark.gpu
-@pytest.mark.path_subset("cupy_tensor_coeff")
-def test_windowed_energy_basis_memory_fallback(nrss_path, monkeypatch):
-    """Rebuild the dense Hann window if allocating the compact basis fails."""
-    cp = pytest.importorskip("cupy")
-    from NRSS.backends import _cupy_energy_basis
-
-    shape = (3, 16, 18)
-    phase = np.zeros(shape, dtype=np.float32)
-    phase[1, 4:10, 6:13] = np.float32(1)
-
-    def run(options):
-        materials = {
-            index: Material(index, Vfrac=vfrac, S=SFieldMode.ISOTROPIC,
-                            energies=[285.0], opt_constants={285.0: optics})
-            for index, vfrac, optics in (
-                (1, phase, [0.001, 0.0001] * 2),
-                (2, 1 - phase, [0.0] * 4),
-            )
-        }
-        morphology = Morphology(
-            2, materials=materials, PhysSize=2.5, backend=nrss_path.backend, backend_options=options,
-        )
-        morphology.WindowingType = 1
-        try:
-            morphology._set_private_backend_timing_segments(("energy",))
-            data = morphology.run(stdout=False, stderr=False, return_xarray=False).to_backend_array().copy()
-            assert morphology.backend_timings["execution"]["routes"] == ["direct_polarization"]
-            return data
-        finally:
-            morphology.release_runtime()
-
-    reference = run({"execution_path": "direct_polarization"})
-
-    def allocation_error(runtime, morphology, cp, materials, energies, window, mode, execution):
-        zy, x = window
-        assert zy.shape == (shape[0], shape[1], 1) and x.shape == (1, 1, shape[2])
-        raise cp.cuda.memory.OutOfMemoryError(1024, 0)
-
-    monkeypatch.setattr(_cupy_energy_basis, "build_energy_basis", allocation_error)
-    assert np.any(reference > 0)
-    np.testing.assert_array_equal(run({}), reference)

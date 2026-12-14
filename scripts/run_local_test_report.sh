@@ -8,18 +8,11 @@ Usage:
   scripts/run_local_test_report.sh [options]
 
 Options:
-  -e, --env NAME            Conda environment name (default: $NRSS_TEST_ENV or nrss-dev)
   -r, --report-root PATH    Report root directory (default: test-reports)
   --no-plots                Disable default physics plot harvesting and zip creation.
-  --cyrsoxs-cli-dir PATH    Prepend PATH to CLI lookup inside each conda-run step.
-  --cyrsoxs-pybind-dir PATH Prepend PATH to PYTHONPATH inside each conda-run step.
   --nrss-backend NAME       Export NRSS_BACKEND=NAME inside each test step.
-  --nrss-path ID            Export NRSS_PATH=ID inside each test step. When omitted,
-                            run the compact tensor path. Select legacy_cyrsoxs
-                            or cupy_direct_polarization for either optional lane.
-  --cmd "COMMAND"           Add a test command to run in conda env.
-                            Can be passed multiple times. Custom commands run after the
-                            default suite unless --skip-defaults is set.
+  --nrss-path ID            Select the maintained compact tensor path.
+  --cmd "COMMAND"           Add a command to run in the project's uv environment.
   --skip-defaults           Skip the standard report suite and run only explicitly
                             provided --cmd commands.
   --repeat N                Repeat each explicit --cmd command N times (default: 1).
@@ -27,11 +20,9 @@ Options:
   -h, --help                Show this help.
 
 Environment overrides:
-  NRSS_TEST_CYRSOXS_CLI_DIR     Same as --cyrsoxs-cli-dir.
-  NRSS_TEST_CYRSOXS_PYBIND_DIR  Same as --cyrsoxs-pybind-dir.
+  UV_PROJECT_ENVIRONMENT       Location of the project environment (default: .venv).
   NRSS_TEST_BACKEND             Same as --nrss-backend.
   NRSS_TEST_PATH                Same as --nrss-path.
-  NRSS_TEST_ENV                 Same as --env.
 
 Behavior:
   By default, the standard local report runs four steps:
@@ -47,25 +38,15 @@ Behavior:
 
 Examples:
   scripts/run_local_test_report.sh
-  NRSS_TEST_ENV=mar2025 scripts/run_local_test_report.sh
-  scripts/run_local_test_report.sh -e nrss-dev \\
-    --cyrsoxs-cli-dir /path/to/cyrsoxs/build \\
-    --cyrsoxs-pybind-dir /path/to/cyrsoxs/build-pybind
-  scripts/run_local_test_report.sh --nrss-path legacy_cyrsoxs
-  scripts/run_local_test_report.sh --nrss-path cupy_direct_polarization
-  NRSS_TEST_CYRSOXS_CLI_DIR=/path/to/cyrsoxs/build \\
-    NRSS_TEST_CYRSOXS_PYBIND_DIR=/path/to/cyrsoxs/build-pybind \\
-    scripts/run_local_test_report.sh -e nrss-dev
   scripts/run_local_test_report.sh --cmd "python -m pytest -m 'not slow' -q"
   scripts/run_local_test_report.sh --skip-defaults --repeat 10 \\
     --cmd "python -m pytest tests/validation/test_analytical_2d_disk_form_factor.py -q"
   scripts/run_local_test_report.sh --cmd "python -m pytest tests/smoke -m gpu -q"
-  scripts/run_local_test_report.sh -e mar2025 --cmd "python -m pytest tests/validation -q"
   scripts/run_local_test_report.sh --no-plots
 EOF
 }
 
-ENV_NAME="${NRSS_TEST_ENV:-nrss-dev}"
+ENV_NAME="${NRSS_TEST_ENV:-}"
 REPORT_ROOT="test-reports"
 STOP_ON_FAIL=0
 SKIP_DEFAULTS=0
@@ -156,23 +137,6 @@ if [[ -n "$NRSS_PATH_NAME" ]]; then
   esac
 fi
 
-if command -v mamba >/dev/null 2>&1; then
-  ENV_TOOL="mamba"
-elif [[ -x "${HOME}/mambaforge/bin/mamba" ]]; then
-  ENV_TOOL="${HOME}/mambaforge/bin/mamba"
-elif [[ -x "${HOME}/miniforge3/bin/mamba" ]]; then
-  ENV_TOOL="${HOME}/miniforge3/bin/mamba"
-elif command -v conda >/dev/null 2>&1; then
-  ENV_TOOL="conda"
-elif [[ -x "${HOME}/mambaforge/bin/conda" ]]; then
-  ENV_TOOL="${HOME}/mambaforge/bin/conda"
-elif [[ -x "${HOME}/miniforge3/bin/conda" ]]; then
-  ENV_TOOL="${HOME}/miniforge3/bin/conda"
-else
-  echo "mamba or conda is required but neither was found in PATH." >&2
-  exit 2
-fi
-
 if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
   echo "Run this script inside a git repository." >&2
   exit 2
@@ -183,13 +147,15 @@ cd "$REPO_ROOT" || exit 2
 
 if [[ "${NRSS_LOCAL_TEST_REPORT_IN_ENV:-0}" != "1" ]]; then
   SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
-  REEXEC_ARGS=""
-  if [[ ${#ORIG_ARGS[@]} -gt 0 ]]; then
-    printf -v REEXEC_ARGS ' %q' "${ORIG_ARGS[@]}"
-  fi
-  printf -v ESCAPED_REPO_ROOT '%q' "$REPO_ROOT"
-  printf -v ESCAPED_SCRIPT_PATH '%q' "$SCRIPT_PATH"
-  exec "$ENV_TOOL" run -n "$ENV_NAME" bash -lc "export NRSS_LOCAL_TEST_REPORT_IN_ENV=1; cd $ESCAPED_REPO_ROOT; $ESCAPED_SCRIPT_PATH$REEXEC_ARGS"
+  export NRSS_LOCAL_TEST_REPORT_IN_ENV=1
+  exec uv run --locked --project "$REPO_ROOT" bash "$SCRIPT_PATH" "${ORIG_ARGS[@]}"
+fi
+
+if [[ -n "$ENV_NAME" ]]; then
+  echo "NRSS report --env/NRSS_TEST_ENV is deprecated. Set UV_PROJECT_ENVIRONMENT to select a uv environment." >&2
+fi
+if [[ -n "$CYRSOXS_CLI_DIR" || -n "$CYRSOXS_PYBIND_DIR" ]]; then
+  echo "NRSS report CyRSoXS path overrides are deprecated. The report uses the CuPy compact R2C route." >&2
 fi
 
 TIMESTAMP_UTC="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -203,7 +169,6 @@ STEPS_TSV="$REPORT_DIR/steps.tsv"
 SMOKE_CATALOG_TSV="$REPORT_DIR/smoke_catalog.tsv"
 PHYSICS_CATALOG_TSV="$REPORT_DIR/physics_catalog.tsv"
 NRSS_RESOLUTION_TSV="$REPORT_DIR/nrss_resolution.tsv"
-CYRSOXS_RESOLUTION_TSV="$REPORT_DIR/cyrsoxs_resolution.tsv"
 VALIDATION_REFERENCE_MANIFEST_TSV="$REPORT_DIR/validation_reference_manifest.tsv"
 GRAPHICAL_ABSTRACTS_DIR="$REPORT_DIR/graphical-abstracts"
 GRAPHICAL_ABSTRACTS_ZIP="$REPORT_DIR/graphical-abstracts.zip"
@@ -263,14 +228,10 @@ build_inner_cmd() {
   local inner_cmd
 
   inner_cmd="$cmd"
-  if [[ -n "$CYRSOXS_PYBIND_DIR" ]]; then
-    inner_cmd="export PYTHONPATH=\"${CYRSOXS_PYBIND_DIR}\${PYTHONPATH:+:\$PYTHONPATH}\""$'\n'"$inner_cmd"
-  fi
-  if [[ -n "$CYRSOXS_CLI_DIR" ]]; then
-    inner_cmd="export PATH=\"${CYRSOXS_CLI_DIR}:\$PATH\""$'\n'"$inner_cmd"
-  fi
   if [[ -n "$NRSS_BACKEND_NAME" ]]; then
-    inner_cmd="export NRSS_BACKEND=\"${NRSS_BACKEND_NAME}\""$'\n'"$inner_cmd"
+    local backend_arg
+    printf -v backend_arg "%q" "$NRSS_BACKEND_NAME"
+    inner_cmd="export NRSS_BACKEND=$backend_arg"$'\n'"$inner_cmd"
   fi
   if [[ -n "$NRSS_PATH_NAME" ]]; then
     inner_cmd="export NRSS_PATH=\"${NRSS_PATH_NAME}\""$'\n'"$inner_cmd"
@@ -299,7 +260,8 @@ write_metadata() {
     echo "git_branch=$git_branch"
     echo "git_sha=$git_sha"
     echo "git_worktree=$git_dirty"
-    echo "conda_env=$ENV_NAME"
+    echo "uv_environment=${VIRTUAL_ENV:-}"
+    echo "legacy_env_requested=$ENV_NAME"
     echo "cuda_visible_devices=$visible_gpus"
     echo "detected_visible_gpu_ids=$detected_gpus"
     echo "path_lane_execution_mode=$PARALLEL_LANE_MODE"
@@ -307,14 +269,11 @@ write_metadata() {
     echo "skip_defaults=$SKIP_DEFAULTS"
     echo "custom_repeat_count=$CUSTOM_REPEAT_COUNT"
     echo "write_physics_plots=$WRITE_PHYSICS_PLOTS"
-    echo "cyrsoxs_cli_dir=$CYRSOXS_CLI_DIR"
-    echo "cyrsoxs_pybind_dir=$CYRSOXS_PYBIND_DIR"
-    echo "nrss_backend=$NRSS_BACKEND_NAME"
-    echo "nrss_path=$NRSS_PATH_NAME"
+    echo "nrss_backend_requested=$NRSS_BACKEND_NAME"
+    echo "nrss_backend=cupy-rsoxs"
+    echo "nrss_path_requested=$NRSS_PATH_NAME"
+    echo "nrss_path=cupy_tensor_coeff"
     echo "nrss_resolution_tsv=$NRSS_RESOLUTION_TSV"
-    if [[ -s "$CYRSOXS_RESOLUTION_TSV" ]]; then
-      echo "cyrsoxs_resolution_tsv=$CYRSOXS_RESOLUTION_TSV"
-    fi
     echo "validation_reference_manifest_tsv=$VALIDATION_REFERENCE_MANIFEST_TSV"
     echo "graphical_abstracts_dir=$GRAPHICAL_ABSTRACTS_DIR"
     echo "graphical_abstracts_zip=$GRAPHICAL_ABSTRACTS_ZIP"
@@ -333,28 +292,12 @@ capture_nrss_resolution() {
   probe_cmd=$'python - <<\'PY\'\nimport importlib\nimport subprocess\nfrom pathlib import Path\n\n\ndef safe(value):\n    if value is None:\n        return \"\"\n    return str(value).replace(\"\\t\", \" \").replace(\"\\n\", \" \").strip()\n\n\ndef git_provenance(path_str):\n    if not path_str:\n        return \"\", \"\"\n    try:\n        path = Path(path_str).resolve()\n    except Exception:\n        return \"\", \"\"\n\n    start = path if path.is_dir() else path.parent\n    for candidate in (start, *start.parents):\n        root = subprocess.run(\n            [\"git\", \"-C\", str(candidate), \"rev-parse\", \"--show-toplevel\"],\n            check=False,\n            stdout=subprocess.PIPE,\n            stderr=subprocess.PIPE,\n            text=True,\n            timeout=2,\n        )\n        if root.returncode != 0:\n            continue\n        root_path = root.stdout.strip()\n        branch = subprocess.run(\n            [\"git\", \"-C\", root_path, \"rev-parse\", \"--abbrev-ref\", \"HEAD\"],\n            check=False,\n            stdout=subprocess.PIPE,\n            stderr=subprocess.PIPE,\n            text=True,\n            timeout=2,\n        )\n        sha = subprocess.run(\n            [\"git\", \"-C\", root_path, \"rev-parse\", \"HEAD\"],\n            check=False,\n            stdout=subprocess.PIPE,\n            stderr=subprocess.PIPE,\n            text=True,\n            timeout=2,\n        )\n        return branch.stdout.strip(), sha.stdout.strip()\n    return \"\", \"\"\n\n\nprint(\"resolved_name\\tresolved_path\\tversion\\tgit_branch\\tgit_sha\\tstatus\")\ntry:\n    mod = importlib.import_module(\"NRSS\")\nexcept Exception as exc:\n    print(f\"NRSS\\t\\t\\t\\t\\tIMPORT_FAILED:{exc.__class__.__name__}\")\nelse:\n    path = safe(getattr(mod, \"__file__\", \"\"))\n    version = safe(getattr(mod, \"__version__\", \"\"))\n    branch, sha = git_provenance(path)\n    print(\"\\t\".join([\"NRSS\", path, version, branch, sha, \"OK\"]))\nPY'
   inner_cmd="$(build_inner_cmd "$probe_cmd")"
 
-  if ! bash -lc "$inner_cmd" > "$NRSS_RESOLUTION_TSV" 2>> "$RUN_LOG"; then
+  if ! bash -c "$inner_cmd" > "$NRSS_RESOLUTION_TSV" 2>> "$RUN_LOG"; then
     cat > "$NRSS_RESOLUTION_TSV" <<'EOF'
 resolved_name	resolved_path	version	git_branch	git_sha	status
 NRSS					PROBE_FAILED
 EOF
     log "NRSS resolution probe failed; see $RUN_LOG for details."
-  fi
-}
-
-capture_cyrsoxs_resolution() {
-  local probe_cmd inner_cmd
-
-  probe_cmd=$'python - <<\'PY\'\nimport contextlib\nimport importlib\nimport io\nimport re\nimport shutil\nimport subprocess\nfrom pathlib import Path\n\n\ndef safe(value):\n    if value is None:\n        return \"\"\n    return str(value).replace(\"\\t\", \" \").replace(\"\\n\", \" \").strip()\n\n\ndef git_provenance(path_str):\n    if not path_str:\n        return \"\", \"\", \"\"\n    try:\n        path = Path(path_str).resolve()\n    except Exception:\n        return \"\", \"\", \"\"\n\n    start = path if path.is_dir() else path.parent\n    for candidate in (start, *start.parents):\n        try:\n            root = subprocess.run(\n                [\"git\", \"-C\", str(candidate), \"rev-parse\", \"--show-toplevel\"],\n                check=False,\n                stdout=subprocess.PIPE,\n                stderr=subprocess.PIPE,\n                text=True,\n                timeout=2,\n            )\n        except Exception:\n            continue\n        if root.returncode != 0:\n            continue\n        root_path = root.stdout.strip()\n        branch = subprocess.run(\n            [\"git\", \"-C\", root_path, \"rev-parse\", \"--abbrev-ref\", \"HEAD\"],\n            check=False,\n            stdout=subprocess.PIPE,\n            stderr=subprocess.PIPE,\n            text=True,\n            timeout=2,\n        )\n        sha = subprocess.run(\n            [\"git\", \"-C\", root_path, \"rev-parse\", \"HEAD\"],\n            check=False,\n            stdout=subprocess.PIPE,\n            stderr=subprocess.PIPE,\n            text=True,\n            timeout=2,\n        )\n        return root_path, branch.stdout.strip(), sha.stdout.strip()\n    return \"\", \"\", \"\"\n\n\ndef version_from_repo_root(root_path):\n    if not root_path:\n        return \"\"\n    cmake_path = Path(root_path) / \"CMakeLists.txt\"\n    if not cmake_path.exists():\n        return \"\"\n    try:\n        text = cmake_path.read_text(encoding=\"utf-8\", errors=\"replace\")\n    except Exception:\n        return \"\"\n    match = re.search(r\"project\\s*\\(\\s*CyRSoXS\\s+VERSION\\s+([0-9.]+)\", text, re.IGNORECASE)\n    return match.group(1) if match else \"\"\n\n\ndef version_from_banner(text):\n    for line in text.splitlines():\n        match = re.search(r\"Version\\s*:\\s*([0-9\\s.]+)\", line)\n        if match:\n            return re.sub(r\"\\s+\", \"\", match.group(1))\n    return \"\"\n\n\ndef cli_record():\n    path = safe(shutil.which(\"CyRSoXS\") or \"\")\n    if not path:\n        return (\"cli\", \"CyRSoXS\", \"\", \"\", \"\", \"\", \"NOT_FOUND\")\n\n    version = \"\"\n    try:\n        proc = subprocess.run(\n            [path, \"--version\"],\n            check=False,\n            stdout=subprocess.PIPE,\n            stderr=subprocess.PIPE,\n            text=True,\n            timeout=5,\n        )\n    except Exception:\n        proc = None\n    if proc is not None:\n        version = version_from_banner((proc.stdout or \"\") + \"\\n\" + (proc.stderr or \"\"))\n\n    root_path, branch, sha = git_provenance(path)\n    if not version:\n        version = version_from_repo_root(root_path)\n    return (\"cli\", \"CyRSoXS\", path, version, branch, sha, \"OK\")\n\n\ndef pybind_record():\n    import_name = \"CyRSoXS\"\n    try:\n        buf_out = io.StringIO()\n        buf_err = io.StringIO()\n        with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):\n            mod = importlib.import_module(import_name)\n    except Exception as exc:\n        status = f\"{import_name}:{exc.__class__.__name__}\"\n        return (\"pybind\", import_name, \"\", \"\", \"\", \"\", status)\n    path = safe(getattr(mod, \"__file__\", \"\"))\n    banner_text = buf_out.getvalue() + \"\\n\" + buf_err.getvalue()\n    version = safe(getattr(mod, \"__version__\", \"\")) or version_from_banner(banner_text)\n    root_path, branch, sha = git_provenance(path)\n    if not version:\n        version = version_from_repo_root(root_path)\n    return (\"pybind\", import_name, path, version, branch, sha, \"OK\")\n\n\nprint(\"component\\tresolved_name\\tresolved_path\\tversion\\tgit_branch\\tgit_sha\\tstatus\")\nfor row in (cli_record(), pybind_record()):\n    print(\"\\t\".join(safe(value) for value in row))\nPY'
-  inner_cmd="$(build_inner_cmd "$probe_cmd")"
-
-  if ! CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-$PRIMARY_GPU_ID}" bash -lc "$inner_cmd" > "$CYRSOXS_RESOLUTION_TSV" 2>> "$RUN_LOG"; then
-    cat > "$CYRSOXS_RESOLUTION_TSV" <<'EOF'
-component	resolved_name	resolved_path	version	git_branch	git_sha	status
-cli	CyRSoXS					PROBE_FAILED
-pybind						PROBE_FAILED
-EOF
-    log "CyRSoXS resolution probe failed; see $RUN_LOG for details."
   fi
 }
 
@@ -463,7 +406,7 @@ with out.open("w", encoding="utf-8") as f:
 PY
 }
 
-run_conda_step() {
+run_test_step() {
   local step_name="$1"
   local cmd="$2"
   local step_index="$3"
@@ -481,7 +424,7 @@ run_conda_step() {
   start_ts="$(date +%s)"
 
   inner_cmd="$(build_inner_cmd "$cmd")"
-  CUDA_VISIBLE_DEVICES="$visible_gpu" bash -lc "$inner_cmd" > "$log_file" 2>&1
+  CUDA_VISIBLE_DEVICES="$visible_gpu" bash -c "$inner_cmd" > "$log_file" 2>&1
   rc=$?
 
   end_ts="$(date +%s)"
@@ -557,7 +500,7 @@ run_path_lane() {
     physics_cmd="$physics_cmd --no-plots"
   fi
 
-  run_conda_step \
+  run_test_step \
     "Smoke Tests (GPU) [$path_id]" \
     "python -m pytest tests/smoke -m gpu -v --nrss-path \"$path_id\"" \
     "$smoke_step" \
@@ -568,7 +511,7 @@ run_path_lane() {
     return "$rc"
   fi
 
-  run_conda_step \
+  run_test_step \
     "Physics Validation Tests [$path_id]" \
     "$physics_cmd" \
     "$physics_step" \
@@ -592,12 +535,10 @@ generate_summary() {
     echo "- Timestamp (UTC): $TIMESTAMP_UTC"
     echo "- Branch: $git_branch"
     echo "- Commit: $git_sha"
-    echo "- Conda env: $ENV_NAME"
+    echo "- uv environment: ${VIRTUAL_ENV:-}"
     echo "- Report dir: $REPORT_DIR"
     echo "- Skip defaults: $SKIP_DEFAULTS"
     echo "- Custom repeat count: $CUSTOM_REPEAT_COUNT"
-    echo "- CyRSoXS CLI override: ${CYRSOXS_CLI_DIR:-"(env default)"}"
-    echo "- CyRSoXS pybind override: ${CYRSOXS_PYBIND_DIR:-"(env default)"}"
     echo "- NRSS backend: ${NRSS_BACKEND_NAME:-"(default resolution)"}"
     echo "- NRSS path: ${DEFAULT_RUN_PATHS[*]}"
     echo "- Steps passed: $pass_count/$total"
@@ -610,9 +551,6 @@ generate_summary() {
     echo "### Log Files"
     awk -F'\t' '{printf "- %s. %s: `%s`\n", $1, $2, $5}' "$STEPS_TSV"
     echo "- NRSS resolution: \`$NRSS_RESOLUTION_TSV\`"
-    if [[ -s "$CYRSOXS_RESOLUTION_TSV" ]]; then
-      echo "- CyRSoXS resolution: \`$CYRSOXS_RESOLUTION_TSV\`"
-    fi
     echo "- Validation reference manifest: \`$VALIDATION_REFERENCE_MANIFEST_TSV\`"
   } > "$SUMMARY_MD"
 
@@ -650,50 +588,6 @@ with resolution_path.open(encoding="utf-8", errors="replace") as f:
         print(
             f"| `{esc(resolved_name)}` | `{esc(resolved_path)}` | `{esc(version)}` | "
             f"`{esc(source)}` | `{esc(status)}` |"
-        )
-PY
-  fi
-
-  if [[ -s "$CYRSOXS_RESOLUTION_TSV" ]]; then
-    python - "$CYRSOXS_RESOLUTION_TSV" "$CYRSOXS_CLI_DIR" "$CYRSOXS_PYBIND_DIR" >> "$SUMMARY_MD" <<'PY'
-import csv
-import pathlib
-import sys
-
-resolution_path = pathlib.Path(sys.argv[1])
-cli_override = sys.argv[2] or "(env default)"
-pybind_override = sys.argv[3] or "(env default)"
-
-print("")
-print("### CyRSoXS Resolution")
-print("| Component | Requested Override | Resolved Name | Resolved Path | Version | Source | Status |")
-print("|---|---|---|---|---|---|---|")
-
-with resolution_path.open(encoding="utf-8", errors="replace") as f:
-    reader = csv.DictReader(f, delimiter="\t")
-    for row in reader:
-        if not row:
-            continue
-        component = (row.get("component") or "").strip()
-        if not component:
-            continue
-        requested = cli_override if component == "cli" else pybind_override
-        resolved_name = (row.get("resolved_name") or "").strip() or "-"
-        resolved_path = (row.get("resolved_path") or "").strip() or "-"
-        version = (row.get("version") or "").strip() or "-"
-        git_branch = (row.get("git_branch") or "").strip()
-        git_sha = (row.get("git_sha") or "").strip()
-        status = (row.get("status") or "").strip() or "-"
-        source = "-"
-        if git_sha:
-            source = f"{git_branch}@{git_sha[:7]}" if git_branch else git_sha[:7]
-
-        def esc(value: str) -> str:
-            return value.replace("|", "\\|")
-
-        print(
-            f"| `{esc(component)}` | `{esc(requested)}` | `{esc(resolved_name)}` | "
-            f"`{esc(resolved_path)}` | `{esc(version)}` | `{esc(source)}` | `{esc(status)}` |"
         )
 PY
   fi
@@ -750,7 +644,7 @@ def format_markers(markers):
 
 cpu_cases = {}
 gpu_cases = {}
-path_order = ["legacy_cyrsoxs", "cupy_tensor_coeff", "cupy_direct_polarization"]
+path_order = ["cupy_tensor_coeff"]
 for line in steps_path.read_text(encoding="utf-8", errors="replace").splitlines():
     parts = line.split("\t")
     if len(parts) < 8:
@@ -824,7 +718,7 @@ def format_markers(markers):
     return ", ".join(f"<code>{soft_break_code(marker)}</code>" for marker in marker_list)
 
 physics_cases = {}
-path_order = ["legacy_cyrsoxs", "cupy_tensor_coeff", "cupy_direct_polarization"]
+path_order = ["cupy_tensor_coeff"]
 for line in steps_path.read_text(encoding="utf-8", errors="replace").splitlines():
     parts = line.split("\t")
     if len(parts) < 8:
@@ -866,20 +760,14 @@ PY
 
 log "NRSS test report run started: $TIMESTAMP_UTC"
 log "Repository: $REPO_ROOT"
-log "Conda env: $ENV_NAME"
+log "uv environment: ${VIRTUAL_ENV:-}"
 log "Report directory: $REPORT_DIR"
 
 STEP=1
 ANY_FAIL=0
 declare -a DEFAULT_RUN_PATHS=()
 
-if [[ -n "$NRSS_PATH_NAME" ]]; then
-  DEFAULT_RUN_PATHS=("$NRSS_PATH_NAME")
-elif [[ "$NRSS_BACKEND_NAME" == "cyrsoxs" ]]; then
-  DEFAULT_RUN_PATHS=("legacy_cyrsoxs")
-else
-  DEFAULT_RUN_PATHS=("cupy_tensor_coeff")
-fi
+DEFAULT_RUN_PATHS=("cupy_tensor_coeff")
 
 discover_visible_gpu_ids
 PRIMARY_GPU_ID="${VISIBLE_GPU_IDS[0]}"
@@ -888,22 +776,16 @@ if [[ ${#DEFAULT_RUN_PATHS[@]} -eq 3 && ${#VISIBLE_GPU_IDS[@]} -ge 3 ]]; then
 fi
 
 capture_nrss_resolution
-if [[ " ${DEFAULT_RUN_PATHS[*]} " == *" legacy_cyrsoxs "* ]]; then
-  capture_cyrsoxs_resolution
-fi
 write_metadata
 build_validation_reference_manifest
 build_smoke_catalog
 build_physics_catalog
 
 ENV_SNAPSHOT_CMD=$'python - <<\'PY\'\nimport importlib\nimport platform\nimport sys\n\nmodules = ["NRSS", "pytest", "numpy", "scipy", "pandas", "h5py", "xarray", "cupy"]\n'
-if [[ " ${DEFAULT_RUN_PATHS[*]} " == *" legacy_cyrsoxs "* ]]; then
-  ENV_SNAPSHOT_CMD+=$'modules.append("CyRSoXS")\n'
-fi
 ENV_SNAPSHOT_CMD+=$'\nprint("python:", sys.version.replace("\\n", " "))\nprint("platform:", platform.platform())\nfor name in modules:\n    try:\n        mod = importlib.import_module(name)\n        ver = getattr(mod, "__version__", "unknown")\n        print(f"{name}: {ver}")\n    except Exception as exc:\n        print(f"{name}: NOT_AVAILABLE ({exc.__class__.__name__})")\nPY'
 
 if [[ $SKIP_DEFAULTS -eq 0 ]]; then
-  run_conda_step "Environment Snapshot" "$ENV_SNAPSHOT_CMD" "$STEP" || ANY_FAIL=1
+  run_test_step "Environment Snapshot" "$ENV_SNAPSHOT_CMD" "$STEP" || ANY_FAIL=1
   if [[ $ANY_FAIL -ne 0 && $STOP_ON_FAIL -eq 1 ]]; then
     generate_summary
     cat "$SUMMARY_MD"
@@ -911,7 +793,7 @@ if [[ $SKIP_DEFAULTS -eq 0 ]]; then
   fi
   STEP=$((STEP + 1))
 
-  run_conda_step "Smoke Tests (CPU Fast)" "python -m pytest tests/smoke -m 'not gpu' -v" "$STEP" || ANY_FAIL=1
+  run_test_step "Smoke Tests (CPU Fast)" "python -m pytest tests/smoke -m 'not gpu' -v" "$STEP" || ANY_FAIL=1
   if [[ $ANY_FAIL -ne 0 && $STOP_ON_FAIL -eq 1 ]]; then
     generate_summary
     cat "$SUMMARY_MD"
@@ -971,7 +853,7 @@ for cmd in "${TEST_CMDS[@]}"; do
     if [[ $CUSTOM_REPEAT_COUNT -gt 1 ]]; then
       step_name="${step_name} (run ${repeat_index}/${CUSTOM_REPEAT_COUNT})"
     fi
-    run_conda_step "$step_name" "$cmd" "$STEP" || ANY_FAIL=1
+    run_test_step "$step_name" "$cmd" "$STEP" || ANY_FAIL=1
     if [[ $ANY_FAIL -ne 0 && $STOP_ON_FAIL -eq 1 ]]; then
       break 2
     fi

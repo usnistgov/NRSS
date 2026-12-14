@@ -245,24 +245,21 @@ def _native_indices(runtime, cp, shape, indices, real_transform):
     return (z * ny + y) * (nx // 2 + 1) + x, reflect
 
 
-def _transform_basis(runtime, cp, field, plan, shape, execution):
-    if plan is not None:
-        plan.fft(field, field, cp.cuda.cufft.CUFFT_FORWARD)
-        if execution is not None:
-            execution.record_fft("basis_cufft_inplace_c2c", field)
-        runtime._replace_dc_component(field)
-        return field
-
+def _transform_basis(cp, field, shape, execution):
     transformed = cp.fft.rfftn(field)
     if execution is not None:
         execution.record_fft("basis_rfftn_r2c", field)
+    _repair_r2c_dc(transformed, shape)
+    return transformed
+
+
+def _repair_r2c_dc(transformed, shape):
     nz, ny, _ = shape
     neighbors = [transformed[0, 0, 1], transformed[0, 1, 0],
                  transformed[0, 0, 1].conj(), transformed[0, ny - 1, 0]]
     if nz > 1:
         neighbors += [transformed[1, 0, 0], transformed[nz - 1, 0, 0]]
     transformed[0, 0, 0] = sum(neighbors).real / np.float32(len(neighbors))
-    return transformed
 
 
 def _windowed_basis_kernels(cp):
@@ -281,18 +278,14 @@ def _windowed_basis_kernels(cp):
     return _WINDOWED_BASIS_KERNELS
 
 
-def _basis_coefficients(runtime, materials, energies, components, weights):
-    diagonal_rows = [0, 1] if weights is not None else [
-        row for row, component in enumerate(components) if component in (0, 3)
-    ]
+def _basis_coefficients(runtime, materials, energies, components):
+    diagonal_rows = [row for row, component in enumerate(components) if component in (0, 3)]
     counts = [1 if material.is_full_isotropic else 2 + len(components) for material in materials]
     coefficients = np.zeros((len(energies), len(components), sum(counts)), dtype=np.complex64)
     start = 0
     for material, count in zip(materials, counts):
         optical = np.asarray([runtime._material_optical_scalars(material, energy) for energy in energies])
         diagonal = optical[:, :2, None]
-        if weights is not None:
-            diagonal = diagonal * weights
         coefficients[:, diagonal_rows, start] = diagonal[:, 0]
         if count > 1:
             coefficients[:, diagonal_rows, start + 1] = diagonal[:, 1]
@@ -342,20 +335,14 @@ def build_energy_basis(
 ):
     detector = runtime._detector_geometry(morphology, cp, shape_override=shape_override)
     shape = tuple(morphology.NumZYX)
-    real_transform = mode != "compact_c2c"
     virtual = None
     virtual_mode = None
     logical_window = window
     column_spans = endpoint_plan = None
     region_options = {} if pixel_region is None else {"pixel_region": pixel_region}
     angle_family = runtime._angle_family_plan(morphology)
-    direct = mode == "direct_r2c"
-    components = (0, 1, 2) if direct else angle_family.required_nt_components
-    weights = None
-    if direct:
-        angle = angle_family.angles[0]
-        weights = np.asarray((angle.mx, angle.my), dtype=np.float32)
-    coefficients, counts = _basis_coefficients(runtime, materials, energies, components, weights)
+    components = angle_family.required_nt_components
+    coefficients, counts = _basis_coefficients(runtime, materials, energies, components)
     xyz = shape_override is not None and "virtual_3d_pad_to" in morphology.backend_options
     if xyz and morphology._backend_runtime_state.get(
         XYZ_PRUNE_ZERO_FIELDS_KEY, xyz_plan.prune_zero_fields if xyz_plan is not None else False,
@@ -375,7 +362,7 @@ def build_energy_basis(
         indices = _detector_endpoint_union(runtime, morphology, cp, energies, detector, **region_options)
         if pixel_region is not None:
             endpoint_plan = {"layout": "bitmap", "planner_arrays_bytes": pixel_region.size * detector.z_count}
-        native, reflect = _native_indices(runtime, cp, shape, indices, real_transform)
+        native, reflect = _native_indices(runtime, cp, shape, indices, True)
     else:
         from ._cupy_virtual_z import VirtualZEvaluator, dc_indices, sparse_endpoint_union
 
@@ -400,7 +387,7 @@ def build_energy_basis(
                 indices = cp.union1d(indices, cp.asarray(stencil))
                 if pixel_region is not None:
                     endpoint_plan = {"layout": "sparse"}
-            native, reflect = _native_indices(runtime, cp, shape_override, indices, real_transform)
+            native, reflect = _native_indices(runtime, cp, shape_override, indices, True)
             stencil = cp.asarray(stencil)
             dc_positions = (
                 cp.searchsorted(indices, stencil) if column_spans is None
@@ -430,31 +417,17 @@ def build_energy_basis(
                     cp, shape[0], shape_override, native, reflect, dc_positions,
                     options.get("virtual_z_method", "sum"),
                 )
-    if direct:
-        polarization_field = cp.ElementwiseKernel(
-            "float32 phi, float32 ux, float32 uy, float32 component, float32 ex, float32 ey",
-            "float32 field",
-            "field = phi * component * (ux * ex + uy * ey)",
-            "nrss_direct_polarization_basis_field",
-        )
     values = cp.empty((field_count, indices.size), dtype=cp.complex64)
-    buffer = cp.empty(shape, dtype=cp.float32 if real_transform else cp.complex64) if field_count else None
-    plan = None
-    if not real_transform:
-        from cupyx.scipy.fftpack import get_fft_plan
-
-        plan = get_fft_plan(buffer, axes=(0, 1, 2), value_type="C2C")
-    fused_window = mode == "compact_r2c" and window is not None
+    buffer = cp.empty(shape, dtype=cp.float32) if field_count else None
+    fused_window = window is not None
     if fused_window:
         window_scalar, window_tensor = _windowed_basis_kernels(cp)
 
     def capture(row):
-        if window is not None and not fused_window:
-            cp.multiply(buffer, window, out=buffer)
         if virtual is not None:
             virtual.capture(cp, buffer, values[row], recorder)
             return
-        transformed = _transform_basis(runtime, cp, buffer, plan, shape, execution)
+        transformed = _transform_basis(cp, buffer, shape, execution)
         samples = transformed.ravel()[native]
         if reflect is not None:
             samples = cp.where(reflect, samples.conj(), samples)
@@ -501,15 +474,12 @@ def build_energy_basis(
         if aligned >= 0:
             capture_scalar(aligned, phi)
         for component, row in tensor_rows:
-            if direct:
-                polarization_field(phi, axes[0], axes[1], axes[component], angle.mx, angle.my, buffer)
+            a, b = _TENSOR_AXES[component]
+            if fused_window:
+                window_tensor(phi, axes[a], axes[b], *window, buffer)
             else:
-                a, b = _TENSOR_AXES[component]
-                if fused_window:
-                    window_tensor(phi, axes[a], axes[b], *window, buffer)
-                else:
-                    cp.multiply(phi, axes[a], out=buffer)
-                    cp.multiply(buffer, axes[b], out=buffer)
+                cp.multiply(phi, axes[a], out=buffer)
+                cp.multiply(buffer, axes[b], out=buffer)
             capture(row)
         del phi
         if tensor_rows:
@@ -544,53 +514,6 @@ def projection_channels(panels, angles):
     if not angles.needs_proj_y:
         return panels[0], None, None
     return panels[0], panels[1], panels[2] if angles.needs_proj_xy else None
-
-
-def project_energy(runtime, morphology, cp, basis, energy_index, energy, angle_family, recorder=None):
-    del recorder
-    shape_override = basis.shape_override
-    detector = runtime._detector_geometry(morphology, cp, shape_override=shape_override)
-    try:
-        projection = runtime._detector_projection_geometry(morphology, energy, cp, detector, shape_override=shape_override)
-        columns, z0, z1 = _detector_columns(cp, projection)
-        nx = detector.x_count
-        panel_shape = (detector.y_count, nx)
-        plane_size = math.prod(panel_shape)
-        a = detector.qx[columns % nx]
-        b = detector.qy[columns // nx]
-        k = np.float32(2.0 * math.pi / (1239.84197 / energy))
-        k_squared = np.float32(k * k)
-
-        def project_endpoint(endpoints, c):
-            tensor = mix_endpoint_tensor(cp, basis, energy_index, endpoints)
-            tensor *= runtime._one_by_four_pi
-            components = dict(zip(basis.components, tensor))
-            x = (components[0], components[1], components[2]) if angle_family.needs_proj_x else None
-            y = (components[1], components[3], components[4]) if angle_family.needs_proj_y else None
-            return runtime._detector_projection_coefficients_from_fft_slices(
-                a, b, c, k_squared, x if x is not None else y, y if y is not None else x,
-            )
-
-        panels = cp.full((3, *panel_shape), np.nan, dtype=cp.float32)
-        if columns.size:
-            if z0 is None:
-                values = project_endpoint(columns, k + detector.qz[0])
-            else:
-                z0_endpoints = z0.astype(columns.dtype) * plane_size + columns
-                z1_endpoints = z1.astype(columns.dtype) * plane_size + columns
-                lower = project_endpoint(z0_endpoints, k + detector.qz[z0])
-                upper = project_endpoint(z1_endpoints, k + detector.qz[z1])
-                frac = projection.frac.ravel()[columns]
-                keep = np.float32(1.0) - frac
-                values = tuple(keep * lo + frac * hi for lo, hi in zip(lower, upper))
-            for panel, values_at_columns in zip(panels, values):
-                panel.ravel()[columns] = values_at_columns
-
-        # The shared projector duplicates its first input for a single aligned
-        # family. An aligned y direction reads that result through proj_y.
-        return projection_channels(panels, angle_family)
-    finally:
-        runtime._discard_detector_projection_geometry(morphology, energy, shape_override=shape_override)
 
 
 def project_energy_fused(runtime, morphology, cp, basis, energy_index, energy, angles, recorder, pixel_region=None):

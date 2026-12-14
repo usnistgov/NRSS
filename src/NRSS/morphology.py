@@ -7,7 +7,6 @@ from .reader import read_material, read_config
 from .writer import write_opts, write_hdf5
 from .visualizer import morphology_visualizer
 from .backends import (
-    BackendUnavailableError,
     assess_array_for_backend,
     coerce_array_for_backend,
     get_namespace_module,
@@ -20,17 +19,13 @@ from .backends import (
     resolve_backend_runtime_contract,
     to_python_bool,
 )
-from .backends.cyrsoxs import (
-    cyrsoxs_input_mapping as _cyrsoxs_input_mapping,
-    require_cyrsoxs_module as _require_cyrsoxs_module,
-)
+from .backends.contracts import normalize_mixed_precision_mode_name
+from .backends.registry import requested_backend_name, warn_redirect
 from .backends.runtime import get_backend_runtime
 
 import numpy as np
-import xarray as xr
-import sys
-import os
 import copy
+import json
 
 from typing import Callable, TypeVar, ParamSpec
 
@@ -52,8 +47,7 @@ class _LegacyInputDataProxy:
         object.__setattr__(self, "_morphology", morphology)
 
     def __bool__(self):
-        # Keep internal ``if self.inputData`` checks behaving as if no pybind
-        # object exists for non-CyRSoXS backends.
+        # Preserve callers' check for the former external InputData object.
         return False
 
     def __repr__(self):
@@ -69,8 +63,7 @@ class _LegacyInputDataProxy:
             return self._morphology.numMaterial
         raise AttributeError(
             f"{type(self).__name__!s} does not provide attribute {name!r}. "
-            "Only the legacy config-like InputData surface is emulated for "
-            "non-CyRSoXS backends."
+            "The compatibility proxy exposes configuration fields."
         )
 
     def __setattr__(self, name, value):
@@ -79,8 +72,7 @@ class _LegacyInputDataProxy:
             return
         raise AttributeError(
             f"{type(self).__name__!s} does not support setting attribute {name!r}. "
-            "Only the legacy config-like InputData surface is emulated for "
-            "non-CyRSoXS backends."
+            "The compatibility proxy exposes configuration fields."
         )
 
     def setCaseType(self, value):
@@ -465,19 +457,21 @@ class Morphology:
         self._numMaterial = numMaterial
         self._PhysSize = PhysSize
         self.NumZYX = None
+        self._requested_backend = requested_backend_name(backend)
+        self._legacy_backend = (self._requested_backend or '').strip().lower().replace('_', '-') in (
+            'cyrsoxs', 'legacy-cyrsoxs',
+        )
         self._backend = resolve_backend_name(backend)
         self._backend_info = get_backend_info(self._backend)
         self._backend_runtime = get_backend_runtime(self._backend)
         self._resident_mode = _validate_resident_mode(resident_mode, self._backend)
         backend_options = {} if backend_options is None else dict(backend_options)
+        self._requested_backend_options = dict(backend_options)
+        self._requested_legacy_config = {}
+        if self._legacy_backend and "dtype" in backend_options:
+            normalize_backend_options("cyrsoxs", {"dtype": backend_options.pop("dtype")})
         self._backend_options = normalize_backend_options(self._backend, backend_options)
-        explicit_path_options = {"execution_path", "direct_polarization_backend", "direct_isotropic_mode"}
-        automatic_basis = self._backend_options.get("execution_path") == "tensor_coeff" or not (
-            explicit_path_options & backend_options.keys()
-        )
-        self._energy_basis_mode = self._backend_options.get(
-            "energy_basis_mode", "auto" if self._backend == "cupy-rsoxs" and automatic_basis else None,
-        )
+        self._energy_basis_mode = "compact_r2c"
         self._backend_array_contract = resolve_backend_array_contract(
             self._backend,
             self._backend_options,
@@ -489,6 +483,8 @@ class Morphology:
         )
         self._input_policy = _validate_input_policy(input_policy)
         self._output_policy = _validate_output_policy(output_policy)
+        if ownership_policy is None and self._legacy_backend:
+            ownership_policy = 'copy'
         self._ownership_policy = _validate_ownership_policy(ownership_policy, self._backend)
         self._results_locked = False
         self._backend_result = None
@@ -500,16 +496,14 @@ class Morphology:
         self.last_runtime_staging_report = []
         self.last_kernel_backend_report = {}
         self.last_kernel_preload_report = {}
-        self.inputData = None
-        if self._backend != "cyrsoxs":
-            self.inputData = _LegacyInputDataProxy(self)
+        self.inputData = _LegacyInputDataProxy(self)
         self.OpticalConstants = None
         self.voxelData = None
         self.scatteringPattern = None
         # add config keys and values to class dict
         for key in self.config_default:
             if key in config:
-                self.__dict__['_'+key] = config[key]
+                self.__dict__['_'+key] = self._effective_config_value(key, config[key])
             else:
                 self.__dict__['_'+key] = self.config_default[key]
 
@@ -666,9 +660,6 @@ class Morphology:
         else:
             self._CaseType = casevalue
 
-            if self.inputData:
-                cy = _require_cyrsoxs_module()
-                self.inputData.setCaseType(_cyrsoxs_input_mapping(cy)['CaseType'][1][casevalue])
 
     @property
     def Energies(self):
@@ -679,8 +670,6 @@ class Morphology:
         self._assert_mutation_allowed("Morphology.Energies")
         self._Energies = Elist
 
-        if self.inputData:
-            self.inputData.setEnergies(Elist)
 
     @property
     def EAngleRotation(self):
@@ -691,10 +680,6 @@ class Morphology:
         self._assert_mutation_allowed("Morphology.EAngleRotation")
         self._EAngleRotation = anglelist
 
-        if self.inputData:
-            self.inputData.setERotationAngle(StartAngle=anglelist[0],
-                                             EndAngle=anglelist[2],
-                                             IncrementAngle=anglelist[1])
 
     @property
     def MorphologyType(self):
@@ -708,9 +693,6 @@ class Morphology:
         else:
             self._MorphologyType = value
 
-            if self.inputData:
-                cy = _require_cyrsoxs_module()
-                self.inputData.setMorphologyType(_cyrsoxs_input_mapping(cy)['MorphologyType'][1][value])
 
     @property
     def AlgorithmType(self):
@@ -723,8 +705,6 @@ class Morphology:
             raise ValueError('AlgorithmType must be 0 (communication minimizing) or 1 (memory minimizing).')
         else:
             self._AlgorithmType = value
-            if self.inputData:
-                self.inputData.setAlgorithm(AlgorithmID=value,MaxStreams=1)
 
     @property
     def WindowingType(self):
@@ -738,9 +718,6 @@ class Morphology:
         else:
             self._WindowingType = value
 
-            if self.inputData:
-                cy = _require_cyrsoxs_module()
-                self.inputData.windowingType = _cyrsoxs_input_mapping(cy)['WindowingType'][1][value]
 
     @property
     def RotMask(self):
@@ -754,8 +731,6 @@ class Morphology:
         else:
             self._RotMask = value
 
-            if self.inputData:
-                self.inputData.rotMask = self._RotMask
 
     @property
     def EwaldsInterpolation(self):
@@ -767,11 +742,8 @@ class Morphology:
         if (value != 0) & (value != 1):
             raise ValueError('EwaldsInterpolation must be 0 (Nearest Neighbor) or 1 (Trilinear).')
         else:
-            self._EwaldsInterpolation = value
+            self._EwaldsInterpolation = self._effective_config_value("EwaldsInterpolation", value)
 
-            if self.inputData:
-                cy = _require_cyrsoxs_module()
-                self.inputData.interpolationType = _cyrsoxs_input_mapping(cy)['EwaldsInterpolation'][1][value]
 
     @property
     def ReferenceFrame(self):
@@ -783,11 +755,8 @@ class Morphology:
         if (value != 0) & (value != 1):
             raise ValueError('ReferenceFrame must be 0 (Material Frame) or 1 (Lab Frame - Default).')
         else:
-            self._ReferenceFrame = value
+            self._ReferenceFrame = self._effective_config_value("ReferenceFrame", value)
 
-            if self.inputData:
-                cy = _require_cyrsoxs_module()
-                self.inputData.referenceFrame = _cyrsoxs_input_mapping(cy)['ReferenceFrame'][1][value]
 
     @property
     def simulated(self):
@@ -860,20 +829,10 @@ class Morphology:
         if val < 0:
             raise ValueError('PhysSize must be greater than 0')
         self._PhysSize = float(val)
-        # update inputData object
-        if self.inputData:
-            self.inputData.setPhysSize(self._PhysSize)
 
     @property
     def numMaterial(self):
         return self._numMaterial
-
-    def _require_backend(self, backend_name, operation):
-        if self.backend != backend_name:
-            raise BackendUnavailableError(
-                f"{operation} requires backend {backend_name!r}, but this Morphology "
-                f"is configured for backend {self.backend!r}."
-            )
 
     def _refresh_backend_info(self):
         self._backend_info = get_backend_info(self.backend)
@@ -964,16 +923,27 @@ class Morphology:
         if unsupported:
             raise TypeError(self._format_backend_input_error(unsupported, strict=False))
 
+        promote_legacy_half = normalize_mixed_precision_mode_name(
+            self._requested_backend_options.get("mixed_precision_mode")
+        ) is not None
         if self._effective_input_policy() == 'strict':
             required = [
                 plan for plan in reports
                 if plan.original_namespace != 'missing' and self._plan_requires_coercion(plan)
             ]
-            if required:
-                raise TypeError(self._format_backend_input_error(required, strict=True))
-            setattr(self, report_attr, reports)
-            self.input_compatibility_report = reports
-            return self.input_compatibility_report
+            incompatible = [
+                plan for plan in required
+                if not (
+                    promote_legacy_half and plan.original_dtype == "float16"
+                    and plan.transfer == "none" and not plan.requires_layout_copy
+                )
+            ]
+            if incompatible:
+                raise TypeError(self._format_backend_input_error(incompatible, strict=True))
+            if not required:
+                setattr(self, report_attr, reports)
+                self.input_compatibility_report = reports
+                return self.input_compatibility_report
 
         contract = self._backend_array_contract
         backend_name = self._backend
@@ -1025,6 +995,16 @@ class Morphology:
     #     if self.OpticalConstants:
     #         self.update_optical_constants()
 
+    def _effective_config_value(self, key, value):
+        legacy_values = {"EwaldsInterpolation": (0, 1), "ReferenceFrame": (0, 1)}
+        if self._legacy_backend and key in legacy_values and value == legacy_values[key][0]:
+            replacement = legacy_values[key][1]
+            self._requested_legacy_config[key] = value
+            warn_redirect(key, str(value), str(replacement))
+            return replacement
+        self._requested_legacy_config.pop(key, None)
+        return value
+
     @property
     def config(self):
         return {key: self.__dict__['_'+key] for key in self.config_default}
@@ -1034,7 +1014,7 @@ class Morphology:
         self._assert_mutation_allowed("Morphology.config")
         for key in dict1:
             if key in self.config_default:
-                self.__dict__['_'+key] = dict1[key]
+                self.__dict__['_'+key] = self._effective_config_value(key, dict1[key])
             else:
                 warnings.warn(f'Key {key} not supported')
 
@@ -1092,116 +1072,23 @@ class Morphology:
         return self._backend_runtime.prepare(self)
 
     def create_inputData(self):
-        self._require_backend('cyrsoxs', 'create_inputData')
-        cy = _require_cyrsoxs_module()
-        self.inputData = cy.InputData(NumMaterial=self._numMaterial)
-        # parse config dictionary and assign to appropriate places in inputData object
-        self.config_to_inputData()
-
-        if self.NumZYX is None:
+        warn_redirect("method", "'create_inputData'", "morph.inputData")
+        self.inputData = _LegacyInputDataProxy(self)
+        if self.NumZYX is None and self.materials:
             self.NumZYX = self.materials[1].NumZYX
 
-        # only support ZYX ordering at the moment
-        self.inputData.setDimensions(self.NumZYX, cy.MorphologyOrder.ZYX)
-
-        if self.PhysSize is not None:
-            self.inputData.setPhysSize(self.PhysSize)
-
-        if not self.inputData.validate():
-            warnings.warn('Validation failed. Double check inputData values')
-
-    def create_optical_constants(self):
-        self._require_backend('cyrsoxs', 'create_optical_constants')
-        cy = _require_cyrsoxs_module()
-        self.OpticalConstants = cy.RefractiveIndex(self.inputData)
-        self.update_optical_constants()        
-        if not self.OpticalConstants.validate():
-            warnings.warn('Validation failed. Double check optical constant values')
-
-    def update_optical_constants(self):
-        # Pre-allocate list to avoid repeated allocations
-        all_constants = [None] * self._numMaterial
-        for energy in self.Energies:
-            # Update list in-place
-            for ID in range(1, self.numMaterial+1):
-                all_constants[ID-1] = self.materials[ID].opt_constants[energy]
-            self.OpticalConstants.addData(OpticalConstants=all_constants, Energy=energy)
-
-    def create_voxel_data(self):
-        self._require_backend('cyrsoxs', 'create_voxel_data')
-        cy = _require_cyrsoxs_module()
-        self.voxelData = cy.VoxelData(InputData=self.inputData)
-        self.update_voxel_data()
-        if not self.voxelData.validate():
-            warnings.warn('Validation failed. Double check voxel data values')
-
-    def update_voxel_data(self):
-        self._require_backend('cyrsoxs', 'update_voxel_data')
-        self._normalize_material_contracts()
-        self.last_backend_coercion_report = []
-        for ID in range(1, self.numMaterial+1):
-            mat = self.materials[ID]
-            effective_fields = self._material_effective_fields(mat)
-            s = self._coerce_material_field(effective_fields['S'], field_name='S', material_id=ID)
-            theta = self._coerce_material_field(effective_fields['theta'], field_name='theta', material_id=ID)
-            psi = self._coerce_material_field(effective_fields['psi'], field_name='psi', material_id=ID)
-            vfrac = self._coerce_material_field(effective_fields['Vfrac'], field_name='Vfrac', material_id=ID)
-            
-            self.voxelData.addVoxelData(
-                S=s,
-                Theta=theta,
-                Psi=psi,
-                Vfrac=vfrac,
-                MaterialID=ID)
-
     def config_to_inputData(self):
-        self._require_backend('cyrsoxs', 'config_to_inputData')
-        cy = _require_cyrsoxs_module()
-        input_mapping = _cyrsoxs_input_mapping(cy)
-        for key in self.config:
-            if key == "Energies":
-                self.inputData.setEnergies(self.config[key])
-            elif key == 'EAngleRotation':
-                angles = self.config[key]
-                self.inputData.setERotationAngle(StartAngle=float(angles[0]),
-                                                 EndAngle=float(angles[2]),
-                                                 IncrementAngle=float(angles[1]))
-            elif key == 'AlgorithmType':
-                self.inputData.setAlgorithm(AlgorithmID=self.config[key], MaxStreams=1)
-            # if the key corresponds to one of the idiosyncratic methods, use this
-            elif key in input_mapping.keys():
-                func = getattr(self.inputData, input_mapping[key][0])
-                if callable(func):
-                    func(input_mapping[key][1][self.config[key]])
-                # if the attribute is not callable, use input_mapping to set the attribute
-                else:
-                    setattr(self.inputData,
-                            input_mapping[key][0],
-                            input_mapping[key][1][self.config[key]])
-            else:
-                warnings.warn(f'{key} is currently not implemented')
+        # The compatibility proxy reads the morphology's current configuration.
+        warn_redirect("method", "'config_to_inputData'", "morph.config")
 
     def create_update_cy(self):
-        self._require_backend('cyrsoxs', 'create_update_cy')
-        self.refresh_backend_assessment()
-        # create or update all CyRSoXS objects
-        if self.inputData:
-            self.config_to_inputData()
-        else:
-            self.create_inputData()
+        warn_redirect("method", "'create_update_cy'", "morph.prepare()")
+        self.prepare()
 
-        # create or update OpticalConstants
-        if self.OpticalConstants:
-            self.update_optical_constants()            
-        else:
-            self.create_optical_constants()
-
-        # create or udpate voxelData
-        if self.voxelData:
-            self.voxelData.reset()
-            self.update_voxel_data()
-        else:
-            self.create_voxel_data()
+    create_optical_constants = create_update_cy
+    update_optical_constants = create_update_cy
+    create_voxel_data = create_update_cy
+    update_voxel_data = create_update_cy
 
     def write_to_file(self, fname, author='NIST'):
         self._normalize_material_contracts()
@@ -1240,59 +1127,26 @@ class Morphology:
         )
 
     def scattering_to_xarray(self, return_xarray=True, print_vec_info=False):
-        if self.backend != "cyrsoxs":
-            if self._backend_result is None:
-                warnings.warn('You haven\'t run your simulation yet')
-                return None
-            scattering_data = self._backend_result.to_xarray()
-            if return_xarray:
-                return scattering_data
-            self.scattering_data = scattering_data
+        if self._backend_result is None:
+            warnings.warn("You haven't run your simulation yet", stacklevel=2)
             return None
+        scattering_data = self._backend_result.to_xarray()
+        if return_xarray:
+            return scattering_data
+        self.scattering_data = scattering_data
+        return None
 
-        if self.simulated:
-            if not print_vec_info:
-                old_stdout = sys.stdout
-                f = open(os.devnull, 'w')
-                sys.stdout = f
+    def _backend_provenance(self):
+        return {
+            "backend": self.backend,
+            "backend_requested": self._requested_backend or "default",
+            "legacy_config_requested": json.dumps(self._requested_legacy_config, sort_keys=True),
+            "backend_options_requested": json.dumps(self._requested_backend_options, default=str, sort_keys=True),
+            "backend_options_effective": json.dumps(
+                {**self._backend_options, "energy_basis_mode": self._energy_basis_mode}, default=str, sort_keys=True,
+            ),
+        }
 
-            try:
-                # Get data in [energy, NumY, NumX] shape
-                scattering_data = self.scatteringPattern.writeAllToNumpy(kID=0)
-                
-                # Pre-compute FFT frequencies once
-                ny, nx = self.NumZYX[1:]
-                d = self.PhysSize
-                
-                # Calculate q-vectors
-                qy = 2*np.pi*np.fft.fftshift(np.fft.fftfreq(ny, d=d))
-                qx = 2*np.pi*np.fft.fftshift(np.fft.fftfreq(nx, d=d))
-                
-                # Create DataArray with pre-computed coordinates
-                scattering_data = xr.DataArray(
-                    scattering_data,
-                    dims=['energy', 'qy', 'qx'],
-                    coords={'qy': qy, 'qx': qx, 'energy': self.config['Energies']},
-                    attrs={
-                        'phys_size_nm': float(self.PhysSize),
-                        'z_dim': int(self.NumZYX[0]),
-                    },
-                )
-                
-                if return_xarray:
-                    return scattering_data
-                else:
-                    self.scattering_data = scattering_data
-                    
-            finally:
-                if not print_vec_info:
-                    sys.stdout = old_stdout
-                    f.close()
-        else:
-            warnings.warn('You haven\'t run your simulation yet')
-
-    # TODO : restructure to have a single checkH5 engine for both NRSS and
-    # command line formats
     def check_materials(self, quiet=True):
         self._normalize_material_contracts()
         coerced_vfracs = []

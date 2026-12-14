@@ -160,7 +160,7 @@ def test_core_shell_sim_regression_pybind(nrss_path: ComputationPath):
         raise AssertionError("; ".join(failures))
 
 
-@pytest.mark.path_subset("cupy_tensor_coeff", "cupy_direct_polarization")
+@pytest.mark.path_subset("cupy_tensor_coeff")
 @pytest.mark.gpu
 @pytest.mark.slow
 @pytest.mark.physics_validation

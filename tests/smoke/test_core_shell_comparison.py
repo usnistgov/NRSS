@@ -53,7 +53,7 @@ def test_core_shell_comparison_reports_peak_residual_location_and_count():
 
 
 @pytest.mark.gpu
-@pytest.mark.path_subset("cupy_tensor_coeff", "cupy_direct_polarization")
+@pytest.mark.path_subset("cupy_tensor_coeff")
 @pytest.mark.usefixtures("nrss_path")
 def test_small_core_shell_direct_polarization_matches_compact_tensor():
     """Check the direct detector against compact tensor for a small CoreShell film."""
