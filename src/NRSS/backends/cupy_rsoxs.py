@@ -16,8 +16,9 @@ from typing import Any
 import numpy as np
 import xarray as xr
 
-from . import _cupy_detector, _cupy_materials
+from . import _cupy_detector, _cupy_materials, _cupy_reduction
 from ._cupy_detector import _DETECTOR_GRID_CONVENTION
+from ._cupy_reduction import _ReducedResultPlan
 from ._cupy_materials import _RuntimeMaterialView as _RuntimeMaterialView
 from .arrays import inspect_array
 from .contracts import normalize_virtual_3d_pad_shape, normalize_virtual_pad_material
@@ -312,29 +313,6 @@ def require_cupy_modules():
         )
 
     return cp, ndimage
-
-
-@dataclass(frozen=True)
-class _ReducedResultPlan:
-    result_layout: str
-    result_shape: tuple[int, ...]
-    center: tuple[float, float]
-    radius: float
-    radial_step_pixels: tuple[float, float]
-    chi: np.ndarray
-    q: np.ndarray
-    q_perp: np.ndarray | None
-    q_abs: np.ndarray | None
-    attrs: dict[str, Any]
-    device_q_axes: Any | None = None
-    device_q_common: Any | None = None
-    device_q_bounds: Any | None = None
-    channel_names: tuple[str, ...] = ()
-    total_chi_wedge_deg: float | None = None
-    device_all_chi_weights: Any | None = None
-    device_sector_weights: Any | None = None
-    source_q_count: int | None = None
-    projection_demand: Any | None = None
 
 
 def _materialize_backend_array(data):
@@ -1046,394 +1024,27 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
             flush=True,
         )
 
-    def _reduced_result_plan(
-        self,
-        *,
-        morphology,
-        projection_shape: tuple[int, int],
-        energies: tuple[float, ...],
-        cp,
-        result_layout: str,
-        shape_override=None,
-        padding_attrs=None,
-    ) -> _ReducedResultPlan:
-        qy, qx = self._detector_q_axes(morphology, projection_shape)
-        center = (
-            self._axis_center_from_q_axis(qy),
-            self._axis_center_from_q_axis(qx),
-        )
-        extent_y = projection_shape[0] - center[0]
-        extent_x = projection_shape[1] - center[1]
-        radius = math.hypot(extent_y, extent_x)
-        q_count = int(np.ceil(radius))
-        if q_count <= 0:
-            raise ValueError(f"Integrated result computed a non-positive polar radius {radius!r}.")
+    _reduced_result_plan = _cupy_reduction.reduced_result_plan
 
-        chi = np.linspace(-179.5, 179.5, 360, dtype=np.float64)
-        d = float(morphology.PhysSize)
-        dq_y = 2.0 * math.pi / (qy.size * d)
-        dq_x = 2.0 * math.pi / (qx.size * d)
-        radial_step_q = math.hypot(extent_y * dq_y, extent_x * dq_x) / q_count
-        q_perp = np.arange(q_count, dtype=np.float64) * radial_step_q
-        # A circle in q has different pixel radii when the detector is rectangular.
-        radial_step_pixels = (radial_step_q / dq_y, radial_step_q / dq_x)
-        shape_zyx = self._shape_tuple(morphology, shape_override)
-        z_dim = shape_zyx[0]
-        nrss_semantic_mode = "2d_reciprocal_plane" if z_dim == 1 else "3d_detector_aware"
-        attrs: dict[str, Any] = {
-            "radial_semantics": "q_perp" if z_dim == 1 else "q_abs_detector_corrected",
-            "source_integrator": "cupy-rsoxs",
-            "integration_compatibility": "NRSSIntegrator",
-            "detector_grid_convention": _DETECTOR_GRID_CONVENTION,
-            "radial_grid_convention": "sampled_q_v1",
-            "nrss_semantic_mode": nrss_semantic_mode,
-            "phys_size_nm": float(morphology.PhysSize),
-            "z_dim": z_dim,
-            "shape_zyx": shape_zyx,
-            "result_layout": result_layout,
-            **(padding_attrs or {}),
-        }
-        if energies:
-            attrs["energy_ev"] = float(energies[0])
-
-        q = q_perp
-        q_perp_coord = None
-        q_abs = None
-        device_q_axes = None
-        device_q_common = None
-        device_q_bounds = None
-
-        if nrss_semantic_mode == "3d_detector_aware":
-            q_axes = self._detector_corrected_q_batch(q_perp, np.asarray(energies, dtype=np.float64))
-            if len(energies) == 1:
-                q = np.asarray(q_axes[0], dtype=np.float64)
-                if not np.allclose(q, q_perp, atol=0.0, rtol=0.0):
-                    q_perp_coord = q_perp
-            else:
-                q_grid_mode = self._result_q_grid_mode(morphology)
-                q_common = self._shared_q_grid(q_axes, mode=q_grid_mode)
-                q_abs = np.asarray(q_axes, dtype=np.float64)
-                attrs.pop("energy_ev", None)
-                if q_common is not None:
-                    q = q_common
-                    if q_grid_mode == "union":
-                        attrs["radial_coordinate_mode"] = (
-                            "shared_q_grid_union_interpolated"
-                        )
-                        attrs["result_q_grid_mode"] = "union"
-                        attrs["q_axis_note"] = (
-                            "The q dimension is a shared detector-corrected q grid spanning the union "
-                            "of all slices. Values outside each slice's physical q support are NaN; "
-                            "exact per-slice q values before interpolation remain in q_abs."
-                        )
-                    else:
-                        attrs["radial_coordinate_mode"] = "shared_q_grid_interpolated"
-                        attrs["q_axis_note"] = (
-                            "The q dimension is a shared detector-corrected q grid spanning the overlap "
-                            "of all slices. Exact per-slice q values before interpolation remain in q_abs."
-                        )
-                    device_q_axes = cp.asarray(q_abs)
-                    device_q_common = cp.asarray(q_common)
-                    device_q_bounds = cp.asarray(self._common_q_bounds(q_abs, q_common))
-                else:
-                    q = np.arange(q_perp.size, dtype=np.int64)
-                    q_perp_coord = q_perp
-                    attrs["radial_coordinate_mode"] = "per_slice_q_abs"
-                    attrs["q_axis_note"] = (
-                        "The q dimension indexes radial bins. Exact detector-corrected q values are "
-                        "stored in the q_abs coordinate."
-                    )
-
-        total_chi_wedge_deg = None
-        device_all_chi_weights = None
-        device_sector_weights = None
-        channel_names: tuple[str, ...] = ()
-        if result_layout == "integrated":
-            result_shape = (len(energies), chi.size, q.size)
-        elif result_layout == "i_only":
-            result_shape = (len(energies), q.size)
-            attrs["chi_reduction"] = "full_circle_weighted_mean"
-            device_all_chi_weights = cp.asarray(np.ones(chi.size, dtype=np.float64))
-        elif result_layout == "i_para_i_perp":
-            total_chi_wedge_deg = self._total_chi_wedge_deg(morphology)
-            channel_names = ("I_para", "I_perp")
-            attrs["chi_reduction"] = "sector_edge_overlap_weighted_mean"
-            attrs["total_chi_wedge_deg"] = total_chi_wedge_deg
-            result_shape = (len(energies), len(channel_names), q.size)
-            device_sector_weights = cp.asarray(
-                self._sector_mean_weights(chi, total_chi_wedge_deg),
-                dtype=cp.float64,
-            )
-        elif result_layout == "i_a":
-            total_chi_wedge_deg = self._total_chi_wedge_deg(morphology)
-            channel_names = ("I", "A")
-            attrs["chi_reduction"] = "mixed_full_circle_and_sector_edge_overlap"
-            attrs["total_chi_wedge_deg"] = total_chi_wedge_deg
-            result_shape = (len(energies), len(channel_names), q.size)
-            device_all_chi_weights = cp.asarray(np.ones(chi.size, dtype=np.float64))
-            device_sector_weights = cp.asarray(
-                self._sector_mean_weights(chi, total_chi_wedge_deg),
-                dtype=cp.float64,
-            )
-        else:
-            raise ValueError(f"Unsupported reduced result layout {result_layout!r}.")
-
-        return _ReducedResultPlan(
-            result_layout=result_layout,
-            result_shape=result_shape,
-            center=center,
-            radius=radius,
-            radial_step_pixels=radial_step_pixels,
-            chi=chi,
-            q=np.asarray(q),
-            q_perp=None if q_perp_coord is None else np.asarray(q_perp_coord),
-            q_abs=None if q_abs is None else np.asarray(q_abs),
-            attrs=attrs,
-            device_q_axes=device_q_axes,
-            device_q_common=device_q_common,
-            device_q_bounds=device_q_bounds,
-            channel_names=channel_names,
-            total_chi_wedge_deg=total_chi_wedge_deg,
-            device_all_chi_weights=device_all_chi_weights,
-            device_sector_weights=device_sector_weights,
-        )
-
-    @staticmethod
-    def _axis_center_from_q_axis(axis: np.ndarray) -> float:
-        return float(np.interp(0.0, np.asarray(axis, dtype=np.float64), np.arange(len(axis), dtype=np.float64)))
+    _axis_center_from_q_axis = staticmethod(_cupy_reduction.axis_center_from_q_axis)
 
     _detector_q_axes = staticmethod(_cupy_detector.detector_q_axes)
 
-    @staticmethod
-    def _detector_corrected_q_batch(q_perp_axis: np.ndarray, energies: np.ndarray) -> np.ndarray:
-        q_perp_axis = np.asarray(q_perp_axis, dtype=np.float64)[None, :]
-        energy_ev = np.asarray(energies, dtype=np.float64).reshape(-1, 1)
-        wavelength_nm = 1239.84197 / energy_ev
-        k = 2.0 * np.pi / wavelength_nm
-        val = k * k - q_perp_axis * q_perp_axis
-        valid = val >= 0.0
-        qz = -k + np.sqrt(val, where=valid, out=np.full_like(val, np.nan, dtype=np.float64))
-        q = np.full_like(val, np.nan, dtype=np.float64)
-        q_perp_broadcast = np.broadcast_to(q_perp_axis, val.shape)
-        q[valid] = np.sqrt(q_perp_broadcast[valid] * q_perp_broadcast[valid] + qz[valid] * qz[valid])
-        return q
+    _detector_corrected_q_batch = staticmethod(_cupy_reduction.detector_corrected_q_batch)
 
-    @staticmethod
-    def _shared_q_grid(
-        q_axes: np.ndarray,
-        *,
-        mode: str = "intersection",
-    ) -> np.ndarray | None:
-        lower_bounds = []
-        upper_bounds = []
-        n_points = None
-        for axis in np.asarray(q_axes, dtype=np.float64):
-            finite = axis[np.isfinite(axis)]
-            if finite.size < 2:
-                return None
-            lower_bounds.append(float(np.min(finite)))
-            upper_bounds.append(float(np.max(finite)))
-            n_points = axis.size if n_points is None else min(n_points, axis.size)
+    _shared_q_grid = staticmethod(_cupy_reduction.shared_q_grid)
 
-        if mode == "intersection":
-            q_min = max(lower_bounds)
-            q_max = min(upper_bounds)
-        elif mode == "union":
-            q_min = min(lower_bounds)
-            q_max = max(upper_bounds)
-        else:
-            raise ValueError(f"Unsupported shared q-grid mode {mode!r}.")
-        if (
-            not np.isfinite(q_min)
-            or not np.isfinite(q_max)
-            or q_max <= q_min
-            or n_points is None
-            or n_points < 2
-        ):
-            return None
-        return np.linspace(q_min, q_max, int(n_points), dtype=np.float64)
+    _integrate_projection_chunk = _cupy_reduction.integrate_projection_chunk
 
-    def _integrate_projection_chunk(
-        self,
-        projections,
-        *,
-        energy_start: int,
-        reduction_plan: _ReducedResultPlan,
-        cp,
-        out=None,
-    ):
-        source_count = reduction_plan.source_q_count
-        if source_count != 0:
-            reduced = self._warp_polar_batched_xp(
-                projections,
-                center=reduction_plan.center,
-                radius=reduction_plan.radius if source_count is None else source_count,
-                radial_step_pixels=reduction_plan.radial_step_pixels,
-                xp=cp,
-                projection_demand=reduction_plan.projection_demand,
-            )
-        if source_count is not None and source_count < reduction_plan.q.size:
-            # Restore the original stride for common-q interpolation and chi means.
-            full = cp.empty((projections.shape[0], reduction_plan.chi.size, reduction_plan.q.size), dtype=cp.float64)
-            if source_count:
-                full[..., :source_count] = reduced
-            full[..., source_count:] = np.nan
-            reduced = full
-        if reduction_plan.device_q_bounds is not None:
-            energies = slice(energy_start, energy_start + reduced.shape[0])
-            return self._interp_chunk_to_common_q_cupy(
-                reduced,
-                q_axes=reduction_plan.device_q_axes[energies],
-                q_common=reduction_plan.device_q_common,
-                bounds=reduction_plan.device_q_bounds[energies],
-                cp=cp,
-                out=out,
-            )
-        if out is not None:
-            out[...] = reduced
-            return out
-        return reduced
+    _reduce_integrated_chunk_for_layout = _cupy_reduction.reduce_integrated_chunk_for_layout
 
-    def _reduce_integrated_chunk_for_layout(
-        self,
-        reduced,
-        *,
-        reduction_plan: _ReducedResultPlan,
-        cp,
-        out=None,
-    ):
-        result_layout = reduction_plan.result_layout
-        if result_layout == "integrated":
-            if out is not None:
-                out[...] = reduced
-                return out
-            return reduced
+    _weighted_nanmean_over_chi = staticmethod(_cupy_reduction.weighted_nanmean_over_chi)
 
-        if result_layout == "i_only":
-            final = self._weighted_nanmean_over_chi(
-                reduced,
-                weights=reduction_plan.device_all_chi_weights,
-                cp=cp,
-            )
-        elif result_layout == "i_para_i_perp":
-            final = self._weighted_nanmean_over_chi(
-                reduced,
-                weights=reduction_plan.device_sector_weights,
-                cp=cp,
-            )
-        elif result_layout == "i_a":
-            i_mean = self._weighted_nanmean_over_chi(
-                reduced,
-                weights=reduction_plan.device_all_chi_weights,
-                cp=cp,
-            )
-            sectors = self._weighted_nanmean_over_chi(
-                reduced,
-                weights=reduction_plan.device_sector_weights,
-                cp=cp,
-            )
-            i_para = sectors[:, 0, :]
-            i_perp = sectors[:, 1, :]
-            denom = i_para + i_perp
-            anisotropy = cp.full_like(i_para, cp.nan)
-            valid = cp.isfinite(i_para) & cp.isfinite(i_perp) & cp.isfinite(denom) & (denom != 0)
-            anisotropy[valid] = (i_para[valid] - i_perp[valid]) / denom[valid]
-            final = cp.stack((i_mean, anisotropy), axis=1)
-        else:
-            raise ValueError(f"Unsupported reduced result layout {result_layout!r}.")
+    _sector_mean_weights = classmethod(_cupy_reduction.sector_mean_weights)
 
-        if out is not None:
-            out[...] = final
-            return out
-        return final
+    _circular_interval_weights = staticmethod(_cupy_reduction.circular_interval_weights)
 
-    @staticmethod
-    def _weighted_nanmean_over_chi(values, *, weights, cp):
-        values = cp.asarray(values)
-        weights = cp.asarray(weights, dtype=values.dtype)
-        finite = cp.isfinite(values)
-        safe_values = cp.where(finite, values, 0)
-        finite_weights = finite.astype(values.dtype)
-
-        if weights.ndim == 1:
-            numerator = cp.tensordot(safe_values, weights, axes=([1], [0]))
-            denominator = cp.tensordot(finite_weights, weights, axes=([1], [0]))
-        elif weights.ndim == 2:
-            numerator = cp.moveaxis(cp.tensordot(safe_values, weights, axes=([1], [1])), -1, 1)
-            denominator = cp.moveaxis(cp.tensordot(finite_weights, weights, axes=([1], [1])), -1, 1)
-        else:
-            raise ValueError(f"Weighted chi mean expects 1D or 2D weights, received {weights.ndim}D.")
-
-        averaged = cp.full_like(numerator, cp.nan)
-        valid = denominator > 0
-        averaged[valid] = numerator[valid] / denominator[valid]
-        return averaged
-
-    @classmethod
-    def _sector_mean_weights(cls, chi: np.ndarray, total_chi_wedge_deg: float) -> np.ndarray:
-        half_width = float(total_chi_wedge_deg) / 2.0
-        parallel_intervals = (
-            (-half_width, half_width),
-            (180.0 - half_width, 180.0 + half_width),
-        )
-        perpendicular_intervals = (
-            (90.0 - half_width, 90.0 + half_width),
-            (270.0 - half_width, 270.0 + half_width),
-        )
-        return np.stack(
-            (
-                cls._circular_interval_weights(chi, parallel_intervals),
-                cls._circular_interval_weights(chi, perpendicular_intervals),
-            ),
-            axis=0,
-        )
-
-    @staticmethod
-    def _circular_interval_weights(
-        chi: np.ndarray,
-        intervals: tuple[tuple[float, float], ...],
-    ) -> np.ndarray:
-        centers = np.asarray(chi, dtype=np.float64)
-        if centers.ndim != 1 or centers.size < 1:
-            raise ValueError("Chi coordinates must be a non-empty 1D array.")
-        if centers.size == 1:
-            step = 360.0
-        else:
-            step = float(np.diff(centers).mean())
-        base_start = float(centers[0] - step / 2.0)
-        base_end = float(centers[-1] + step / 2.0)
-        edges = np.linspace(base_start, base_end, centers.size + 1, dtype=np.float64)
-        weights = np.zeros(centers.size, dtype=np.float64)
-
-        for start, stop in intervals:
-            start = float(start)
-            stop = float(stop)
-            if stop < start:
-                start, stop = stop, start
-            for shift in (-360.0, 0.0, 360.0):
-                shifted_start = start + shift
-                shifted_stop = stop + shift
-                overlap_start = np.maximum(edges[:-1], shifted_start)
-                overlap_stop = np.minimum(edges[1:], shifted_stop)
-                weights += np.clip(overlap_stop - overlap_start, 0.0, None)
-
-        return weights / step
-
-    @staticmethod
-    def _common_q_bounds(q_axes, q_common):
-        """Plan radial sample pairs once per energy for all azimuthal rows."""
-        bounds = np.full((len(q_axes), q_common.size, 2), -1, dtype=np.int32)
-        for index, axis in enumerate(q_axes):
-            bins = np.flatnonzero(np.isfinite(axis))
-            bins = bins[np.r_[True, np.diff(axis[bins]) > 0]] if bins.size else bins
-            if bins.size < 2:
-                continue
-            samples = axis[bins]
-            supported = (q_common >= samples[0]) & (q_common <= samples[-1])
-            lower = np.searchsorted(samples, q_common[supported], side="right") - 1
-            bounds[index, supported, 0] = bins[lower]
-            bounds[index, supported, 1] = bins[np.minimum(lower + 1, bins.size - 1)]
-        return bounds
+    _common_q_bounds = staticmethod(_cupy_reduction.common_q_bounds)
 
     @staticmethod
     def _interp_chunk_to_common_q_cupy(values, *, q_axes, q_common, bounds, cp, out=None):
