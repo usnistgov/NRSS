@@ -16,7 +16,9 @@ from typing import Any
 import numpy as np
 import xarray as xr
 
-from .arrays import assess_array_for_backend_runtime, coerce_array_for_backend, inspect_array
+from . import _cupy_materials
+from ._cupy_materials import _RuntimeMaterialView as _RuntimeMaterialView
+from .arrays import inspect_array
 from .contracts import normalize_virtual_3d_pad_shape, normalize_virtual_pad_material
 from .registry import BackendUnavailableError
 from .runtime import BackendRuntime
@@ -122,21 +124,6 @@ class _RecordedEventRange:
     segment: str
     start: Any
     stop: Any
-
-
-@dataclass(frozen=True)
-class _RuntimeMaterialView:
-    materialID: int
-    opt_constants: dict[float, list[float]]
-    Vfrac: Any
-    S: Any
-    theta: Any
-    psi: Any
-    is_full_isotropic: bool
-    phi_a: Any | None = None
-    sx: Any | None = None
-    sy: Any | None = None
-    sz: Any | None = None
 
 
 @dataclass(frozen=True)
@@ -2141,30 +2128,11 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
             zy = wz * wy
         return (zy, wx) if separable else zy * wx
 
-    def _is_runtime_zero_field_array(self, value, cp) -> bool:
-        if value is None:
-            return False
-        info = inspect_array(value)
-        namespace = info["namespace"]
-        if namespace == "numpy":
-            return bool(np.count_nonzero(np.asarray(value)) == 0)
-        if namespace == "cupy":
-            return bool(int(cp.count_nonzero(value).item()) == 0)
-        raise TypeError(
-            "cupy-rsoxs runtime zero-field detection requires numpy or cupy arrays, "
-            f"received namespace {namespace!r}."
-        )
+    _is_runtime_zero_field_array = _cupy_materials.is_runtime_zero_field_array
 
-    def _supports_runtime_zero_field_shortcut(self, morphology) -> bool:
-        return self._execution_path(morphology) in {"tensor_coeff", "direct_polarization"}
+    _supports_runtime_zero_field_shortcut = _cupy_materials.supports_runtime_zero_field_shortcut
 
-    def _uses_host_reusable_precompute(self, morphology) -> bool:
-        if str(getattr(morphology, "resident_mode", "")) != "host":
-            return False
-        if self._execution_path(morphology) not in {"tensor_coeff", "direct_polarization"}:
-            return False
-        runtime_dtype = str(morphology._runtime_compute_contract.get("runtime_dtype", "float32"))
-        return runtime_dtype == "float32"
+    _uses_host_reusable_precompute = _cupy_materials.uses_host_reusable_precompute
 
     def _direct_isotropic_mode(self, morphology) -> str | None:
         if self._execution_path(morphology) != "direct_polarization":
@@ -2175,149 +2143,13 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
     def _uses_direct_cached_isotropic_base(self, morphology) -> bool:
         return self._direct_isotropic_mode(morphology) == "cached_base"
 
-    def _material_is_runtime_zero_field(self, morphology, material, cp) -> bool:
-        if not self._supports_runtime_zero_field_shortcut(morphology):
-            return False
-        if morphology._material_is_explicit_isotropic(material):
-            return False
-        return all(
-            self._is_runtime_zero_field_array(getattr(material, field_name), cp)
-            for field_name in ("S", "theta", "psi")
-        )
+    _material_is_runtime_zero_field = _cupy_materials.material_is_runtime_zero_field
 
-    def _stage_runtime_field(
-        self,
-        value,
-        *,
-        field_name: str,
-        material_id: int,
-        runtime_contract,
-        staging_reports: list[Any],
-    ):
-        plan = assess_array_for_backend_runtime(
-            value,
-            backend_name=self.name,
-            field_name=field_name,
-            material_id=material_id,
-            contract=runtime_contract,
-        )
-        staging_reports.append(plan)
-        return coerce_array_for_backend(value, plan)
+    _stage_runtime_field = _cupy_materials.stage_runtime_field
 
-    def _build_precomputed_runtime_fields_gpu(self, *, vfrac, s, theta, psi, cp) -> dict[str, Any]:
-        phi_a = cp.empty_like(vfrac)
-        sx = cp.empty_like(vfrac)
-        sy = cp.empty_like(vfrac)
-        sz = cp.empty_like(vfrac)
-        total = np.uint64(vfrac.size)
-        threads = 256
-        blocks = (vfrac.size + threads - 1) // threads
-        self._host_reusable_precompute_float32_kernel(cp)(
-            (blocks,),
-            (threads,),
-            (vfrac, s, theta, psi, phi_a, sx, sy, sz, total),
-        )
-        return {
-            "Vfrac": vfrac,
-            "phi_a": phi_a,
-            "sx": sx,
-            "sy": sy,
-            "sz": sz,
-        }
+    _build_precomputed_runtime_fields_gpu = _cupy_materials.build_precomputed_runtime_fields_gpu
 
-    def _runtime_material_views(self, morphology, cp):
-        runtime_contract = morphology._runtime_compute_contract
-        staging_reports = []
-        runtime_materials = []
-        use_host_reusables = self._uses_host_reusable_precompute(morphology)
-        for material_id, material in morphology.materials.items():
-            is_full_isotropic = morphology._material_is_explicit_isotropic(material) or (
-                self._material_is_runtime_zero_field(morphology, material, cp)
-            )
-            staged_fields = {
-                "Vfrac": None,
-                "S": None,
-                "theta": None,
-                "psi": None,
-                "phi_a": None,
-                "sx": None,
-                "sy": None,
-                "sz": None,
-            }
-            if is_full_isotropic:
-                staged_fields["Vfrac"] = self._stage_runtime_field(
-                    material.Vfrac,
-                    field_name="Vfrac",
-                    material_id=material_id,
-                    runtime_contract=runtime_contract,
-                    staging_reports=staging_reports,
-                )
-            elif use_host_reusables:
-                staged_fields["Vfrac"] = self._stage_runtime_field(
-                    material.Vfrac,
-                    field_name="Vfrac",
-                    material_id=material_id,
-                    runtime_contract=runtime_contract,
-                    staging_reports=staging_reports,
-                )
-                raw_s = self._stage_runtime_field(
-                    material.S,
-                    field_name="S",
-                    material_id=material_id,
-                    runtime_contract=runtime_contract,
-                    staging_reports=staging_reports,
-                )
-                raw_theta = self._stage_runtime_field(
-                    material.theta,
-                    field_name="theta",
-                    material_id=material_id,
-                    runtime_contract=runtime_contract,
-                    staging_reports=staging_reports,
-                )
-                raw_psi = self._stage_runtime_field(
-                    material.psi,
-                    field_name="psi",
-                    material_id=material_id,
-                    runtime_contract=runtime_contract,
-                    staging_reports=staging_reports,
-                )
-                precomputed = self._build_precomputed_runtime_fields_gpu(
-                    vfrac=staged_fields["Vfrac"],
-                    s=raw_s,
-                    theta=raw_theta,
-                    psi=raw_psi,
-                    cp=cp,
-                )
-                staged_fields.update(precomputed)
-                del raw_s, raw_theta, raw_psi
-            else:
-                for field_name in ("Vfrac", "S", "theta", "psi"):
-                    staged_fields[field_name] = self._stage_runtime_field(
-                        getattr(material, field_name),
-                        field_name=field_name,
-                        material_id=material_id,
-                        runtime_contract=runtime_contract,
-                        staging_reports=staging_reports,
-                    )
-
-            runtime_materials.append(
-                _RuntimeMaterialView(
-                    materialID=material_id,
-                    opt_constants=material.opt_constants,
-                    Vfrac=staged_fields["Vfrac"],
-                    S=staged_fields["S"],
-                    theta=staged_fields["theta"],
-                    psi=staged_fields["psi"],
-                    is_full_isotropic=is_full_isotropic,
-                    phi_a=staged_fields["phi_a"],
-                    sx=staged_fields["sx"],
-                    sy=staged_fields["sy"],
-                    sz=staged_fields["sz"],
-                )
-            )
-
-        morphology.last_runtime_staging_report = staging_reports
-        return tuple(runtime_materials)
+    _runtime_material_views = _cupy_materials.runtime_material_views
 
     def _execution_path(self, morphology) -> str:
         return str(morphology.backend_options.get("execution_path", "direct_polarization"))
