@@ -277,28 +277,16 @@ def _run_sphere_backend(
         _release_runtime_memory()
 
 
-def _pyhyper_iq_by_energy(
-    scattering,
-    *,
-    phys_size_nm: float | None = None,
-    shape_zyx: tuple[int, int, int] | None = None,
-    energy_ev: float | None = None,
-) -> tuple[dict[float, tuple[np.ndarray, np.ndarray]], dict[str, object]]:
-    from PyHyperScattering.integrate import NRSSIntegrator
+def _native_iq_by_energy(scattering) -> tuple[dict[float, tuple[np.ndarray, np.ndarray]], dict[str, object]]:
+    from NRSS.reduction import integrate_detector
 
-    integrator = NRSSIntegrator(use_chunked_processing=False, force_np_backend=True)
-    remeshed = integrator.integrateImageStack(
-        scattering,
-        phys_size_nm=phys_size_nm,
-        shape_zyx=shape_zyx,
-        energy_ev=energy_ev,
-    )
+    remeshed = integrate_detector(scattering)
 
     if "energy" not in remeshed.dims or "chi" not in remeshed.dims:
-        raise AssertionError("PyHyperScattering output missing expected energy/chi dimensions.")
+        raise AssertionError("NRSS polar output missing expected energy/chi dimensions.")
     qdim = next((d for d in remeshed.dims if d == "q" or d.startswith("q")), None)
     if qdim is None:
-        raise AssertionError("PyHyperScattering output missing q dimension.")
+        raise AssertionError("NRSS polar output missing q dimension.")
 
     iq_by_energy = {}
     for energy in np.asarray(remeshed.coords["energy"].values, dtype=np.float64):
@@ -596,10 +584,10 @@ def _write_dev_plot(
             f"shape={SHAPE[0]}x{SHAPE[1]}x{SHAPE[2]}, PhysSize={PHYS_SIZE_NM:.2f} nm"
         ),
         (
-            f"NRSSIntegrator q, minima metric uses all minima in [{Q_EXTREMA_MIN:.2f}, {Q_EXTREMA_MAX:.2f}] nm^-1; "
+            f"NRSS native reduction q, minima metric uses all minima in [{Q_EXTREMA_MIN:.2f}, {Q_EXTREMA_MAX:.2f}] nm^-1; "
             f"point metric uses q in [{Q_POINTWISE_MIN:.2f}, {Q_POINTWISE_MAX:.2f}] nm^-1"
         ),
-        "Reference curve is analytical sphere I(|q|) evaluated on the reduced NRSSIntegrator q grid.",
+        "Reference curve is analytical sphere I(|q|) evaluated on the reduced NRSS native reduction q grid.",
     ]
     for superresolution in SUPERRESOLUTIONS:
         point = point_metrics_by_superres[superresolution]
@@ -613,7 +601,7 @@ def _write_dev_plot(
                 f"sim={timing['sim_seconds']:.2f}s iq={timing['iq_seconds']:.2f}s"
             )
         )
-    fig.suptitle("Analytical Sphere Form-Factor Comparison via NRSSIntegrator")
+    fig.suptitle("Analytical Sphere Form-Factor Comparison via NRSS native reduction")
     fig.text(
         0.01,
         0.01,
@@ -645,11 +633,8 @@ def _evaluate_geometry_case(diameter_nm: float, nrss_path: ComputationPath) -> d
         )
         sim_seconds = perf_counter() - sim_t0
         iq_t0 = perf_counter()
-        iq_by_superres[superresolution], attrs_by_superres[superresolution] = _pyhyper_iq_by_energy(
+        iq_by_superres[superresolution], attrs_by_superres[superresolution] = _native_iq_by_energy(
             data,
-            phys_size_nm=PHYS_SIZE_NM,
-            shape_zyx=SHAPE,
-            energy_ev=ENERGY_EV,
         )
         iq_seconds = perf_counter() - iq_t0
         timing_by_superres[superresolution] = {
@@ -705,7 +690,7 @@ def _evaluate_geometry_case(diameter_nm: float, nrss_path: ComputationPath) -> d
 @pytest.mark.toolchain_validation
 @pytest.mark.parametrize("diameter_nm", DIAMETERS_NM, ids=["dia70", "dia128"])
 def test_analytical_spherical_form_factor_pybind(diameter_nm: float, nrss_path: ComputationPath):
-    """Validate analytical sphere form-factor agreement through the maintained NRSSIntegrator reduction path."""
+    """Validate analytical sphere form-factor agreement through the maintained NRSS native reduction reduction path."""
     if not _has_visible_gpu():
         pytest.skip("No visible NVIDIA GPU found for analytical sphere form-factor test.")
 
@@ -735,7 +720,7 @@ def test_analytical_spherical_form_factor_pybind(diameter_nm: float, nrss_path: 
     sr1_direct_min = result["direct_minima_metrics_by_superres"][ASSERT_SUPERRESOLUTION]
     reduced_attrs = result["reduced_attrs"]
 
-    assert reduced_attrs["source_integrator"] == "NRSSIntegrator"
+    assert reduced_attrs["source_integrator"] == "cupy-rsoxs"
     assert reduced_attrs["nrss_semantic_mode"] == "3d_detector_aware"
     assert reduced_attrs["radial_semantics"] == "q_abs_detector_corrected"
     assert sr1_point["rms_log"] <= thresholds["sr1_rms_log_max"]

@@ -136,21 +136,16 @@ def _path_runtime_kwargs(nrss_path: ComputationPath) -> dict[str, object]:
     }
 
 
-def _pyhyper_iq(scattering, case: Bragg3DCase) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
-    from PyHyperScattering.integrate import NRSSIntegrator
+def _native_iq(scattering, case: Bragg3DCase) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
+    from NRSS.reduction import integrate_detector
 
-    integrator = NRSSIntegrator(use_chunked_processing=False, force_np_backend=True)
-    remeshed = integrator.integrateImageStack(
-        scattering,
-        phys_size_nm=case.phys_size_nm,
-        shape_zyx=case.shape,
-        energy_ev=case.energy_eV,
-    )
+    remeshed = integrate_detector(scattering)
+
     if "chi" not in remeshed.dims:
-        raise AssertionError("PyHyperScattering output missing chi dimension.")
+        raise AssertionError("NRSS polar output missing chi dimension.")
     qdim = next((dim for dim in remeshed.dims if dim == "q" or dim.startswith("q")), None)
     if qdim is None:
-        raise AssertionError("PyHyperScattering output missing q dimension.")
+        raise AssertionError("NRSS polar output missing q dimension.")
     iq = remeshed.sel(energy=float(case.energy_eV)).mean("chi")
     return (
         np.asarray(iq.coords[qdim].values, dtype=np.float64),
@@ -496,7 +491,7 @@ def _write_dev_plot(
 
     radial_iq = np.asarray(radial_iq, dtype=np.float64)
     plot_mask = np.logical_and(np.isfinite(radial_iq), radial_iq > 0.0)
-    ax3.plot(radial_q[plot_mask], radial_iq[plot_mask], color="#1d3557", linewidth=1.8, label="PyHyper azimuthal average")
+    ax3.plot(radial_q[plot_mask], radial_iq[plot_mask], color="#1d3557", linewidth=1.8, label="NRSS azimuthal average")
     for shell_q in all_shell_qs:
         ax3.axvline(float(shell_q), color="#adb5bd", linestyle="-", linewidth=1.5, alpha=0.45, zorder=1)
     for shell_q in hit_shell_qs:
@@ -608,7 +603,7 @@ def _evaluate_case(case: Bragg3DCase, nrss_path: ComputationPath) -> dict[str, o
     )
 
     t3 = perf_counter()
-    radial_q, radial_iq, radial_attrs = _pyhyper_iq(scattering, case)
+    radial_q, radial_iq, radial_attrs = _native_iq(scattering, case)
     t4 = perf_counter()
     shell_qs = radial_shells_from_spots(
         predicted_spots,
@@ -663,7 +658,7 @@ def _assert_case_result(case: Bragg3DCase, result: dict[str, object]) -> None:
     radial_attrs = result["radial_attrs"]
     unexpected_peaks = result["unexpected_peaks"]
 
-    assert radial_attrs["source_integrator"] == "NRSSIntegrator"
+    assert radial_attrs["source_integrator"] == "cupy-rsoxs"
     assert radial_attrs["nrss_semantic_mode"] == "3d_detector_aware"
     assert radial_attrs["radial_semantics"] == "q_abs_detector_corrected"
     assert peak_metrics["p95_abs_dq"] <= thresholds["peak_p95_abs_dq_max"]

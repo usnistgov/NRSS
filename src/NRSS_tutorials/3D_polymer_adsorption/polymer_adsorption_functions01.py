@@ -2,7 +2,7 @@ from enum import Enum
 import numpy as np
 from NRSS.morphology import Material, Morphology
 from NRSS.material_contracts import SFieldMode
-from PyHyperScattering.integrate import NRSSIntegrator
+from NRSS.reduction import anisotropy, integrate_detector
 import pickle, lzma
 from pathlib import Path
 import glob
@@ -153,12 +153,12 @@ def adsorbed_polymer_run(args):
     Returns:
         results (dict): A dictionary containing the results of the model run. The dictionary has the following keys:
             - "I" (numpy.ndarray): The mean of the remeshed data along the "chi" dimension.
-            - "A" (numpy.ndarray): The result of the rsoxs.AR function applied to the remeshed data with a chi_width of 45.
+            - "A" (numpy.ndarray): The result of the native anisotropy function applied to the remeshed data with a chi_width of 45.
             - "visualizations" (dict): A dictionary containing the visualizations created by the morphology.visualize_materials function.
             - "args" (dict): A copy of the input arguments.
 
     Description:
-        This function runs the adsorbed polymer model using the provided arguments. It creates a morphology object using the adsorbed_polymer_morphology function and then runs the model using the morphology.run method. The resulting data is then remeshed using the NRSSIntegrator.integrateImageStack method. The mean of the remeshed data along the "chi" dimension is calculated and stored in the "I" key of the results dictionary. The result of the rsoxs.AR function applied to the remeshed data with a chi_width of 45 is stored in the "A" key of the results dictionary. Visualizations of the model are created using the morphology.visualize_materials function and stored in the "visualizations" key of the results dictionary. The input arguments are stored in the "args" key of the results dictionary. The results dictionary is then returned.
+        This function runs the adsorbed polymer model using the provided arguments. It creates a morphology object using the adsorbed_polymer_morphology function and then runs the model using the morphology.run method. The resulting data is then remeshed using the native detector reducer. The mean of the remeshed data along the "chi" dimension is calculated and stored in the "I" key of the results dictionary. The result of the native anisotropy function applied to the remeshed data with a chi_width of 45 is stored in the "A" key of the results dictionary. Visualizations of the model are created using the morphology.visualize_materials function and stored in the "visualizations" key of the results dictionary. The input arguments are stored in the "args" key of the results dictionary. The results dictionary is then returned.
     """    
     # notice how we're passing args to the adsorbed_polymer_morphology function
     # we could also have args that affect how the model is run (but we don't right now)
@@ -181,15 +181,13 @@ def adsorbed_polymer_run(args):
     # this actually runs the model
     data = morph.run(stdout=True, stderr=False)
 
-    # the PyHyperScattering part for interpreting the model result
-    integrator = NRSSIntegrator(use_chunked_processing=False)
-    remeshed_data = integrator.integrateImageStack(data)
+    remeshed_data = integrate_detector(data)
 
     # we will use a pythin dictionary for holding the results
     results = {}
 
     results["I"] = remeshed_data.mean(dim="chi")
-    results["A"] = remeshed_data.rsoxs.AR(chi_width=45)
+    results["A"] = anisotropy(remeshed_data, half_width_deg=45)
 
     # note, in addition to the model output, you could also return other things like the visualization results (which you might want to see, for parameter sweeps)
     # morphology.visualize_materials has a huge number of potential arguments to tailor what it shows about the model and how it shows it
@@ -215,7 +213,6 @@ def adsorbed_polymer_run(args):
         return results        
     finally:
         del remeshed_data
-        del integrator
         del data
         morph.release_runtime()
         del morph
@@ -329,7 +326,7 @@ def plot_result(result):
     Parameters:
         result (dict): A dictionary containing the following keys:
             - "I" (numpy.ndarray): The mean of the remeshed data along the "chi" dimension.
-            - "A" (numpy.ndarray): The result of the rsoxs.AR function applied to the remeshed data.
+            - "A" (numpy.ndarray): The result of the native anisotropy function applied to the remeshed data.
             - "visualizations" (dict): A dictionary containing visualizations of the simulation result.
             - "args" (dict): A copy of the arguments used to run the simulation.
 

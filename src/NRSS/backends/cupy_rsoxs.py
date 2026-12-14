@@ -61,7 +61,6 @@ _CUPY_SEGMENT_MEASUREMENTS = {
     "synchronization": "wall_clock",
 }
 _CUPY_TIMED_SEGMENTS = tuple(_CUPY_SEGMENT_MEASUREMENTS)
-_PYHYPER_RSOXS_ACCESSOR_STATUS: bool | None = None
 _HALF_BITS_TO_FLOAT_DEVICE_FUNCTION = r"""
 __device__ inline float nrss_half_bits_to_float(const unsigned short h) {
     const unsigned int sign = ((unsigned int)h & 0x8000u) << 16;
@@ -329,26 +328,6 @@ def _materialize_backend_array(data):
     )
 
 
-def _ensure_pyhyper_rsoxs_accessor_registered() -> None:
-    global _PYHYPER_RSOXS_ACCESSOR_STATUS
-
-    if _PYHYPER_RSOXS_ACCESSOR_STATUS is True:
-        return
-    if hasattr(xr.DataArray, "rsoxs"):
-        _PYHYPER_RSOXS_ACCESSOR_STATUS = True
-        return
-    if _PYHYPER_RSOXS_ACCESSOR_STATUS is False:
-        return
-
-    try:
-        importlib.import_module("PyHyperScattering.RSoXS")
-    except ImportError:
-        _PYHYPER_RSOXS_ACCESSOR_STATUS = False
-        return
-
-    _PYHYPER_RSOXS_ACCESSOR_STATUS = hasattr(xr.DataArray, "rsoxs")
-
-
 @dataclass
 class CupyScatteringResult:
     data: Any
@@ -400,7 +379,6 @@ class CupyIntegratedResult:
         return self.data
 
     def to_xarray(self) -> xr.DataArray:
-        _ensure_pyhyper_rsoxs_accessor_registered()
         reduced_data = _materialize_backend_array(self.data)
         coords: dict[str, Any] = {
             "energy": list(self.energies),

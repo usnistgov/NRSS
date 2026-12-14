@@ -46,6 +46,22 @@ def reduced_result_plan(
     padding_attrs=None,
 ) -> _ReducedResultPlan:
     qy, qx = runtime._detector_q_axes(morphology, projection_shape)
+    return plan_detector_reduction(
+        runtime, qy, qx, energies, cp, result_layout,
+        shape_zyx=runtime._shape_tuple(morphology, shape_override),
+        phys_size_nm=float(morphology.PhysSize),
+        q_grid_mode=runtime._result_q_grid_mode(morphology),
+        total_chi_wedge_deg=runtime._total_chi_wedge_deg(morphology),
+        attrs=padding_attrs,
+    )
+
+
+def plan_detector_reduction(
+    runtime, qy, qx, energies, cp, result_layout, *,
+    shape_zyx, phys_size_nm, q_grid_mode, total_chi_wedge_deg, attrs=None,
+    detector_corrected=None,
+) -> _ReducedResultPlan:
+    projection_shape = (len(qy), len(qx))
     center = (
         runtime._axis_center_from_q_axis(qy),
         runtime._axis_center_from_q_axis(qx),
@@ -58,28 +74,31 @@ def reduced_result_plan(
         raise ValueError(f"Integrated result computed a non-positive polar radius {radius!r}.")
 
     chi = np.linspace(-179.5, 179.5, 360, dtype=np.float64)
-    d = float(morphology.PhysSize)
-    dq_y = 2.0 * math.pi / (qy.size * d)
-    dq_x = 2.0 * math.pi / (qx.size * d)
+    if phys_size_nm is not None:
+        dq_y = 2.0 * math.pi / (qy.size * phys_size_nm)
+        dq_x = 2.0 * math.pi / (qx.size * phys_size_nm)
+    else:
+        dq_y = float((qy[-1] - qy[0]) / (qy.size - 1))
+        dq_x = float((qx[-1] - qx[0]) / (qx.size - 1))
     radial_step_q = math.hypot(extent_y * dq_y, extent_x * dq_x) / q_count
     q_perp = np.arange(q_count, dtype=np.float64) * radial_step_q
     # A circle in q has different pixel radii when the detector is rectangular.
     radial_step_pixels = (radial_step_q / dq_y, radial_step_q / dq_x)
-    shape_zyx = runtime._shape_tuple(morphology, shape_override)
     z_dim = shape_zyx[0]
-    nrss_semantic_mode = "2d_reciprocal_plane" if z_dim == 1 else "3d_detector_aware"
+    if detector_corrected is None:
+        detector_corrected = z_dim != 1
+    nrss_semantic_mode = "3d_detector_aware" if detector_corrected else "2d_reciprocal_plane"
     attrs: dict[str, Any] = {
-        "radial_semantics": "q_perp" if z_dim == 1 else "q_abs_detector_corrected",
+        "radial_semantics": "q_abs_detector_corrected" if detector_corrected else "q_perp",
         "source_integrator": "cupy-rsoxs",
-        "integration_compatibility": "NRSSIntegrator",
         "detector_grid_convention": _DETECTOR_GRID_CONVENTION,
         "radial_grid_convention": "sampled_q_v1",
         "nrss_semantic_mode": nrss_semantic_mode,
-        "phys_size_nm": float(morphology.PhysSize),
+        **({"phys_size_nm": phys_size_nm} if phys_size_nm is not None else {}),
         "z_dim": z_dim,
         "shape_zyx": shape_zyx,
         "result_layout": result_layout,
-        **(padding_attrs or {}),
+        **(attrs or {}),
     }
     if energies:
         attrs["energy_ev"] = float(energies[0])
@@ -91,14 +110,13 @@ def reduced_result_plan(
     device_q_common = None
     device_q_bounds = None
 
-    if nrss_semantic_mode == "3d_detector_aware":
+    if detector_corrected:
         q_axes = runtime._detector_corrected_q_batch(q_perp, np.asarray(energies, dtype=np.float64))
         if len(energies) == 1:
             q = np.asarray(q_axes[0], dtype=np.float64)
             if not np.allclose(q, q_perp, atol=0.0, rtol=0.0):
                 q_perp_coord = q_perp
         else:
-            q_grid_mode = runtime._result_q_grid_mode(morphology)
             q_common = runtime._shared_q_grid(q_axes, mode=q_grid_mode)
             q_abs = np.asarray(q_axes, dtype=np.float64)
             attrs.pop("energy_ev", None)
@@ -132,7 +150,6 @@ def reduced_result_plan(
                     "stored in the q_abs coordinate."
                 )
 
-    total_chi_wedge_deg = None
     device_all_chi_weights = None
     device_sector_weights = None
     channel_names: tuple[str, ...] = ()
@@ -143,7 +160,6 @@ def reduced_result_plan(
         attrs["chi_reduction"] = "full_circle_weighted_mean"
         device_all_chi_weights = cp.asarray(np.ones(chi.size, dtype=np.float64))
     elif result_layout == "i_para_i_perp":
-        total_chi_wedge_deg = runtime._total_chi_wedge_deg(morphology)
         channel_names = ("I_para", "I_perp")
         attrs["chi_reduction"] = "sector_edge_overlap_weighted_mean"
         attrs["total_chi_wedge_deg"] = total_chi_wedge_deg
@@ -153,7 +169,6 @@ def reduced_result_plan(
             dtype=cp.float64,
         )
     elif result_layout == "i_a":
-        total_chi_wedge_deg = runtime._total_chi_wedge_deg(morphology)
         channel_names = ("I", "A")
         attrs["chi_reduction"] = "mixed_full_circle_and_sector_edge_overlap"
         attrs["total_chi_wedge_deg"] = total_chi_wedge_deg
@@ -181,7 +196,7 @@ def reduced_result_plan(
         device_q_common=device_q_common,
         device_q_bounds=device_q_bounds,
         channel_names=channel_names,
-        total_chi_wedge_deg=total_chi_wedge_deg,
+        total_chi_wedge_deg=total_chi_wedge_deg if device_sector_weights is not None else None,
         device_all_chi_weights=device_all_chi_weights,
         device_sector_weights=device_sector_weights,
     )
@@ -268,6 +283,14 @@ def integrate_projection_chunk(
         reduced = full
     if reduction_plan.device_q_bounds is not None:
         energies = slice(energy_start, energy_start + reduced.shape[0])
+        if cp is np:
+            result = out if out is not None else np.empty_like(reduced)
+            q_common = reduction_plan.device_q_common
+            for image, axis, target in zip(reduced, reduction_plan.device_q_axes[energies], result):
+                finite = np.isfinite(axis)
+                for row, output in zip(image, target):
+                    output[:] = np.interp(q_common, axis[finite], row[finite], left=np.nan, right=np.nan)
+            return result
         return runtime._interp_chunk_to_common_q_cupy(
             reduced,
             q_axes=reduction_plan.device_q_axes[energies],

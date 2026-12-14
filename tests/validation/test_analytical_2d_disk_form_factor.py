@@ -247,17 +247,16 @@ def _run_disk_backend(
         _release_runtime_memory()
 
 
-def _pyhyper_iq_by_energy(scattering) -> tuple[dict[float, tuple[np.ndarray, np.ndarray]], dict[str, object]]:
-    from PyHyperScattering.integrate import NRSSIntegrator
+def _native_iq_by_energy(scattering) -> tuple[dict[float, tuple[np.ndarray, np.ndarray]], dict[str, object]]:
+    from NRSS.reduction import integrate_detector
 
-    integrator = NRSSIntegrator(use_chunked_processing=False, force_np_backend=True)
-    remeshed = integrator.integrateImageStack(scattering)
+    remeshed = integrate_detector(scattering)
 
     if "energy" not in remeshed.dims or "chi" not in remeshed.dims:
-        raise AssertionError("PyHyperScattering output missing expected energy/chi dimensions.")
+        raise AssertionError("NRSS polar output missing expected energy/chi dimensions.")
     qdim = next((d for d in remeshed.dims if d == "q" or d.startswith("q")), None)
     if qdim is None:
-        raise AssertionError("PyHyperScattering output missing q dimension.")
+        raise AssertionError("NRSS polar output missing q dimension.")
 
     iq_by_energy = {}
     for energy in np.asarray(remeshed.coords["energy"].values, dtype=np.float64):
@@ -485,7 +484,7 @@ def _write_dev_plot(
             f"shape={SHAPE[0]}x{SHAPE[1]}x{SHAPE[2]}, PhysSize={PHYS_SIZE_NM:.2f} nm"
         ),
         (
-            f"PyHyper q, analytical reference is direct 2D disk I(q); "
+            f"Native q, analytical reference is direct 2D disk I(q); "
             f"point metric uses q in [{Q_POINTWISE_MIN:.2f}, {Q_POINTWISE_MAX:.2f}] nm^-1"
         ),
         f"minima metric uses all minima in [{Q_EXTREMA_MIN:.2f}, {Q_EXTREMA_MAX:.2f}] nm^-1",
@@ -532,7 +531,7 @@ def _evaluate_geometry_case(diameter_nm: float, nrss_path: ComputationPath) -> d
         )
         sim_seconds = perf_counter() - sim_t0
         iq_t0 = perf_counter()
-        iq_by_superres[superresolution], reduced_attrs = _pyhyper_iq_by_energy(data)
+        iq_by_superres[superresolution], reduced_attrs = _native_iq_by_energy(data)
         iq_seconds = perf_counter() - iq_t0
         timing_by_superres[superresolution] = {
             "sim_seconds": float(sim_seconds),
@@ -588,7 +587,7 @@ def _assert_geometry_case_result(diameter_nm: float, result: dict[str, object]) 
     sr1_minima = result["minima_metrics_by_superres"][ASSERT_SUPERRESOLUTION]
     reduced_attrs = result["reduced_attrs"]
 
-    assert reduced_attrs["source_integrator"] == "NRSSIntegrator"
+    assert reduced_attrs["source_integrator"] == "cupy-rsoxs"
     assert reduced_attrs["nrss_semantic_mode"] == "2d_reciprocal_plane"
     assert reduced_attrs["radial_semantics"] == "q_perp"
     assert sr1_point["rms_log"] <= thresholds["sr1_rms_log_max"]
@@ -603,7 +602,7 @@ def _assert_geometry_case_result(diameter_nm: float, result: dict[str, object]) 
 @pytest.mark.toolchain_validation
 @pytest.mark.parametrize("diameter_nm", DIAMETERS_NM, ids=["dia70", "dia128"])
 def test_analytical_2d_disk_form_factor_pybind(diameter_nm: float, nrss_path: ComputationPath):
-    """Validate direct analytical 2D disk form-factor agreement through the maintained NRSSIntegrator reduction path."""
+    """Validate direct analytical 2D disk form-factor agreement through the maintained NRSS native reduction reduction path."""
     if not _has_visible_gpu():
         pytest.skip("No visible NVIDIA GPU found for analytical 2D disk form-factor test.")
 

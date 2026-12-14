@@ -69,7 +69,7 @@ Multi-Walled Carbon Nanotubes (MWCNTs)
 ------------------------------------
 This series focuses on applying NRSS to study the structure and properties of multi-walled carbon nanotubes using various experimental techniques and modeling approaches.
 
-1. `RSoXS Analysis <https://github.com/usnistgov/NRSS/blob/main/src/NRSS_tutorials/MWCNTs/nb1_rsoxs.ipynb>`_: A detailed walkthrough of resonant soft X-ray scattering data processing for MWCNT samples. Learn how to import, process, and analyze RSoXS data, including background subtraction, normalization, and initial interpretation.
+1. `Historical RSoXS Analysis <https://github.com/usnistgov/NRSS/blob/aa8191587cfef8d5b45b88b5569d936139d28118/src/NRSS_tutorials/MWCNTs/nb1_rsoxs.ipynb>`_: A detailed walkthrough of resonant soft X-ray scattering data processing for MWCNT samples. Learn how to import, process, and analyze RSoXS data, including background subtraction, normalization, and initial interpretation.
 
 2. `NEXAFS Analysis <https://github.com/usnistgov/NRSS/blob/main/src/NRSS_tutorials/MWCNTs/nb2_nexafs.ipynb>`_: Covers the analysis of Near Edge X-ray Absorption Fine Structure spectroscopy data from MWCNTs. Understand how to extract chemical and structural information from NEXAFS spectra and prepare this information for use in NRSS modeling.
 
@@ -86,20 +86,10 @@ These tutorials show how to determine optical constants from experimental data u
 
 Core-Shell Radial Disk in the NRSS
 ^^^^^^^^^^^^^^^^^^^^^^^^^
-This Jupyter notebook is a basic introduction to the NRSS. It has two different versions. 
-The pybind version is recommended, as it demonstrates the preferred NRSS pybind workflow.
-
-Both tutorials describe a radial disk scattering object, a simple 2D structure with a radial
-orientation of the extraordinary component of a tensor uniaxial index of refraction.
-
-* `Commandline / slurm queue version. <https://github.com/usnistgov/NRSS/blob/main/tutorials/coreshell_disk/CoreShell.ipynb>`_ 
-This tutorial describes how to create the radial disk morphology and serialize the model to hard drive,
-submit a CyRSoXS job via slurm, and examine the simulation result.
-
-* `Pybind version. <https://github.com/usnistgov/NRSS/blob/main/tutorials/pybind/MorphologyClass.ipynb>`_ 
-This tutorial describes how to create the radial disk morphology, submit the simulation job within Python, and examine the simulation result.
-This tutorial relies on index of refraction information stored in the commandline / slurm queue version subdirectory,
-so it is recommended to copy both at the same time into the same parent directory.
+The `Core-Shell Morphology tutorial <https://github.com/usnistgov/NRSS/blob/main/src/NRSS_tutorials/pybind/MorphologyClass.ipynb>`_
+builds a radial disk, simulates it in Python, and reduces its scattering with NRSS.
+The `archived command-line tutorial <https://github.com/usnistgov/NRSS/blob/aa8191587cfef8d5b45b88b5569d936139d28118/src/NRSS_tutorials/coreshell_disk/CoreShell.ipynb>`_
+documents historical reproduction.
 
 Polymer Grafted Nanoparticles (PGNs)
 ^^^^^^^^^^^^^^^^^^^^^^^^^

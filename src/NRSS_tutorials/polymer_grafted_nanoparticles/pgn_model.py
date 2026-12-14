@@ -2,7 +2,7 @@ from copy import copy
 import numpy as np
 import cupy as cp
 from NRSS.morphology import Material, Morphology, wraps
-from PyHyperScattering.integrate import WPIntegrator
+from NRSS.reduction import anisotropy, integrate_detector
 import pickle, lzma
 from pathlib import Path
 import glob
@@ -610,14 +610,12 @@ def coreshell_spheres_run(args):
     if args.return_2d:    
         results.twod = data.copy() # note that this gets deleted, so copy is appropriate
 
-    # the PyHyperScattering part for interpreting the model result
-    integrator = WPIntegrator(use_chunked_processing=False)
-    remeshed_data = integrator.integrateImageStack(data)
+    remeshed_data = integrate_detector(data, radial="q_perp")
 
 
         
     results.I = remeshed_data.mean(dim="chi")
-    results.A = remeshed_data.rsoxs.AR(chi_width=5)
+    results.A = anisotropy(remeshed_data, half_width_deg=5)
 
     # note, in addition to the model output, you could also return other things like the visualization results (which you might want to see, for parameter sweeps)
     # morphology.visualize_materials has a huge number of potential arguments to tailor what it shows about the model and how it shows it

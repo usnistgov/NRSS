@@ -512,25 +512,10 @@ def _angular_distance_deg(angles_deg: np.ndarray, center_deg: float) -> np.ndarr
 
 
 def scattering_to_awedge(scattering: xr.DataArray) -> xr.DataArray:
-    """
-    Reduce CoreShell scattering through the maintained historical WPIntegrator path.
+    """Reduce CoreShell panels on detector-plane q for the historical reference."""
+    from NRSS.reduction import integrate_detector
 
-    This helper intentionally preserves the legacy detector-plane ``q_perp``
-    remesh because the vendored CoreShell references were built from that
-    workflow. It remains maintained for historical comparability and regression
-    stability, not as the recommended reduction pattern for new analytical NRSS
-    validations.
-    """
-    from PyHyperScattering.integrate import WPIntegrator
-
-    integrator = WPIntegrator(use_chunked_processing=False)
-    remeshed = integrator.integrateImageStack(scattering)
-    if "energy" not in remeshed.dims or "chi" not in remeshed.dims:
-        raise AssertionError("PyHyperScattering output missing expected energy/chi dimensions.")
-    qdim = next((dim for dim in remeshed.dims if dim == "q" or dim.startswith("q")), None)
-    if qdim is None:
-        raise AssertionError("PyHyperScattering output missing q dimension.")
-
+    remeshed = integrate_detector(scattering, radial="q_perp")
     chi = np.mod(np.asarray(remeshed.coords["chi"].values, dtype=np.float64), 360.0)
     horiz_idx = np.flatnonzero(
         np.abs(_angular_distance_deg(chi, HORIZONTAL_CHI_CENTER_DEG)) < AWEDGE_HALF_WIDTH_DEG
@@ -545,8 +530,6 @@ def scattering_to_awedge(scattering: xr.DataArray) -> xr.DataArray:
     vert = remeshed.isel(chi=vert_idx).mean("chi")
     with np.errstate(divide="ignore", invalid="ignore"):
         awedge = -(vert - horiz) / (vert + horiz)
-    if qdim != "q":
-        awedge = awedge.rename({qdim: "q"})
     return awedge.sortby("energy")
 
 
@@ -629,7 +612,7 @@ def plot_core_shell_validation_panel(
     scenario: CoreShellScenario,
     reference_label: str,
     reference_citation: str,
-    model_label: str = "Pybind + WPIntegrator (historical maintained path)",
+    model_label: str = "NRSS native detector-plane reduction",
 ) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig, axes = plt.subplots(2, 2, figsize=(12.0, 8.5), constrained_layout=True)

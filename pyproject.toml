@@ -26,8 +26,6 @@ dependencies = [
     "matplotlib",
     "numpy",
     "pandas",
-    "PyHyperScattering>=0.1.7",
-    "six",
     "scikit-image",
     "scipy",
     "tqdm",

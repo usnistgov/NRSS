@@ -251,7 +251,7 @@ class Morphology:
         run the simulation
 
     scattering_to_xarray(return_xarray=True,print_vec_info=False)
-        Copies the CyRSoXS ScatteringPattern arrays to an xarray in the format used by PyHyperScattering for 
+        Returns the native scattering result as xarray for
         further analysis
     '''
 
@@ -388,7 +388,7 @@ class Morphology:
               preserves the historical raw scattering contract.
               ``"integrated"`` performs the polar remesh inside
               ``cupy-rsoxs`` and returns output compatible with the maintained
-              ``NRSSIntegrator`` semantics as an ``xarray.DataArray`` with
+              native polar reduction as an ``xarray.DataArray`` with
               dims ``(energy, chi, q)``. ``"i_only"`` returns the weighted
               mean across all chi as an ``xarray.DataArray`` with dims
               ``(energy, q)``. ``"i_para_i_perp"`` returns an
@@ -403,7 +403,7 @@ class Morphology:
             - ``result_q_grid_mode``: ``"intersection"`` (default) or
               ``"union"``. Controls the shared detector-corrected ``q``
               coordinate for multi-energy 3D reduced layouts.
-              ``"intersection"`` preserves ``NRSSIntegrator`` compatibility by
+              ``"intersection"`` retains common support by
               retaining only the q range supported by every energy. ``"union"``
               retains the range supported by any energy and fills samples
               outside each energy's physical support with ``NaN``. Union mode

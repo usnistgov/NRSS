@@ -203,17 +203,16 @@ def _run_sphere_backend(
         gc.collect()
 
 
-def _pyhyper_iq_by_energy(scattering) -> dict[float, tuple[np.ndarray, np.ndarray]]:
-    from PyHyperScattering.integrate import WPIntegrator
+def _native_iq_by_energy(scattering) -> dict[float, tuple[np.ndarray, np.ndarray]]:
+    from NRSS.reduction import integrate_detector
 
-    integrator = WPIntegrator(use_chunked_processing=False)
-    remeshed = integrator.integrateImageStack(scattering)
+    remeshed = integrate_detector(scattering, radial="q_perp")
 
     if "energy" not in remeshed.dims or "chi" not in remeshed.dims:
-        raise AssertionError("PyHyperScattering output missing expected energy/chi dimensions.")
+        raise AssertionError("NRSS polar output missing expected energy/chi dimensions.")
     qdim = next((d for d in remeshed.dims if d == "q" or d.startswith("q")), None)
     if qdim is None:
-        raise AssertionError("PyHyperScattering output missing q dimension.")
+        raise AssertionError("NRSS polar output missing q dimension.")
 
     iq_by_energy = {}
     for energy in np.asarray(remeshed.coords["energy"].values, dtype=np.float64):
@@ -406,7 +405,7 @@ def _write_family_plot(
 def _evaluate_contrast_family_rows(nrss_path: ComputationPath) -> dict[str, list[dict[str, float]]]:
     scenarios = _build_scenarios()
     data = _run_sphere_backend(scenarios, runtime_kwargs=_path_runtime_kwargs(nrss_path))
-    iq_by_energy = _pyhyper_iq_by_energy(data)
+    iq_by_energy = _native_iq_by_energy(data)
     del data
     gc.collect()
 

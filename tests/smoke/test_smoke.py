@@ -619,7 +619,6 @@ def test_required_imports():
         "pandas",
         "h5py",
         "xarray",
-        "PyHyperScattering",
     ):
         _import_required(name)
 
@@ -1330,97 +1329,6 @@ def test_cupy_result_streaming_summary_respects_stdout_suppression(capsys):
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == ""
-
-
-@pytest.mark.backend_specific
-@pytest.mark.cpu
-def test_cupy_rsoxs_accessor_registration_imports_only_once_after_success(monkeypatch):
-    """Ensure successful accessor registration is cached after the first import."""
-    monkeypatch.setattr(cupy_rsoxs_module, "_PYHYPER_RSOXS_ACCESSOR_STATUS", None)
-
-    class _FakeDataArray:
-        pass
-
-    fake_xr = types.SimpleNamespace(DataArray=_FakeDataArray)
-    monkeypatch.setattr(cupy_rsoxs_module, "xr", fake_xr)
-
-    imports: list[str] = []
-
-    original_import_module = cupy_rsoxs_module.importlib.import_module
-
-    def _fake_import_module(name):
-        imports.append(name)
-        if name != "PyHyperScattering.RSoXS":
-            return original_import_module(name)
-        _FakeDataArray.rsoxs = property(lambda self: None)
-        return types.SimpleNamespace()
-
-    monkeypatch.setattr(cupy_rsoxs_module.importlib, "import_module", _fake_import_module)
-
-    cupy_rsoxs_module._ensure_pyhyper_rsoxs_accessor_registered()
-    cupy_rsoxs_module._ensure_pyhyper_rsoxs_accessor_registered()
-
-    assert imports == ["PyHyperScattering.RSoXS"]
-    assert hasattr(_FakeDataArray, "rsoxs")
-    assert cupy_rsoxs_module._PYHYPER_RSOXS_ACCESSOR_STATUS is True
-
-
-@pytest.mark.backend_specific
-@pytest.mark.cpu
-def test_cupy_rsoxs_accessor_registration_caches_missing_import(monkeypatch):
-    """Ensure failed accessor imports are cached and not retried."""
-    monkeypatch.setattr(cupy_rsoxs_module, "_PYHYPER_RSOXS_ACCESSOR_STATUS", None)
-
-    class _FakeDataArray:
-        pass
-
-    fake_xr = types.SimpleNamespace(DataArray=_FakeDataArray)
-    monkeypatch.setattr(cupy_rsoxs_module, "xr", fake_xr)
-
-    imports: list[str] = []
-
-    original_import_module = cupy_rsoxs_module.importlib.import_module
-
-    def _fake_import_module(name):
-        imports.append(name)
-        if name == "PyHyperScattering.RSoXS":
-            raise ImportError("missing for test")
-        return original_import_module(name)
-
-    monkeypatch.setattr(cupy_rsoxs_module.importlib, "import_module", _fake_import_module)
-
-    cupy_rsoxs_module._ensure_pyhyper_rsoxs_accessor_registered()
-    cupy_rsoxs_module._ensure_pyhyper_rsoxs_accessor_registered()
-
-    assert imports == ["PyHyperScattering.RSoXS"]
-    assert not hasattr(_FakeDataArray, "rsoxs")
-    assert cupy_rsoxs_module._PYHYPER_RSOXS_ACCESSOR_STATUS is False
-
-
-@pytest.mark.backend_specific
-@pytest.mark.cpu
-def test_cupy_integrated_to_xarray_calls_accessor_registration_helper(monkeypatch):
-    """Ensure integrated xarray conversion runs the lazy accessor-registration hook."""
-    calls: list[str] = []
-
-    def _fake_ensure():
-        calls.append("called")
-
-    monkeypatch.setattr(cupy_rsoxs_module, "_ensure_pyhyper_rsoxs_accessor_registered", _fake_ensure)
-
-    result = CupyIntegratedResult(
-        data=np.ones((1, 360, 4), dtype=np.float32),
-        energies=(285.0,),
-        q=np.arange(4, dtype=np.float64),
-        chi=np.linspace(-179.5, 179.5, 360, dtype=np.float64),
-        attrs={"source_integrator": "cupy-rsoxs", "integration_compatibility": "NRSSIntegrator"},
-    )
-
-    converted = result.to_xarray()
-
-    assert calls == ["called"]
-    assert converted.dims == ("energy", "chi", "q")
-    assert converted.attrs["integration_compatibility"] == "NRSSIntegrator"
 
 
 @pytest.mark.backend_specific
@@ -3516,71 +3424,6 @@ def _run_tiny_pybind_simulation(
     return scattering.values.copy()
 
 
-def _run_cli_from_serialized_morphology(morph: Morphology, run_path: Path) -> np.ndarray:
-    from PyHyperScattering.load import cyrsoxsLoader
-
-    run_path.mkdir(parents=True, exist_ok=True)
-    cwd = Path.cwd()
-    os.chdir(run_path)
-    try:
-        morphology_fname = "morphology.hdf5"
-        morph.write_to_file(morphology_fname, author="NRSS smoke test")
-        morph.write_constants(path=".")
-
-        # Ensure NRSS writes CLI optical-constant files with expected headings.
-        for mat_id in range(1, morph.numMaterial + 1):
-            material_text = (run_path / f"Material{mat_id}.txt").read_text(
-                encoding="utf-8"
-            )
-            for token in (
-                "EnergyData0",
-                "Energy = ",
-                "BetaPara = ",
-                "BetaPerp = ",
-                "DeltaPara = ",
-                "DeltaPerp = ",
-            ):
-                assert token in material_text
-
-        write_config(
-            Energies=morph.Energies,
-            EAngleRotation=morph.EAngleRotation,
-            CaseType=int(morph.CaseType),
-            MorphologyType=int(morph.MorphologyType),
-            NumThreads=1,
-            AlgorithmType=int(morph.AlgorithmType),
-            DumpMorphology=False,
-            ScatterApproach=0,
-            WindowingType=int(morph.WindowingType),
-            RotMask=bool(morph.RotMask),
-            EwaldsInterpolation=int(morph.EwaldsInterpolation),
-        )
-
-        result = subprocess.run(
-            ["CyRSoXS", morphology_fname],
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=120,
-        )
-        assert result.returncode == 0, (
-            f"CyRSoXS CLI failed with return code {result.returncode}. "
-            f"stdout tail: {' | '.join(result.stdout.splitlines()[-10:])} "
-            f"stderr tail: {' | '.join(result.stderr.splitlines()[-10:])}"
-        )
-
-        loaded = cyrsoxsLoader(profile_time=False).loadDirectory(run_path)
-        cli_vals = np.asarray(loaded.values).copy()
-    finally:
-        os.chdir(cwd)
-
-    # cyrsoxsLoader returns (qx, qy, energy); align to pybind's (energy, qy, qx).
-    cli_vals = np.moveaxis(cli_vals, -1, 0)
-    cli_vals = np.swapaxes(cli_vals, 1, 2)
-    return cli_vals.copy()
-
-
 def _sanitize_scattering(arr: np.ndarray, clip_percentile: float = 99.9) -> np.ndarray:
     safe = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
     safe = np.where(safe < 0.0, 0.0, safe)
@@ -3925,12 +3768,12 @@ def test_pybind_runtime_tiny_deterministic_pattern(nrss_path: ComputationPath):
 
 @pytest.mark.gpu
 @pytest.mark.path_matrix
-def test_pyhyperscattering_integrator_to_xarray_smoke(nrss_path: ComputationPath):
-    """Run NRSS-to-PyHyperScattering integration and verify xarray/remesh invariants."""
+def test_native_detector_integrator_to_xarray_smoke(nrss_path: ComputationPath):
+    """Run native detector integration and verify xarray/remesh invariants."""
     if not _has_visible_gpu():
-        pytest.skip("No visible NVIDIA GPU found for PyHyperScattering smoke test.")
+        pytest.skip("No visible NVIDIA GPU found for the detector integration smoke test.")
 
-    from PyHyperScattering.integrate import WPIntegrator
+    from NRSS.reduction import integrate_detector
 
     energies = [285.0, 286.0]
     data = _run_tiny_pybind_simulation(
@@ -3943,8 +3786,7 @@ def test_pyhyperscattering_integrator_to_xarray_smoke(nrss_path: ComputationPath
     assert "energy" in data.dims
     assert data.sizes["energy"] == len(energies)
 
-    integrator = WPIntegrator(use_chunked_processing=False)
-    remeshed = integrator.integrateImageStack(data)
+    remeshed = integrate_detector(data, radial="q_perp")
     remeshed_vals = np.asarray(remeshed.values)
 
     assert hasattr(remeshed, "dims")
@@ -3959,14 +3801,14 @@ def test_pyhyperscattering_integrator_to_xarray_smoke(nrss_path: ComputationPath
 
 @pytest.mark.gpu
 @pytest.mark.path_subset("cupy_tensor_coeff")
-def test_cupy_internal_integrated_result_matches_nrssintegrator_multi_energy_smoke(
+def test_cupy_internal_integrated_result_matches_native_host_reduction(
     nrss_path: ComputationPath,
 ):
-    """Validate maintained reduced-result layouts against the raw->NRSSIntegrator workflow."""
+    """Validate maintained reduced-result layouts against the native NumPy reduction of detector panels."""
     if not _has_visible_gpu():
         pytest.skip("No visible NVIDIA GPU found for internal integration parity smoke test.")
 
-    from PyHyperScattering.NRSSIntegrator import NRSSIntegrator
+    from NRSS.reduction import integrate_detector
 
     energies = [285.0, 286.0, 287.0]
     total_chi_wedge_deg = 90.0
@@ -3988,18 +3830,20 @@ def test_cupy_internal_integrated_result_matches_nrssintegrator_multi_energy_smo
             field_namespace=nrss_path.field_namespace,
         )
         raw = reference_morph.run(stdout=False, stderr=False, return_xarray=True)
-        reference = NRSSIntegrator(
-            force_np_backend=True,
-            use_chunked_processing=False,
-        ).integrateImageStack(raw)
+        reference = integrate_detector(raw)
+        detector_radius = np.hypot(raw.sizes["qy"] // 2, raw.sizes["qx"] // 2)
+        radial_step = detector_radius / np.ceil(detector_radius) * np.diff(raw.qx)[0]
+        q_perp = np.arange(reference.sizes["q"]) * radial_step
+        for energy, q_abs in zip(energies, reference.q_abs.values):
+            k = 2 * np.pi * energy / 1239.84197
+            valid = q_perp <= k
+            q_z = np.sqrt(k**2 - q_perp[valid]**2) - k
+            np.testing.assert_allclose(q_abs[valid], np.hypot(q_perp[valid], q_z), rtol=1e-12)
+            assert np.all(np.isnan(q_abs[~valid]))
         reference_i, reference_i_para, reference_i_perp, reference_a = _reference_observable_reductions(
             reference,
             total_chi_wedge_deg=total_chi_wedge_deg,
         )
-        reference_a_pyhyper = _symmetrize_opposite_chi(reference).rsoxs.AR(
-            chi_width=total_chi_wedge_deg / 2.0
-        )
-
         integrated_morph = _build_two_material_sphere_morphology(
             energies=energies,
             shape=(32, 32, 32),
@@ -4017,7 +3861,6 @@ def test_cupy_internal_integrated_result_matches_nrssintegrator_multi_energy_smo
         candidate = integrated_morph.run(stdout=False, stderr=False, return_xarray=True)
 
         assert candidate.attrs["source_integrator"] == "cupy-rsoxs"
-        assert candidate.attrs["integration_compatibility"] == "NRSSIntegrator"
         _assert_integrated_remesh_parity(candidate, reference)
 
         i_only_morph = _build_two_material_sphere_morphology(
@@ -4110,13 +3953,6 @@ def test_cupy_internal_integrated_result_matches_nrssintegrator_multi_energy_smo
         np.testing.assert_allclose(
             np.asarray(i_a_candidate["A"].values),
             np.asarray(reference_a.values),
-            rtol=1e-6,
-            atol=1e-9,
-            equal_nan=True,
-        )
-        np.testing.assert_allclose(
-            np.asarray(i_a_candidate["A"].values),
-            np.asarray(reference_a_pyhyper.values),
             rtol=1e-6,
             atol=1e-9,
             equal_nan=True,

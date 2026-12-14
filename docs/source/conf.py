@@ -59,10 +59,6 @@ html_theme_options = {
             "name": "NIST RSoXS project",
             "url": "https://www.nist.gov/programs-projects/resonant-soft-x-ray-scattering-rsoxs",
         },
-        {
-            "name": "PyHyperScattering",
-            "url": "https://pages.nist.gov/PyHyperScattering/en/main/index.html",
-        },
     ],
     "header_links_before_dropdown": 6,
     # Add light/dark mode and documentation version switcher:
