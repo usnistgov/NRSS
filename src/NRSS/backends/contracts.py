@@ -115,6 +115,7 @@ _BACKEND_ARRAY_CONTRACTS = {
         "supported_backend_options": (
             "execution_path",
             "energy_basis_mode",
+            "fourier_order",
             "virtual_z_pad_to",
             "virtual_3d_pad_to",
             "virtual_z_method",
@@ -443,6 +444,11 @@ def normalize_backend_options(
                 f"{', '.join(spec['supported_execution_paths'])}."
             )
         normalized_options["execution_path"] = execution_path
+    if "fourier_order" in spec["supported_backend_options"]:
+        order = options.get("fourier_order", "physical")
+        if order not in ("physical", "legacy_igor"):
+            raise BackendOptionError("fourier_order must be 'physical' or 'legacy_igor'.")
+        normalized_options["fourier_order"] = order
     if "energy_basis_mode" in options:
         mode = options["energy_basis_mode"]
         if mode not in (None, "auto", "compact_c2c", "compact_r2c", "direct_r2c"):

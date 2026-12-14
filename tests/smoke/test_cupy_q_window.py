@@ -41,9 +41,9 @@ def test_factored_x_support_matches_full_detector_and_dc(ny):
         geometry = runtime._detector_projection_geometry(owner, energy, np, detector)
         needed |= geometry.valid.any(axis=0)
     needed[stencil % shape[2]] = True
-    x = runtime._igor_axis_orders(shape, np)[2][needed]
+    x = runtime._fourier_axis_orders(shape, np, "physical")[2][needed]
     expected = np.unique(np.minimum(x, (-x) % shape[2]))
-    actual = full_detector_kx(runtime, np, energies, detector, shape, stencil)
+    actual = full_detector_kx(runtime, np, energies, detector, shape, stencil, "physical")
     np.testing.assert_array_equal(np.unique(actual), expected)
 
 

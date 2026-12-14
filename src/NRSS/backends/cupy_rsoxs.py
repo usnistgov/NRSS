@@ -506,7 +506,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         signature = (
             cp.cuda.runtime.getDevice(), self._shape_tuple(morphology),
             float(morphology.PhysSize), self._angles_radians(morphology),
-            self._virtual_padding_shape(morphology),
+            self._virtual_padding_shape(morphology), morphology._backend_options["fourier_order"],
         )
         if state.get("geometry_signature") != signature:
             self._discard_derived_geometry(morphology)
@@ -925,9 +925,9 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         _CUPY_KERNEL_CACHE.clear()
         _CUPY_KERNEL_BACKEND_REPORT.clear()
 
-        igor_order_cache = getattr(self, "_igor_order_cache", None)
-        if igor_order_cache is not None:
-            igor_order_cache.clear()
+        fourier_order_cache = getattr(self, "_fourier_order_cache", None)
+        if fourier_order_cache is not None:
+            fourier_order_cache.clear()
 
     def _drain_cupy_memory_pools(self) -> None:
         try:
@@ -1446,28 +1446,25 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         return self._finalize_rotation_average(cp, projection_average, valid_counts, num_angles)
 
 
-    def _igor_axis_orders(self, shape, cp):
-        cache = getattr(self, "_igor_order_cache", None)
+    def _fourier_axis_orders(self, shape, cp, order):
+        cache = getattr(self, "_fourier_order_cache", None)
         if cache is None:
             cache = {}
-            self._igor_order_cache = cache
+            self._fourier_order_cache = cache
 
         device = None if cp is np else cp.cuda.runtime.getDevice()
-        key = (device, *map(int, shape))
+        key = (device, order, *map(int, shape))
         orders = cache.get(key)
         if orders is None:
-            orders = tuple(self._igor_axis_order(int(length), cp) for length in key)
+            orders = tuple(self._fourier_axis_order(int(length), cp, order) for length in shape)
             cache.clear()
             cache[key] = orders
         return orders
 
-    def _igor_axis_order(self, n, cp):
-        mid = n // 2
-        left = cp.arange(mid, -1, -1, dtype=cp.int32)
-        if mid + 1 >= n:
-            return left
-        right = cp.arange(n - 1, mid, -1, dtype=cp.int32)
-        return cp.concatenate((left, right))
+    @staticmethod
+    def _fourier_axis_order(n, cp, order):
+        signed = cp.arange(n, dtype=cp.int32) - n // 2
+        return (signed if order == "physical" else -signed) % n
 
     _q_axes = _cupy_detector.q_axes
 

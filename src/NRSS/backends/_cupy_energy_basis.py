@@ -228,9 +228,9 @@ def _detector_endpoint_union(runtime, morphology, cp, energies, detector, pixel_
     return indices
 
 
-def _native_indices(runtime, cp, shape, indices, real_transform):
+def _native_indices(runtime, cp, shape, indices, real_transform, order="legacy_igor"):
     nz, ny, nx = shape
-    z_order, y_order, x_order = runtime._igor_axis_orders(shape, cp)
+    z_order, y_order, x_order = runtime._fourier_axis_orders(shape, cp, order)
     z = z_order[indices // (ny * nx)].astype(indices.dtype)
     y = y_order[(indices // nx) % ny]
     x = x_order[indices % nx]
@@ -335,6 +335,7 @@ def build_energy_basis(
 ):
     detector = runtime._detector_geometry(morphology, cp, shape_override=shape_override)
     shape = tuple(morphology.NumZYX)
+    order = morphology.backend_options["fourier_order"]
     virtual = None
     virtual_mode = None
     logical_window = window
@@ -362,7 +363,7 @@ def build_energy_basis(
         indices = _detector_endpoint_union(runtime, morphology, cp, energies, detector, **region_options)
         if pixel_region is not None:
             endpoint_plan = {"layout": "bitmap", "planner_arrays_bytes": pixel_region.size * detector.z_count}
-        native, reflect = _native_indices(runtime, cp, shape, indices, True)
+        native, reflect = _native_indices(runtime, cp, shape, indices, True, order)
     else:
         from ._cupy_virtual_z import VirtualZEvaluator, dc_indices, sparse_endpoint_union
 
@@ -387,7 +388,7 @@ def build_energy_basis(
                 indices = cp.union1d(indices, cp.asarray(stencil))
                 if pixel_region is not None:
                     endpoint_plan = {"layout": "sparse"}
-            native, reflect = _native_indices(runtime, cp, shape_override, indices, True)
+            native, reflect = _native_indices(runtime, cp, shape_override, indices, True, order)
             stencil = cp.asarray(stencil)
             dc_positions = (
                 cp.searchsorted(indices, stencil) if column_spans is None
@@ -402,7 +403,7 @@ def build_energy_basis(
                 )
                 transform_kx = None
                 if factored and pixel_region is not None:
-                    transform_kx = full_detector_kx(runtime, cp, energies, detector, shape_override, stencil)
+                    transform_kx = full_detector_kx(runtime, cp, energies, detector, shape_override, stencil, order)
                 virtual = VirtualXYZEvaluator(
                     cp, shape, shape_override, native, reflect, dc_positions,
                     factored=factored, transform_kx=transform_kx,
@@ -500,7 +501,7 @@ def build_energy_basis(
 
 
 def mix_endpoint_tensor(cp, basis, energy_index, endpoints):
-    """Return complex tensor components in the requested Igor endpoint order."""
+    """Return complex tensor components at the requested Fourier endpoints."""
     positions = (
         cp.searchsorted(basis.indices, endpoints) if basis.column_spans is None
         else basis.column_spans.positions(endpoints)

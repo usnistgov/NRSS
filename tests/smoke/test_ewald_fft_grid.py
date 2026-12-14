@@ -17,7 +17,7 @@ def test_detector_coordinates_and_forward_plane(shape):
         expected = np.fft.fftshift(np.fft.fftfreq(count, d=spacing)) * (2*np.pi)
         np.testing.assert_allclose(axis, expected, rtol=3e-7, atol=2e-7)
         assert axis[count//2] == 0
-        assert runtime._igor_axis_order(count, np)[count//2] == 0
+        assert runtime._fourier_axis_order(count, np, "physical")[count//2] == 0
     iy, ix = shape[1]//2, shape[2]//2
     projection = runtime._detector_projection_geometry(morph, 285., np, geometry)
     assert projection.valid[iy, ix]

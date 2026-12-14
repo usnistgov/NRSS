@@ -1180,6 +1180,7 @@ class Morphology:
     def _backend_provenance(self):
         return {
             "backend": self.backend,
+            "fourier_order": self._backend_options["fourier_order"],
             "backend_requested": self._requested_backend or "default",
             "legacy_config_requested": json.dumps(self._requested_legacy_config, sort_keys=True),
             "backend_options_requested": json.dumps(self._requested_backend_options, default=str, sort_keys=True),
