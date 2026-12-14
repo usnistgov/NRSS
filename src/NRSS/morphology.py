@@ -648,6 +648,13 @@ class Morphology:
             self._backend_runtime_state.clear()
             self._reset_result_state()
 
+    def invalidate_runtime(self):
+        """Detach the current result and discard derived state after external edits."""
+        for key in tuple(self._backend_runtime_state):
+            if not isinstance(key, str) or not key.startswith("_private_"):
+                del self._backend_runtime_state[key]
+        self._reset_result_state()
+
     def update_S(self, material_id, values):
         """Replace one Euler S field and detach the current result.
 

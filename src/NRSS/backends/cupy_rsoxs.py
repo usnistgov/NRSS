@@ -502,10 +502,30 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
             self._validate_supported_config(morphology)
 
         cp, ndimage = require_cupy_modules()
-        self.prepare(morphology)
-        return run_projection(
-            self, morphology, cp, ndimage, stdout=stdout, stderr=stderr, return_xarray=return_xarray,
+        state = morphology._backend_runtime_state
+        signature = (
+            cp.cuda.runtime.getDevice(), self._shape_tuple(morphology),
+            float(morphology.PhysSize), self._angles_radians(morphology),
+            self._virtual_padding_shape(morphology),
         )
+        if state.get("geometry_signature") != signature:
+            self._discard_derived_geometry(morphology)
+            state["geometry_signature"] = signature
+
+        self.prepare(morphology)
+        try:
+            return run_projection(
+                self, morphology, cp, ndimage, stdout=stdout, stderr=stderr, return_xarray=return_xarray,
+            )
+        except Exception:
+            self._discard_derived_geometry(morphology)
+            raise
+
+    @staticmethod
+    def _discard_derived_geometry(morphology):
+        for key in tuple(morphology._backend_runtime_state):
+            if isinstance(key, tuple):
+                del morphology._backend_runtime_state[key]
 
     @staticmethod
     def _enqueue_host_copy(source, destination, copy_stream, cp, recorder):
@@ -1432,10 +1452,12 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
             cache = {}
             self._igor_order_cache = cache
 
-        key = tuple(int(v) for v in shape)
+        device = None if cp is np else cp.cuda.runtime.getDevice()
+        key = (device, *map(int, shape))
         orders = cache.get(key)
         if orders is None:
             orders = tuple(self._igor_axis_order(int(length), cp) for length in key)
+            cache.clear()
             cache[key] = orders
         return orders
 

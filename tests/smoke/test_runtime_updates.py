@@ -91,3 +91,41 @@ def test_alternating_s_updates_keep_live_allocations_bounded():
     print("live CUDA pool bytes", live)
     assert max(live[2:]) == min(live[2:])
     morph.release_runtime()
+
+
+@pytest.mark.gpu
+def test_borrowed_edits_rebuild_spatial_basis_and_match_fresh():
+    cp = pytest.importorskip("cupy")
+    shape = (7, 18, 22)
+    borrowed = np.zeros(shape, dtype=np.float32)
+    morph = specimen(s=borrowed)
+    morph._set_private_backend_timing_segments(("energy",))
+    a = morph.run(stdout=False, stderr=False)
+    # External writes bypass Material.__setattr__.
+    borrowed[1:6, 3:14, 4:9] = 0.83
+    b = morph.run(stdout=False, stderr=False)
+    reference = specimen(s=borrowed.copy())
+    expected = reference.run(stdout=False, stderr=False)
+    np.testing.assert_array_equal(b, expected)
+    assert not np.array_equal(a.values, b.values, equal_nan=True)
+    assert morph.backend_timings["execution"]["basis_builds"] == 1
+
+    morph.invalidate_runtime()
+    assert not morph.simulated
+    # Change composition in place, one optical coefficient, pitch, energy grid,
+    # and electric-field orientations. Compare with an independently bound model.
+    for current in (morph, reference):
+        current.invalidate_runtime()
+        current.materials[1].Vfrac[2:5] *= 0.75
+        current.materials[2].Vfrac[...] = 1 - current.materials[1].Vfrac
+        current.materials[1].opt_constants[285.][0] += 0.001
+        current.PhysSize *= 1.03
+        current.Energies = [285., 296.]
+        current.EAngleRotation = [8., 1., 8.]
+    c = morph.run(stdout=False, stderr=False)
+    expected_c = reference.run(stdout=False, stderr=False)
+    np.testing.assert_array_equal(c, expected_c)
+    np.testing.assert_array_equal(c.energy, [285., 296.])
+    assert cp.get_default_memory_pool().used_bytes() > 0
+    morph.release_runtime()
+    reference.release_runtime()
