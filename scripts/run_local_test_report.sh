@@ -11,7 +11,7 @@ Options:
   -r, --report-root PATH    Report root directory (default: test-reports)
   --no-plots                Disable default physics plot harvesting and zip creation.
   --nrss-backend NAME       Export NRSS_BACKEND=NAME inside each test step.
-  --nrss-path ID            Select the maintained compact tensor path.
+  --nrss-path ID            Select the maintained compact tensor path or a historical alias.
   --cmd "COMMAND"           Add a command to run in the project's uv environment.
   --skip-defaults           Skip the standard report suite and run only explicitly
                             provided --cmd commands.
@@ -128,7 +128,12 @@ fi
 
 if [[ -n "$NRSS_PATH_NAME" ]]; then
   case "$NRSS_PATH_NAME" in
-    legacy_cyrsoxs|cupy_tensor_coeff|cupy_direct_polarization)
+    legacy_cyrsoxs|cupy_direct_polarization)
+      if [[ "${NRSS_LOCAL_TEST_REPORT_IN_ENV:-0}" == "1" ]]; then
+        echo "NRSS report path $NRSS_PATH_NAME is deprecated. Use cupy_tensor_coeff." >&2
+      fi
+      ;;
+    cupy_tensor_coeff)
       ;;
     *)
       echo "--nrss-path expects one of: ${PEER_PATH_IDS[*]}, got: ${NRSS_PATH_NAME}" >&2
@@ -411,7 +416,7 @@ run_test_step() {
   local cmd="$2"
   local step_index="$3"
   local steps_file="${4:-$STEPS_TSV}"
-  local visible_gpu="${5:-${CUDA_VISIBLE_DEVICES:-$PRIMARY_GPU_ID}}"
+  local visible_gpu="${5-${CUDA_VISIBLE_DEVICES-$PRIMARY_GPU_ID}}"
   local slug log_file case_file start_ts end_ts duration status rc result_line cmd_oneline inner_cmd
 
   slug="$(slugify "$step_name")"

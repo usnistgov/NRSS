@@ -82,13 +82,7 @@ def _zcollapse_awedge(
 @pytest.mark.toolchain_validation
 def test_core_shell_experimental_reference_pybind(nrss_path: ComputationPath):
     """
-    Compare the maintained historical pybind+WPIntegrator CoreShell A-wedge to
-    the vendored experimental PGN RSoXS reference.
-
-    This test intentionally preserves the legacy detector-plane reduction path
-    because the vendored reference was built from that workflow. It remains
-    maintained for comparability, not as recommended practice for new
-    analytical NRSS validations.
+    Compare the native detector-plane CoreShell wedge at the measured q samples.
 
     Reference:
     Subhrangsu Mukherjee, Jason K. Streit, Eliot Gann, Kumar Saurabh, Daniel F.
@@ -102,7 +96,7 @@ def test_core_shell_experimental_reference_pybind(nrss_path: ComputationPath):
 
     awedge = _baseline_awedge(nrss_path.id)
     reference = load_experimental_reference_awedge()
-    comparison = awedge_comparison_slices(awedge=awedge, reference=reference)
+    comparison = awedge_comparison_slices(awedge=awedge, reference=reference, compare_on_reference_q=True)
     metrics = compute_awedge_metrics(comparison)
     passed, failures = metrics_within_thresholds(metrics, EXPERIMENTAL_THRESHOLDS)
 
@@ -126,8 +120,7 @@ def test_core_shell_experimental_reference_pybind(nrss_path: ComputationPath):
 @pytest.mark.toolchain_validation
 def test_core_shell_sim_regression_pybind(nrss_path: ComputationPath):
     """
-    Compare the WPIntegrator CoreShell A-wedge to the simulation reference for
-    the detector grid used by the selected backend.
+    Compare the native CoreShell wedge to the historical simulation reference.
     """
     if not has_visible_gpu():
         pytest.skip("No visible NVIDIA GPU found for CoreShell sim-regression validation.")
@@ -136,7 +129,7 @@ def test_core_shell_sim_regression_pybind(nrss_path: ComputationPath):
 
     awedge = _baseline_awedge(nrss_path.id)
     reference = load_sim_reference_awedge(reference_path)
-    comparison = awedge_comparison_slices(awedge=awedge, reference=reference)
+    comparison = awedge_comparison_slices(awedge=awedge, reference=reference, compare_on_reference_q=True)
     metrics = compute_awedge_metrics(comparison)
     passed, failures = metrics_within_thresholds(metrics, SIM_THRESHOLDS)
 

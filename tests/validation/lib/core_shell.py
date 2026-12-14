@@ -536,12 +536,17 @@ def scattering_to_awedge(scattering: xr.DataArray) -> xr.DataArray:
 def awedge_comparison_slices(
     awedge: xr.DataArray,
     reference: xr.DataArray,
+    *, compare_on_reference_q: bool = False,
 ) -> dict[str, xr.DataArray]:
     q_window = dict(q=slice(Q_COMPARE_MIN, Q_COMPARE_MAX))
     comparison = {
         "awedge": awedge.sel(**q_window),
         "reference": reference.sel(**q_window),
     }
+    if compare_on_reference_q:
+        # Keep the published q samples and compare the native curve at those
+        # physical coordinates. Never extrapolate or relabel source bins.
+        comparison["awedge"] = awedge.interp(q=comparison["reference"].q)
     _awedge_comparison_mask(comparison["awedge"], comparison["reference"], "A-wedge")
     comparison["a_vs_energy"] = comparison["awedge"].mean("q")
     comparison["reference_a_vs_energy"] = comparison["reference"].mean("q")

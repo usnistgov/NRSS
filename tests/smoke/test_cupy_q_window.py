@@ -154,25 +154,30 @@ def test_radial_q_window_preserves_per_slice_support():
 @pytest.mark.path_subset("cupy_tensor_coeff")
 @pytest.mark.usefixtures("nrss_path")
 def test_detector_q_window_preserves_cutoff_after_basis_allocation_failure(monkeypatch):
-    """The automatic native fallback returns the same window on its own detector."""
+    """Exact energy tiles preserve the cropped detector after capacity retry."""
     import cupy as cp
 
     from NRSS.backends import _cupy_energy_basis
 
-    def fail_basis(*args, **kwargs):
-        raise cp.cuda.memory.OutOfMemoryError(1, 2, 3)
+    build = _cupy_energy_basis.build_energy_basis
+    attempts = []
 
-    monkeypatch.setattr(_cupy_energy_basis, "build_energy_basis", fail_basis)
+    def fail_basis(runtime, morph, xp, materials, energies, *args, **kwargs):
+        attempts.append(len(energies))
+        if len(energies) > 1:
+            raise cp.cuda.memory.OutOfMemoryError(1024, 0)
+        return build(runtime, morph, xp, materials, energies, *args, **kwargs)
+
     morph = _morphology((3, 13, 16), (0, 0, 0))
     try:
         morph._set_private_backend_timing_segments(("energy",))
         full = morph.run(stdout=False, stderr=False)
-        execution = morph.backend_timings["execution"]
-        assert execution["routes"] == [morph.backend_options["execution_path"]]
-        assert execution["fallback_reasons"] == ["energy basis allocation exceeded available GPU memory"]
+        monkeypatch.setattr(_cupy_energy_basis, "build_energy_basis", fail_basis)
         morph._backend_options["q_max"] = 0.7
         limited = morph.run(stdout=False, stderr=False)
-        assert morph.backend_timings["execution"]["routes"] == execution["routes"]
+        assert attempts[:2] == [len(morph.Energies)] * 2
+        assert attempts[2:] == [1] * len(morph.Energies)
+        assert morph.backend_timings["execution"]["routes"] == ["compact_r2c"]
         compare(select_product(full, 0.7), limited, 0.7)
     finally:
         morph.release_runtime()

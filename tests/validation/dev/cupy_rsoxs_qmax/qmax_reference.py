@@ -96,7 +96,12 @@ def compare(reference, result, q_max=None):
     for key, value in reference.attrs.items():
         if key not in result.attrs:
             raise AssertionError(f"Missing original attribute {key}")
-        np.testing.assert_equal(result.attrs[key], value, err_msg=f"attribute {key}")
+        actual = result.attrs[key]
+        if key in ("backend_options_effective", "backend_options_requested"):
+            actual, value = json.loads(actual), json.loads(value)
+            assert actual.pop("q_max", q_max) == q_max
+            value.pop("q_max", None)
+        np.testing.assert_equal(actual, value, err_msg=f"attribute {key}")
     radial = reference.attrs.get("radial_coordinate_mode") == "per_slice_q_abs"
     transverse = None
     if q_max is not None and "qy" in reference.dims:

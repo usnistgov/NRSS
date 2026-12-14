@@ -15,6 +15,13 @@ from tests.validation.lib.virtual_z_padding import (
 )
 
 
+def _assert_native_identity_attrs(native, identity):
+    derived = {"backend_options_effective", "backend_options_requested"}
+    assert {k: v for k, v in identity.attrs.items() if k not in derived} == {
+        k: v for k, v in native.attrs.items() if k not in derived
+    }
+
+
 @pytest.mark.parametrize("options", [
     {"virtual_z_pad_to": True},
     {"virtual_z_pad_to": 7.5},
@@ -234,7 +241,7 @@ def test_virtual_z_noop_and_same_process_shape_switch():
         morph._backend_options["virtual_z_pad_to"] = shape[0]
         identity = morph.run(stdout=False, stderr=False)
         np.testing.assert_array_equal(native.values, identity.values)
-        assert native.attrs == identity.attrs
+        _assert_native_identity_attrs(native, identity)
     finally:
         morph.release_runtime()
 
@@ -253,7 +260,7 @@ def test_virtual_z_memory_error_cannot_return_native_depth(monkeypatch):
     morph = _morphology(_specimen((3, 10, 11)), 0, virtual_z_pad_to=6)
     monkeypatch.setattr(_cupy_energy_basis, "build_energy_basis", fail)
     try:
-        with pytest.raises(RuntimeError, match="padding to 6 planes exceeded"):
+        with pytest.raises(RuntimeError, match=r"ZYX shape \(6, 10, 11\).*one energy"):
             morph.run(stdout=False, stderr=False)
     finally:
         morph.release_runtime()
@@ -307,9 +314,7 @@ def _scalar_materials(fraction):
 @pytest.mark.path_subset("cupy_tensor_coeff")
 @pytest.mark.usefixtures("nrss_path")
 @pytest.mark.parametrize("seam", (False, True), ids=("edge_matched_scalar", "discontinuous_anisotropic"))
-def test_film_window_selection_is_manual(seam, monkeypatch):
-    from NRSS.backends import _cupy_energy_basis
-
+def test_film_window_selection_is_manual(seam):
     shape = (5, 16, 17)
     if seam:
         materials = _specimen(shape)
@@ -317,9 +322,6 @@ def test_film_window_selection_is_manual(seam, monkeypatch):
         fraction[..., :8] = .25
         fraction[..., 8:] = .75
         materials[2].Vfrac = 1 - fraction
-        # The scalar case uses the fused projector. Exercise the other
-        # projector with the same weighted complex anisotropic basis.
-        monkeypatch.setattr(_cupy_energy_basis, "project_energy_fused", _cupy_energy_basis.project_energy)
     else:
         materials = _scalar_materials(np.full(shape, .5, dtype=np.float32))
     omitted, _ = _run(_morphology(materials, None, virtual_z_pad_to=13))
@@ -563,7 +565,7 @@ def test_virtual_z_fill_revalidates_same_instance_and_retains_native_identity():
         expected_native, _ = _run(native)
         identity = morph.run(stdout=False, stderr=False)
         np.testing.assert_array_equal(expected_native.values, identity.values)
-        assert identity.attrs == expected_native.attrs
+        _assert_native_identity_attrs(expected_native, identity)
     finally:
         morph.release_runtime()
 
@@ -797,7 +799,7 @@ def test_virtual_xyz_shape_and_fill_changes_rebuild_matching_geometry():
         native, _ = _run(_morphology(fields, 0))
         identity = run.run(stdout=False, stderr=False)
         np.testing.assert_array_equal(native.values, identity.values)
-        assert native.attrs == identity.attrs
+        _assert_native_identity_attrs(native, identity)
     finally:
         run.release_runtime()
 

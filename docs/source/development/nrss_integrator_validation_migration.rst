@@ -11,3 +11,9 @@ voxel occupancy and checks the radial coordinate independently.
 CoreShell and MWCNT keep their historical experimental and simulation
 arrays with their original provenance. Their detector-plane reduction
 and wedge definitions remain explicit in the validation helpers.
+
+
+The native CoreShell curve is interpolated at the original reference q
+coordinates for comparison. The comparison checks the finite sample mask
+and uses the original numerical limits. The underlying reference files,
+sample positions and source provenance are preserved.

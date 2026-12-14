@@ -33,15 +33,11 @@ It holds workflow, tutorial, test, and implementation details that should versio
 - `tests/validation/dev/`: development-only sweeps, falsification probes, and benchmarks; do not treat this as the maintained pytest surface.
 
 ## Runtime Assumptions
-- Preferred install path is a conda-installed `NRSS` package.
-- Current maintained runtime requires CuPy and defaults to the `cupy-rsoxs` backend when both `cupy-rsoxs` and `cyrsoxs` are available.
-- `CyRSoXS` remains a supported legacy/reference backend rather than a required default runtime dependency.
-- Acceptable alternative when needed: `pip install nrss` plus environment-managed GPU/runtime dependencies.
-- Do not assume any machine-local environment name.
-- For repo verification, align with CI/local test entry points:
-  - editable install path used in CI: `python -m pip install -e . pytest`
-  - CPU smoke path used in CI: `python -m pytest tests/smoke -m "not gpu" -v`
-  - extended local report path: `scripts/run_local_test_report.sh`
+- Install the locked project environment with `uv sync --locked --python 3.12`.
+- Maintained simulations use the CuPy compact R2C route and CUDA 13.
+- Historical backend names are compatibility aliases for the CuPy solver.
+- Run CPU smoke with `uv run --locked python -m pytest tests/smoke -m "not gpu" -v`.
+- Use `scripts/run_local_test_report.sh` for the extended local report.
 - Tests default to one visible GPU when `CUDA_VISIBLE_DEVICES` is otherwise unset; respect any explicit user or CI pinning.
 
 ## Do Not Edit Generated Or Artifact Files
@@ -76,11 +72,14 @@ It holds workflow, tutorial, test, and implementation details that should versio
 - The repo docs define Euler morphology with a ZYZ convention.
 - The current docs/visualization path treat `psi % (2*pi)` and `0..2*pi` as the canonical presentation even though the validator does not hard-bound psi.
 
-### Results lifetime safety
-- For the `cyrsoxs` backend, if results are passed out of a function while the
-  owning parent object is garbage-collected or deleted, results can be
-  deallocated and later access may crash with a `SIGSEGV`, often without a
-  Python exception.
+### Results lifetime
+
+- `release_runtime()` detaches the active result and releases runtime caches.
+  Retained result objects own their data. `update_S(material_id, values)`
+  validates one replacement field before detaching the active result.
+- Call `invalidate_runtime()` after external writes to borrowed inputs if
+  the current result must be detached before the next solve.
+  Mutable spatial fields and optical constants are rebuilt on each solve.
 
 ## Optional Test/Report Path
 - Use smoke tests to guard key behavior and integration points.
