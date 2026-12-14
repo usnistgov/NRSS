@@ -112,13 +112,6 @@ _DIRECT_PROJECTION_INTENSITY_SOURCE = r"""
             }
 
 """
-_RAWKERNEL_BACKEND_OPTION_NAMES = {
-    "igor_shift": "igor_shift_backend",
-    "direct_polarization_generic": "direct_polarization_backend",
-    "direct_polarization_precomputed": "direct_polarization_backend",
-}
-
-
 @dataclass(frozen=True)
 class _RecordedEventRange:
     segment: str
@@ -639,7 +632,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
                         const T y1 = values[row + upper];
                         const double slope = (double)(y1 - y0) / (x1 - x0);
                         double value = slope * (x - x0) + (double)y0;
-                        // Match CuPy interpolation for NaN and infinite samples.
+                        // Match linear interpolation for NaN and infinite samples.
                         if (isnan(value)) {
                             value = slope * (x - x1) + (double)y1;
                             if (isnan(value) && y0 == y1) {

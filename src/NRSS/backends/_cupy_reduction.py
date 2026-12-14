@@ -447,7 +447,10 @@ def common_q_bounds(q_axes, q_common):
             continue
         samples = axis[bins]
         supported = (q_common >= samples[0]) & (q_common <= samples[-1])
-        lower = np.searchsorted(samples, q_common[supported], side="right") - 1
+        targets = q_common[supported]
+        lower = np.searchsorted(samples, targets, side="right") - 1
+        # Exact hits use the sample itself, even when the next bin is masked.
+        upper = np.minimum(lower + (targets != samples[lower]), bins.size - 1)
         bounds[index, supported, 0] = bins[lower]
-        bounds[index, supported, 1] = bins[np.minimum(lower + 1, bins.size - 1)]
+        bounds[index, supported, 1] = bins[upper]
     return bounds

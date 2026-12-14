@@ -270,7 +270,8 @@ def test_virtual_z_memory_error_cannot_return_native_depth(monkeypatch):
 @pytest.mark.path_subset("cupy_tensor_coeff")
 @pytest.mark.usefixtures("nrss_path")
 @pytest.mark.parametrize(("shape", "target", "method"), [((5, 7, 8), 11, "sum"), ((3, 4, 5), 12, "residues")])
-def test_virtual_z_coefficients_match_dense_numpy(shape, target, method):
+@pytest.mark.parametrize("order", ("physical", "legacy_igor"))
+def test_virtual_z_coefficients_match_dense_numpy(shape, target, method, order):
     import cupy as cp
 
     from NRSS.backends._cupy_energy_basis import _native_indices
@@ -284,17 +285,21 @@ def test_virtual_z_coefficients_match_dense_numpy(shape, target, method):
     offset = (target - occupied) // 2
     literal[offset:offset + occupied] = values
     full = np.fft.fftn(literal.astype(np.float64))
-    # For each Igor index, the native bin has the opposite signed coordinate.
-    orders = [(length // 2 - np.arange(length)) % length for length in logical]
+    orders = [_native_order(length, order) for length in logical]
     expected = full[np.ix_(*orders)].ravel()
     stencil = dc_indices(logical)
     expected[stencil[0]] = expected[stencil[1:]].real.mean()
     indices = cp.arange(math.prod(logical), dtype=cp.int64)
-    native, reflect = _native_indices(CupyRsoxsBackendRuntime(), cp, logical, indices, True)
+    native, reflect = _native_indices(CupyRsoxsBackendRuntime(), cp, logical, indices, True, order)
     evaluator = VirtualZEvaluator(cp, occupied, logical, native, reflect, cp.asarray(stencil), method)
     output = cp.empty(indices.shape, dtype=cp.complex64)
     evaluator.capture(cp, cp.asarray(values), output, _NullSegmentRecorder())
     np.testing.assert_allclose(cp.asnumpy(output), expected, rtol=2.e-6, atol=2.e-6 * np.max(abs(expected)))
+
+
+def _native_order(length, order):
+    modes = np.arange(length) - length // 2
+    return (modes if order == "physical" else -modes) % length
 
 
 def _scalar_materials(fraction):
@@ -346,7 +351,8 @@ def test_film_window_selection_is_manual(seam):
 @pytest.mark.usefixtures("nrss_path")
 @pytest.mark.parametrize(("method", "target"), (("sum", 257), ("residues", 256)))
 @pytest.mark.parametrize("window", (0, 1))
-def test_film_window_face_scatterer_phases(method, target, window, monkeypatch):
+@pytest.mark.parametrize("order", ("physical", "legacy_igor"))
+def test_film_window_face_scatterer_phases(method, target, window, order, monkeypatch):
     import cupy as cp
 
     from NRSS.backends import _cupy_virtual_z
@@ -355,8 +361,11 @@ def test_film_window_face_scatterer_phases(method, target, window, monkeypatch):
     original_union = _cupy_virtual_z.sparse_endpoint_union
     original_capture = _cupy_virtual_z.VirtualZEvaluator.capture
     nz, ny, nx = oracle.NZ, oracle.NY, oracle.NX
-    y, x = (ny // 2 - oracle.KY) % ny, (nx // 2 - oracle.KX) % nx
-    bins = (target // 2 - cp.arange(target)) % target
+    y, x = (
+        np.flatnonzero(_native_order(n, order) == k).item()
+        for n, k in ((ny, oracle.KY), (nx, oracle.KX))
+    )
+    bins = cp.arange(target)
     requested = (bins * ny + y) * nx + x
     half_x = nx // 2 + 1
     captured = []
@@ -383,6 +392,7 @@ def test_film_window_face_scatterer_phases(method, target, window, monkeypatch):
         captured.clear()
         result, _ = _run(_morphology(
             _scalar_materials(fraction), window, virtual_z_pad_to=target, virtual_z_method=method,
+            fourier_order=order,
         ))
         offset = (target - nz) // 2
         assert result.attrs["z_offset"] == offset
@@ -410,8 +420,8 @@ def _absorbing_specimen(shape):
     return materials
 
 
-def _literal_run(materials, shape, window, fill):
-    morph = _morphology(explicit_padded_materials(materials, shape, fill_material=fill), 0)
+def _literal_run(materials, shape, window, fill, **options):
+    morph = _morphology(explicit_padded_materials(materials, shape, fill_material=fill), 0, **options)
     if window:
         xy_hann_reference(morph)
     return _run(morph)[0]
@@ -473,11 +483,12 @@ def _literal_tensor_fft(materials, shape, energy, use_hann):
 @pytest.mark.usefixtures("nrss_path")
 @pytest.mark.parametrize(("method", "target"), (("sum", 7), ("residues", 12)))
 @pytest.mark.parametrize("window", (0, 1))
-def test_virtual_z_filled_tensor_before_and_after_dc(method, target, window, monkeypatch):
+@pytest.mark.parametrize("order", ("physical", "legacy_igor"))
+def test_virtual_z_filled_tensor_before_and_after_dc(method, target, window, order, monkeypatch):
     shape = (3, 7, 8)
     _assert_complex_tensor_matches_literal(
         _absorbing_specimen(shape), (target, *shape[1:]), window, monkeypatch,
-        virtual_z_pad_to=target, virtual_z_method=method,
+        virtual_z_pad_to=target, virtual_z_method=method, fourier_order=order,
     )
 
 
@@ -521,7 +532,7 @@ def _assert_complex_tensor_matches_literal(materials, logical, window, monkeypat
     if "virtual_3d_pad_to" in options:
         assert execution["routes"] == ["virtual_3d_sum"]
     assert len(mixed) == 2
-    orders = [(length // 2 - np.arange(length)) % length for length in logical]
+    orders = [_native_order(length, options["fourier_order"]) for length in logical]
     neighbors = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
     for ei, energy in enumerate(materials[1].energies):
         expected = _literal_tensor_fft(literal, logical, energy, window)
@@ -724,12 +735,17 @@ def _xyz_inclusion(shift):
 @pytest.mark.parametrize("target", ((14, 16, 19), (5, 14, 16)))
 @pytest.mark.parametrize("window", (0, 1))
 @pytest.mark.parametrize("shift", ((0, 0), (1, -1)))
-def test_virtual_xyz_signed_tensor_and_dc(target, window, shift, monkeypatch):
+@pytest.mark.parametrize("order", ("physical", "legacy_igor"))
+def test_virtual_xyz_signed_tensor_and_dc(target, window, shift, order, monkeypatch):
     fields = _xyz_inclusion(shift)
     with monkeypatch.context() as capture:
-        _assert_complex_tensor_matches_literal(fields, target, window, capture, virtual_3d_pad_to=target)
-    literal = _literal_run(fields, target, window, 1)
-    actual, _ = _run(_morphology(fields, window, virtual_3d_pad_to=target, virtual_pad_material=1))
+        _assert_complex_tensor_matches_literal(
+            fields, target, window, capture, virtual_3d_pad_to=target, fourier_order=order,
+        )
+    literal = _literal_run(fields, target, window, 1, fourier_order=order)
+    actual, _ = _run(_morphology(
+        fields, window, virtual_3d_pad_to=target, virtual_pad_material=1, fourier_order=order,
+    ))
     _assert_full_parity(literal, actual)
 
 
@@ -1022,16 +1038,17 @@ def test_virtual_xyz_prunes_only_exact_zero_optical_basis_rows(case, fields, ski
 @pytest.mark.path_subset("cupy_tensor_coeff")
 @pytest.mark.usefixtures("nrss_path")
 @pytest.mark.parametrize(("target", "window"), [((13, 18, 23), 1), ((14, 17, 24), 0)])
-def test_virtual_xyz_factored_xy_signed_tensor_matches_literal(target, window, monkeypatch):
+@pytest.mark.parametrize("order", ("physical", "legacy_igor"))
+def test_virtual_xyz_factored_xy_signed_tensor_matches_literal(target, window, order, monkeypatch):
     from NRSS.backends._cupy_virtual_xyz import XYZ_FACTORED_XY_KEY
 
     fields = _xyz_inclusion((1, -1))
     with monkeypatch.context() as capture:
         _assert_complex_tensor_matches_literal(
-            fields, target, window, capture, factored=True, virtual_3d_pad_to=target,
+            fields, target, window, capture, factored=True, virtual_3d_pad_to=target, fourier_order=order,
         )
     for fill in (None, 1):
-        options = dict(virtual_3d_pad_to=target, virtual_pad_material=fill)
+        options = dict(virtual_3d_pad_to=target, virtual_pad_material=fill, fourier_order=order)
         expected, _ = _run(_morphology(fields, window, **options))
         morph = _morphology(fields, window, **options)
         morph._backend_runtime_state[XYZ_FACTORED_XY_KEY] = True

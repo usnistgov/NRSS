@@ -865,18 +865,13 @@ def _expected_cupy_backend_options(
     result_q_grid_mode: str = "intersection",
     total_chi_wedge_deg: float = 90.0,
 ) -> dict[str, str | bool | int | float | None]:
-    kernel_preload_stage = "a1"
-    igor_shift_backend = "nvcc"
-
     return {
         "execution_path": execution_path,
         "fourier_order": "physical",
         "chi_convention": "centered",
         "mixed_precision_mode": mixed_precision_mode,
         "z_collapse_mode": z_collapse_mode,
-        "kernel_preload_stage": kernel_preload_stage,
-        "igor_shift_backend": igor_shift_backend,
-        "direct_polarization_backend": "nvrtc",
+        "kernel_preload_stage": "off",
         "direct_isotropic_mode": direct_isotropic_mode,
         "energy_progress_bar": energy_progress_bar,
         "result_residency": result_residency,
@@ -2218,14 +2213,14 @@ def test_cupy_private_segment_timing_is_opt_in_and_subsettable():
         morph.release_runtime()
 
         timed = build_morphology()
-        timed._set_private_backend_timing_segments(("B", "D", "F"))
+        timed._set_private_backend_timing_segments(("basis_build", "D", "F"))
         timed_result = timed.run(stdout=False, stderr=False, return_xarray=False)
         cp.cuda.Stream.null.synchronize()
         assert list(timed_result.to_backend_array().shape) == [1, 4, 4]
         timings = timed.backend_timings
         assert timings["measurement"] == "cuda_event"
-        assert timings["selected_segments"] == ["B", "D", "F"]
-        assert set(timings["segment_seconds"]) == {"B", "D", "F"}
+        assert timings["selected_segments"] == ["D", "F", "basis_build"]
+        assert set(timings["segment_seconds"]) == {"basis_build", "D", "F"}
         assert all(float(value) >= 0.0 for value in timings["segment_seconds"].values())
     finally:
         if timed is not None:
@@ -2297,17 +2292,17 @@ def test_cupy_private_segment_timing_records_runtime_staging_as_a2():
             input_policy="strict",
             create_cy_object=True,
         )
-        morph._set_private_backend_timing_segments(("A2", "B"))
+        morph._set_private_backend_timing_segments(("A2", "basis_build"))
         result = morph.run(stdout=False, stderr=False, return_xarray=False)
         cp.cuda.Stream.null.synchronize()
         assert list(result.to_backend_array().shape) == [1, 4, 4]
         timings = morph.backend_timings
         assert timings["measurement"] == "mixed"
-        assert timings["selected_segments"] == ["A2", "B"]
-        assert set(timings["segment_seconds"]) == {"A2", "B"}
+        assert timings["selected_segments"] == ["A2", "basis_build"]
+        assert set(timings["segment_seconds"]) == {"A2", "basis_build"}
         assert timings["segment_measurements"] == {
             "A2": "wall_clock",
-            "B": "cuda_event",
+            "basis_build": "cuda_event",
         }
         assert all(float(value) >= 0.0 for value in timings["segment_seconds"].values())
     finally:
@@ -2419,7 +2414,7 @@ def test_cupy_release_runtime_clears_host_mode_pool_and_kernel_cache():
     cupy_backend = importlib.import_module("NRSS.backends.cupy_rsoxs")
 
     shape = (2, 4, 4)
-    energies = [285.0]
+    energies = [285.0, 320.0]
     zeros = np.zeros(shape, dtype=np.float32)
 
     mat1 = Material(
@@ -2429,7 +2424,7 @@ def test_cupy_release_runtime_clears_host_mode_pool_and_kernel_cache():
         theta=zeros.copy(),
         psi=zeros.copy(),
         energies=energies,
-        opt_constants={285.0: [0.0, 0.0, 0.0, 0.0]},
+        opt_constants={energy: [0.0] * 4 for energy in energies},
         name="vacuum_1",
     )
     mat2 = Material(
@@ -2439,7 +2434,7 @@ def test_cupy_release_runtime_clears_host_mode_pool_and_kernel_cache():
         theta=zeros.copy(),
         psi=zeros.copy(),
         energies=energies,
-        opt_constants={285.0: [0.0, 0.0, 0.0, 0.0]},
+        opt_constants={energy: [0.0] * 4 for energy in energies},
         name="vacuum_2",
     )
     config = {
@@ -2468,7 +2463,7 @@ def test_cupy_release_runtime_clears_host_mode_pool_and_kernel_cache():
             PhysSize=5.0,
             config=config,
             backend="cupy-rsoxs",
-            backend_options={"energy_basis_mode": None},
+            backend_options={"result_layout": "integrated"},
             resident_mode="host",
             input_policy="strict",
             create_cy_object=True,
@@ -2476,9 +2471,9 @@ def test_cupy_release_runtime_clears_host_mode_pool_and_kernel_cache():
         result = morph.run(stdout=False, stderr=False, return_xarray=False)
         cp.cuda.runtime.deviceSynchronize()
 
-        assert list(result.to_backend_array().shape) == [1, 4, 4]
+        assert result.to_backend_array().shape[:2] == (2, 360)
         assert cp.get_default_memory_pool().total_bytes() > 0
-        assert len(cupy_backend._CUPY_KERNEL_CACHE) > 0
+        assert "interp_common_q" in cupy_backend._CUPY_KERNEL_CACHE
 
         morph.release_runtime()
         cp.cuda.runtime.deviceSynchronize()
@@ -2487,7 +2482,8 @@ def test_cupy_release_runtime_clears_host_mode_pool_and_kernel_cache():
         assert morph.scatteringPattern is None
         assert cp.get_default_memory_pool().used_bytes() == 0
         assert cp.get_default_memory_pool().total_bytes() == 0
-        assert len(cupy_backend._CUPY_KERNEL_CACHE) == 0
+        assert not cupy_backend._CUPY_KERNEL_CACHE
+        assert result.to_backend_array().shape[:2] == (2, 360)
     finally:
         if morph is not None:
             try:
@@ -2576,11 +2572,15 @@ def test_cupy_return_xarray_includes_minimal_reduction_metadata(nrss_path: Compu
     )
     try:
         scattering = morph.run(stdout=False, stderr=False, return_xarray=True)
-        assert scattering.attrs == {
+        expected = {
             "phys_size_nm": 5.0,
             "z_dim": 4,
             "detector_grid_convention": "fft_bins_v1",
+            "backend": "cupy-rsoxs",
+            "fourier_order": "physical",
+            "chi_convention": "centered",
         }
+        assert expected.items() <= scattering.attrs.items()
         assert scattering.dims == ("energy", "qy", "qx")
     finally:
         morph.release_runtime()
@@ -4062,29 +4062,28 @@ def test_cupy_common_q_remap_matches_per_row_interpolation(nrss_path: Computatio
         [np.nan, 1, np.nan, np.nan, np.nan, np.nan, np.nan],
     ])
     common = np.array([-0.25, 0, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 3.25])
-    values = cp.arange(42, dtype=cp.float64).reshape(3, 2, 7)
-    values[0, 0, 4] = cp.nan
-    values[1, 1, 1:3] = cp.inf
-    values[1, 1, 4] = -cp.inf
+    values = np.arange(42, dtype=np.float64).reshape(3, 2, 7)
+    values[0, 0, 4] = np.nan
+    values[1, 1, 1:3] = np.inf
+    values[1, 1, 4] = -np.inf
     cp_common = cp.asarray(common)
-    expected = cp.full((3, 2, common.size), cp.nan)
+    expected = np.full((3, 2, common.size), np.nan)
     for energy, axis in enumerate(axes):
         bins = np.flatnonzero(np.isfinite(axis))
         bins = bins[np.r_[True, np.diff(axis[bins]) > 0]]
         if bins.size < 2:
             continue
-        x = cp.asarray(axis[bins])
         for chi in range(values.shape[1]):
-            expected[energy, chi] = cp.interp(
-                cp_common, x, values[energy, chi, bins], left=cp.nan, right=cp.nan,
+            expected[energy, chi] = np.interp(
+                common, axis[bins], values[energy, chi, bins], left=np.nan, right=np.nan,
             )
     bounds = CupyRsoxsBackendRuntime._common_q_bounds(axes, common)
     out = cp.empty_like(expected)
     actual = CupyRsoxsBackendRuntime._interp_chunk_to_common_q_cupy(
-        values, q_axes=cp.asarray(axes), q_common=cp_common, bounds=cp.asarray(bounds), cp=cp, out=out,
+        cp.asarray(values), q_axes=cp.asarray(axes), q_common=cp_common, bounds=cp.asarray(bounds), cp=cp, out=out,
     )
     assert actual is out
-    cp.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(cp.asnumpy(actual), expected)
 
 
 @pytest.mark.gpu

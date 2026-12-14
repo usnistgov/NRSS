@@ -30,7 +30,7 @@ def test_energy_basis_defaults_respect_explicit_backend_options(options, mode):
     [(1, (1, 24, 28)), (4, (7, 24, 28))],
     ids=["single_energy_single_slice", "energy_scan"],
 )
-@pytest.mark.parametrize("allocation_failure", [False, True], ids=["basis", "memory_fallback"])
+@pytest.mark.parametrize("allocation_failure", [None, "recoverable", "exhausted"])
 def test_energy_basis_automatic_dispatch(nrss_path, energy_count, shape, allocation_failure, monkeypatch):
     """Compact basis dispatch retries allocations without changing the numerical route."""
     cp = pytest.importorskip("cupy")
@@ -42,7 +42,7 @@ def test_energy_basis_automatic_dispatch(nrss_path, energy_count, shape, allocat
 
         def allocation_error(runtime, morph, xp, fields, energies, *args, **kwargs):
             attempts.append(len(energies))
-            if len(attempts) == 1 or len(energies) > 2:
+            if allocation_failure == "exhausted" or len(attempts) == 1 or len(energies) > 2:
                 raise cp.cuda.memory.OutOfMemoryError(1024, 0)
             return build(runtime, morph, xp, fields, energies, *args, **kwargs)
 
@@ -68,6 +68,13 @@ def test_energy_basis_automatic_dispatch(nrss_path, energy_count, shape, allocat
     )
     try:
         morphology._set_private_backend_timing_segments(("energy",))
+        if allocation_failure == "exhausted":
+            with pytest.raises(RuntimeError, match=r"ZYX shape .* with one energy.*MiB free"):
+                morphology.run(stdout=False, stderr=False, return_xarray=False)
+            assert attempts == ([1, 1, 1] if energy_count == 1 else [4, 4, 2, 1])
+            assert morphology._backend_result is None
+            monkeypatch.setattr(_cupy_energy_basis, "build_energy_basis", build)
+
         result = morphology.run(stdout=False, stderr=False, return_xarray=False)
         assert result.to_backend_array().shape == (energy_count, *shape[1:])
         assert np.any(result.to_backend_array() > 0)
@@ -75,7 +82,7 @@ def test_energy_basis_automatic_dispatch(nrss_path, energy_count, shape, allocat
         report = morphology.backend_timings["execution"]
         assert report["routes"] == ["compact_r2c"]
         assert report["fallback_reasons"] == []
-        if allocation_failure:
+        if allocation_failure == "recoverable":
             assert attempts == ([1, 1] if energy_count == 1 else [4, 4, 2, 2])
             assert report["basis_builds"] == (1 if energy_count == 1 else 2)
             retry_result = result.to_backend_array().copy()

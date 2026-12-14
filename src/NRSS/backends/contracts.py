@@ -76,14 +76,7 @@ _BACKEND_ARRAY_CONTRACTS = {
         "supported_mixed_precision_modes": (None,),
         "default_z_collapse_mode": None,
         "supported_z_collapse_modes": (None,),
-        "default_kernel_preload_stage": "a1",
-        "supported_kernel_preload_stages": (
-            "off",
-            "a1",
-            "a2",
-        ),
-        "default_igor_shift_backend": "nvcc",
-        "default_direct_polarization_backend": "nvrtc",
+        "supported_kernel_preload_stages": ("off", "a1", "a2"),
         "default_direct_isotropic_mode": None,
         "supported_direct_isotropic_modes": (None,),
         "default_energy_progress_bar": True,
@@ -522,39 +515,24 @@ def normalize_backend_options(
         normalized_options["z_collapse_mode"] = z_collapse_mode
 
     if "kernel_preload_stage" in spec["supported_backend_options"]:
-        default_kernel_preload_stage = spec.get("default_kernel_preload_stage", "off")
-        if backend_name == "cupy-rsoxs" and normalized_options.get("execution_path") == "direct_polarization":
-            default_kernel_preload_stage = "a1"
-        kernel_preload_stage = normalize_kernel_preload_stage_name(
-            options.get("kernel_preload_stage", default_kernel_preload_stage)
-        )
-        if kernel_preload_stage not in spec.get("supported_kernel_preload_stages", ("off",)):
+        stage = normalize_kernel_preload_stage_name(options.get("kernel_preload_stage", "off"))
+        if stage not in spec["supported_kernel_preload_stages"]:
             raise BackendOptionError(
-                f"Backend {backend_name!r} does not support kernel_preload_stage "
-                f"{kernel_preload_stage!r}. Supported stages: "
-                f"{', '.join(spec.get('supported_kernel_preload_stages', ('off',)))}."
+                f"Unknown kernel_preload_stage {stage!r}. Use 'off'."
             )
-        normalized_options["kernel_preload_stage"] = kernel_preload_stage
+        if stage != "off":
+            warn_redirect("kernel_preload_stage", repr(stage), "'off'")
+        normalized_options["kernel_preload_stage"] = "off"
 
     for option_name in ("igor_shift_backend", "direct_polarization_backend"):
-        if option_name not in spec["supported_backend_options"]:
+        if option_name not in options:
             continue
-        default_backend = spec.get(f"default_{option_name}", "nvrtc")
-        if backend_name == "cupy-rsoxs":
-            execution_path = normalized_options.get("execution_path")
-            if option_name == "igor_shift_backend" and execution_path == "direct_polarization":
-                default_backend = "nvcc"
-            if option_name == "direct_polarization_backend" and execution_path == "direct_polarization":
-                default_backend = "nvrtc"
-        normalized_backend = normalize_rawkernel_backend_name(
-            options.get(option_name, default_backend)
-        )
-        if normalized_backend not in spec.get("supported_rawkernel_backends", ("nvrtc",)):
+        compiler = normalize_rawkernel_backend_name(options[option_name])
+        if compiler not in spec["supported_rawkernel_backends"]:
             raise BackendOptionError(
-                f"Backend {backend_name!r} does not support {option_name}={normalized_backend!r}. "
-                f"Supported values: {', '.join(spec.get('supported_rawkernel_backends', ('nvrtc',)))}."
+                f"Unrecognized {option_name}={compiler!r}."
             )
-        normalized_options[option_name] = normalized_backend
+        warn_redirect(option_name, repr(compiler), "the compact solver's automatic kernel selection")
 
     if "direct_isotropic_mode" in spec["supported_backend_options"]:
         direct_isotropic_mode = normalize_direct_isotropic_mode_name(

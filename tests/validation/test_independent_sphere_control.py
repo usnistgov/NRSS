@@ -12,7 +12,8 @@ from tests.validation.dev.cupy_rsoxs_virtual_3dpad import sphere_reference as co
 @pytest.mark.gpu
 @pytest.mark.physics_validation
 @pytest.mark.parametrize("fill_id", (2, 3), ids=("medium", "vacuum"))
-def test_fixed_sphere_direct_voxel_and_polar_geometry(fill_id):
+@pytest.mark.parametrize("order", ("physical", "legacy_igor"))
+def test_fixed_sphere_direct_voxel_and_polar_geometry(fill_id, order):
     """Reuse the fixed 70 nm sphere, optical contrast, and 2e-5 direct-anchor limit."""
     fraction = control.sphere_fraction()
     assert control.fingerprint(fraction) == control.SPHERE_SHA256
@@ -24,7 +25,7 @@ def test_fixed_sphere_direct_voxel_and_polar_geometry(fill_id):
         2: Material(2, Vfrac=1 - fraction, S=SFieldMode.ISOTROPIC,
                     energies=energies, opt_constants={energies[0]: optics}),
     }
-    morph = Morphology(2, materials=materials, PhysSize=control.D)
+    morph = Morphology(2, materials=materials, PhysSize=control.D, backend_options={"fourier_order": order})
     try:
         detector = morph.run(stdout=False, stderr=False, validate=True)
         measured = detector.values[0]
@@ -42,12 +43,13 @@ def test_fixed_sphere_direct_voxel_and_polar_geometry(fill_id):
         valid = q_perp <= control.K
         np.testing.assert_allclose(reduced.q.values[valid], control.q_magnitude(0, q_perp[valid]), rtol=1e-12)
         assert np.all(np.isnan(reduced.q.values[~valid]))
-        # The historical first ray points along +X. Its first radial sample
-        # lies between DC and the first lateral pixel.
-        if reduced.attrs.get("chi_convention", "legacy_igor") == "legacy_igor":
-            mid = control.CROP // 2
-            step = np.hypot(mid, mid) / np.ceil(np.hypot(mid, mid))
-            expected = (1 - step) * float(measured[mid, mid]) + step * float(measured[mid, mid + 1])
-            np.testing.assert_allclose(reduced.values[0, 0, 1], expected, rtol=1e-12)
+        # Derive the first radial sample near +X from the four real pixels.
+        index, angle = (180, 0.5) if order == "physical" else (0, 0.)
+        mid = control.CROP // 2
+        step = np.hypot(mid, mid) / np.ceil(np.hypot(mid, mid))
+        dx, dy = step * np.array([np.cos(np.deg2rad(angle)), np.sin(np.deg2rad(angle))])
+        pixels_near_dc = measured[mid:mid + 2, mid:mid + 2].astype(np.float64)
+        expected = np.array([1 - dy, dy]) @ pixels_near_dc @ np.array([1 - dx, dx])
+        np.testing.assert_allclose(reduced.values[0, index, 1], expected, rtol=1e-12)
     finally:
         morph.release_runtime()

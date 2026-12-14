@@ -295,31 +295,17 @@ class Morphology:
             ``[StartAngle, IncrementAngle, EndAngle]``.
         create_cy_object : bool, default True
             If ``True``, prepare backend/runtime objects during construction.
-        backend : {"cupy-rsoxs", "cyrsoxs"} or None, default None
-            Preferred backend. If omitted, NRSS resolves the default backend
-            automatically, preferring ``"cupy-rsoxs"`` when available and
-            otherwise falling back to ``"cyrsoxs"``.
+        backend : {"cupy-rsoxs"} or None, default None
+            Selects the CuPy compact real Fourier basis solver. Historical
+            names such as ``"cyrsoxs"`` redirect with a warning.
         backend_options : mapping or None, default None
-            Backend-specific options. These are normalized during construction
-            and are exposed later via :attr:`backend_options`.
+            Options are normalized during construction.
 
-            ``cyrsoxs`` options:
-            - ``dtype``: only ``"float32"`` is supported.
-
-            ``cupy-rsoxs`` options:
-            - ``execution_path`` accepts ``"direct_polarization"`` or
-              ``"tensor_coeff"`` and selects the CuPy per-energy route.
-              When omitted, the automatic basis runs when eligible and falls
-              back to ``"direct_polarization"``.
-            - ``mixed_precision_mode``: ``None`` (default) or
-              ``"reduced_morphology_bit_depth"``.
-              Expert-only reduced-precision morphology-input mode. This is the
-              approved half-input path for ``cupy-rsoxs``; it is not a generic
-              dtype knob. Runtime compute remains ``float32`` / ``complex64``.
-            - ``z_collapse_mode``: ``None`` (default) or ``"mean"``.
-              Expert-only effective-2D approximation. The public morphology
-              shape is not mutated. This mode is currently incompatible with
-              ``mixed_precision_mode``.
+            - ``fourier_order`` takes ``"physical"`` (default), which places the
+              detector at increasing z in the input array, or ``"legacy_igor"``.
+            - ``chi_convention`` takes ``"centered"``, which samples each reported
+              angle from positive detector qx toward positive qy. The
+              historical Fourier lookup defaults to ``"legacy_igor"`` for chi.
             - ``virtual_z_pad_to``: opt-in centered vacuum extension, given as
               the total axial transform depth in planes. Requires full-depth
               float32 compact tensor when the depth exceeds the material depth.
@@ -327,25 +313,6 @@ class Morphology:
             - ``virtual_z_method``: ``"sum"`` (default) or ``"residues"``.
               The residue FFT requires an integer ratio of transform depth to
               occupied depth.
-            - ``kernel_preload_stage``: ``"a1"`` by default on the
-              ``"direct_polarization"`` path, otherwise ``"off"`` unless set
-              explicitly. Supported values are ``"off"``, ``"a1"``, and
-              ``"a2"``.
-            - ``igor_shift_backend``: RawKernel compiler selection for the
-              Igor-shift kernel family. Defaults to ``"nvcc"`` on the
-              ``"direct_polarization"`` path and ``"nvrtc"`` otherwise.
-              Supported values are ``"auto"``, ``"nvcc"``, and ``"nvrtc"``.
-            - ``direct_polarization_backend``: RawKernel compiler selection for
-              maintained direct-polarization kernels. Defaults to ``"nvrtc"``.
-              Supported values are ``"auto"``, ``"nvcc"``, and ``"nvrtc"``.
-            - ``direct_isotropic_mode``: temporary opt-in direct-polarization
-              isotropic-path selector for ``execution_path="direct_polarization"``.
-              Defaults to ``None``, which keeps the maintained lower-memory
-              direct path. ``"cached_base"`` precomputes one isotropic base
-              field per energy and reuses it across the rotation loop; this can
-              improve direct-path speed on rotation-heavy lanes but increases
-              GPU memory relative to the default direct path. Supported values
-              are ``None`` and ``"cached_base"``.
             - ``energy_progress_bar``: ``True`` by default.
               Multi-energy terminal progress bar for ``cupy-rsoxs``.
               Set ``backend_options={"energy_progress_bar": False}`` to opt
@@ -354,16 +321,10 @@ class Morphology:
               is requested, ``run(stdout=True, stderr=True)`` is used, and
               stderr is attached to an interactive TTY. Any stdout or stderr
               suppression behaves the same as disabling this option.
-            - ``energy_basis_mode``: ``"auto"`` for the automatic CuPy path or
-              ``None`` to use the configured execution path at every energy.
-              Auto selects the compact real Fourier basis for full-depth
-              float32 volumes for single- and multi-energy runs.
-              Explicit direct polarization keeps its per-energy path by
-              default. The ``"compact_r2c"`` tensor option selects the same
-              compact route explicitly, and ``"compact_c2c"`` is an
-              experimental tensor basis for multiple energies.
-              ``"direct_r2c"`` is an experimental direct-polarization basis
-              for multiple energies and one electric-field direction.
+            - ``energy_basis_mode`` takes ``"compact_r2c"`` or ``"auto"``. Both
+              select the compact real Fourier basis for full-depth float32
+              fields. Older execution, precision and kernel selectors are
+              accepted as migration aliases with warnings.
             - ``result_residency``: ``"host"`` (default) or ``"device"``.
               Controls where the retained simulation result buffer lives after
               the run completes. ``"host"`` keeps the result contract
@@ -420,9 +381,8 @@ class Morphology:
               edge overlap on the GPU so sector boundaries remain balanced even
               when the requested width lands on bin edges.
         resident_mode : {"host", "device"} or None, default None
-            Location of the authoritative morphology arrays. ``"cupy-rsoxs"``
-            defaults to ``"host"`` and also supports ``"device"``.
-            ``"cyrsoxs"`` supports only ``"host"``.
+            Location of the authoritative morphology arrays. The default
+            ``"host"`` uses NumPy arrays. ``"device"`` uses CuPy arrays.
         input_policy : {"coerce", "strict"}, default "coerce"
             How input arrays are validated for the selected backend.
             ``"coerce"`` converts arrays as needed. ``"strict"`` requires
@@ -432,26 +392,14 @@ class Morphology:
             accepted as an alias for ``"backend-native"``.
         ownership_policy : {"copy", "borrow"} or None, default None
             How input material arrays are retained by the morphology. If
-            omitted, this defaults to ``"borrow"`` for ``"cupy-rsoxs"`` and
-            ``"copy"`` for ``"cyrsoxs"``.
+            omitted, this defaults to ``"borrow"``. The CyRSoXS alias
+            preserves its historical default of ``"copy"``.
 
         Notes
         -----
-        ``backend_options`` are normalized at construction time. As a result,
-        :attr:`backend_options` may include defaults that were not passed
-        explicitly. For example, with ``backend="cupy-rsoxs"`` and no explicit
-        ``execution_path``, the normalized defaults record the per-energy
-        fallback and include
-        ``execution_path="direct_polarization"``,
-        ``kernel_preload_stage="a1"``,
-        ``igor_shift_backend="nvcc"``,
-        ``direct_polarization_backend="nvrtc"``, and
-        ``energy_progress_bar=True``,
-        ``result_residency="host"``,
-        ``result_chunk_size=1``, and
-        ``result_layout="detector"``,
-        ``result_q_grid_mode="intersection"``, and
-        ``total_chi_wedge_deg=90.0``.
+        :attr:`backend_options` exposes the normalized options. Result
+        attributes record the requested and effective options and both
+        conventions.
         """
 
         self._numMaterial = numMaterial

@@ -55,14 +55,13 @@ def test_core_shell_comparison_reports_peak_residual_location_and_count():
 @pytest.mark.gpu
 @pytest.mark.path_subset("cupy_tensor_coeff")
 @pytest.mark.usefixtures("nrss_path")
-def test_small_core_shell_direct_polarization_matches_compact_tensor():
-    """Check the direct detector against compact tensor for a small CoreShell film."""
+def test_small_core_shell_direct_polarization_alias_uses_compact_tensor():
+    """Check the retired direct path alias on a small CoreShell film."""
     shape = (32, 40, 48)
     energies = [284.7, 285.2]
     centers = np.array([[13.25, 16.5], [32.5, 25.25]])
     panels = {}
-    for path, route in (("tensor_coeff", "compact_r2c"),
-                        ("direct_polarization", "direct_polarization")):
+    for path in ("tensor_coeff", "direct_polarization"):
         morph = build_core_shell_morphology(
             backend="cupy-rsoxs", backend_options={"execution_path": path},
             shape=shape, centers_xy=centers,
@@ -72,7 +71,7 @@ def test_small_core_shell_direct_polarization_matches_compact_tensor():
             morph.EAngleRotation = [15.0, 30.0, 75.0]  # StartAngle, IncrementAngle, EndAngle
             morph._set_private_backend_timing_segments(("energy",))
             panels[path] = morph.run(stdout=False, stderr=False)
-            assert morph.backend_timings["execution"]["routes"] == [route]
+            assert morph.backend_timings["execution"]["routes"] == ["compact_r2c"]
         finally:
             morph.release_runtime()
 
