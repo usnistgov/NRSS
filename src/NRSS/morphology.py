@@ -648,6 +648,40 @@ class Morphology:
             self._backend_runtime_state.clear()
             self._reset_result_state()
 
+    def update_S(self, material_id, values):
+        """Replace one Euler S field and detach the current result.
+
+        Validation precedes any change. Retained results keep their original
+        data. Array residency, input coercion, and ownership follow this
+        morphology's policies.
+        """
+        material = self.materials[material_id]
+        if self._material_is_explicit_isotropic(material):
+            raise ValueError("Updating S requires an Euler material with theta and psi arrays.")
+        if material.theta is None or material.psi is None:
+            raise ValueError("Updating S requires existing theta and psi arrays.")
+        plan = assess_array_for_backend(
+            values, backend_name=self.backend, field_name="S", material_id=material_id,
+            backend_options=self._backend_options, resident_mode=self.resident_mode,
+            contract=self._backend_array_contract,
+        )
+        if not plan.supported or plan.shape != tuple(self.NumZYX or ()):
+            raise ValueError(f"S must be a supported array with ZYX shape {self.NumZYX}.")
+        if self._effective_input_policy() == "strict" and self._plan_requires_coercion(plan):
+            raise TypeError(self._format_backend_input_error([plan], strict=True))
+        field = coerce_array_for_backend(values, plan)
+        xp = get_namespace_module(plan.target_namespace)
+        if not to_python_bool(xp.all(xp.isfinite(field) & (field >= 0) & (field <= 1))):
+            raise ValueError("S must contain finite values in [0, 1].")
+        if self.ownership_policy == "copy" and field is values:
+            field = field.copy()
+
+        # Only this field changes. Existing Euler angles and optical constants
+        # remain bound to the same material.
+        self._reset_result_state()
+        material.S = field
+        self.refresh_backend_assessment()
+
     @property
     def CaseType(self):
         return self._CaseType

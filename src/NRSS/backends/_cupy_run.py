@@ -431,7 +431,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         reduction_plan = radial_window.public_plan(reduction_plan, result_data.shape)
     result = recorder.measure(
         "F",
-        lambda: runtime._assemble_and_retain_result(
+        lambda: runtime._assemble_result(
             morphology=morphology,
             result_data=result_data,
             energies=energies,
@@ -441,6 +441,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             detector_window=detector_window,
         ),
     )
+    output = result.to_xarray() if return_xarray else result
     segment_seconds, segment_measurements, measurement = recorder.finalize()
     if recorder.selected_segments:
         morphology._backend_timings = {
@@ -454,9 +455,10 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
                 execution=recorder.execution.as_dict(),
                 sample_seconds=recorder.sample_seconds,
             )
+    runtime._update_kernel_reports(morphology)
+    morphology._backend_result = result
+    morphology.scatteringPattern = result
     morphology._simulated = True
     morphology._lock_results()
 
-    if return_xarray:
-        return result.to_xarray()
-    return result
+    return output

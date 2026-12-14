@@ -823,7 +823,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
             if progress is not None:
                 progress.close()
 
-    def _assemble_and_retain_result(
+    def _assemble_result(
         self, morphology, result_data, energies, reduction_plan=None, shape_override=None, padding_attrs=None,
         detector_window=None,
     ):
@@ -869,9 +869,6 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
                 q_perp=reduction_plan.q_perp,
                 q_abs=reduction_plan.q_abs,
             )
-        morphology._backend_result = result
-        morphology.scatteringPattern = result
-        self._update_kernel_reports(morphology)
         return result
 
     def validate_all(self, morphology, *, quiet: bool = True) -> None:
@@ -886,9 +883,6 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         self._drain_cupy_memory_pools()
 
     def _release_morphology_owned_cupy_state(self, morphology) -> None:
-        result = getattr(morphology, "_backend_result", None)
-        if result is not None and hasattr(result, "release"):
-            result.release()
         morphology._backend_result = None
         morphology.scatteringPattern = None
         if hasattr(morphology, "scattering_data"):
