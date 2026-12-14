@@ -663,7 +663,9 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         return out
 
     @staticmethod
-    def _warp_polar_batched_xp(values, *, center, radius, radial_step_pixels, xp, projection_demand=None):
+    def _warp_polar_batched_xp(
+        values, *, center, radius, radial_step_pixels, xp, chi_samples_deg=None, projection_demand=None,
+    ):
         values = xp.asarray(values)
         n_rows, n_cols = values.shape[1:] if projection_demand is None else projection_demand.logical_shape
         n_theta = 360
@@ -673,7 +675,8 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
 
         center_row, center_col = center
         step_row, step_col = radial_step_pixels
-        theta = xp.deg2rad(xp.arange(n_theta, dtype=xp.float64))
+        samples = xp.arange(n_theta, dtype=xp.float64) if chi_samples_deg is None else xp.asarray(chi_samples_deg)
+        theta = xp.deg2rad(samples)
         radial = xp.arange(n_radius, dtype=xp.float64)
 
         row_coords = (radial * step_row)[None, :] * xp.sin(theta)[:, None] + center_row

@@ -18,6 +18,7 @@ class _ReducedResultPlan:
     center: tuple[float, float]
     radius: float
     radial_step_pixels: tuple[float, float]
+    chi_samples_deg: np.ndarray | None
     chi: np.ndarray
     q: np.ndarray
     q_perp: np.ndarray | None
@@ -52,14 +53,14 @@ def reduced_result_plan(
         phys_size_nm=float(morphology.PhysSize),
         q_grid_mode=runtime._result_q_grid_mode(morphology),
         total_chi_wedge_deg=runtime._total_chi_wedge_deg(morphology),
-        attrs=padding_attrs,
+        attrs=padding_attrs, chi_convention=morphology.backend_options["chi_convention"],
     )
 
 
 def plan_detector_reduction(
     runtime, qy, qx, energies, cp, result_layout, *,
     shape_zyx, phys_size_nm, q_grid_mode, total_chi_wedge_deg, attrs=None,
-    detector_corrected=None,
+    detector_corrected=None, chi_convention="centered",
 ) -> _ReducedResultPlan:
     projection_shape = (len(qy), len(qx))
     center = (
@@ -93,6 +94,9 @@ def plan_detector_reduction(
         "source_integrator": "cupy-rsoxs",
         "detector_grid_convention": _DETECTOR_GRID_CONVENTION,
         "radial_grid_convention": "sampled_q_v1",
+        "chi_convention": chi_convention,
+        "chi_reference": "detector_qx_toward_qy",
+        "sector_polarization_offset_deg": 0.,
         "nrss_semantic_mode": nrss_semantic_mode,
         **({"phys_size_nm": phys_size_nm} if phys_size_nm is not None else {}),
         "z_dim": z_dim,
@@ -187,6 +191,7 @@ def plan_detector_reduction(
         center=center,
         radius=radius,
         radial_step_pixels=radial_step_pixels,
+        chi_samples_deg=chi if chi_convention == "centered" else None,
         chi=chi,
         q=np.asarray(q),
         q_perp=None if q_perp_coord is None else np.asarray(q_perp_coord),
@@ -272,6 +277,7 @@ def integrate_projection_chunk(
             radius=reduction_plan.radius if source_count is None else source_count,
             radial_step_pixels=reduction_plan.radial_step_pixels,
             xp=cp,
+            chi_samples_deg=reduction_plan.chi_samples_deg,
             projection_demand=reduction_plan.projection_demand,
         )
     if source_count is not None and source_count < reduction_plan.q.size:

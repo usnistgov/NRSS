@@ -871,6 +871,7 @@ def _expected_cupy_backend_options(
     return {
         "execution_path": execution_path,
         "fourier_order": "physical",
+        "chi_convention": "centered",
         "mixed_precision_mode": mixed_precision_mode,
         "z_collapse_mode": z_collapse_mode,
         "kernel_preload_stage": kernel_preload_stage,

@@ -116,6 +116,7 @@ _BACKEND_ARRAY_CONTRACTS = {
             "execution_path",
             "energy_basis_mode",
             "fourier_order",
+            "chi_convention",
             "virtual_z_pad_to",
             "virtual_3d_pad_to",
             "virtual_z_method",
@@ -449,6 +450,12 @@ def normalize_backend_options(
         if order not in ("physical", "legacy_igor"):
             raise BackendOptionError("fourier_order must be 'physical' or 'legacy_igor'.")
         normalized_options["fourier_order"] = order
+    if "chi_convention" in spec["supported_backend_options"]:
+        default_chi = "legacy_igor" if normalized_options["fourier_order"] == "legacy_igor" else "centered"
+        chi = options.get("chi_convention", default_chi)
+        if chi not in ("centered", "legacy_igor"):
+            raise BackendOptionError("chi_convention must be 'centered' or 'legacy_igor'.")
+        normalized_options["chi_convention"] = chi
     if "energy_basis_mode" in options:
         mode = options["energy_basis_mode"]
         if mode not in (None, "auto", "compact_c2c", "compact_r2c", "direct_r2c"):

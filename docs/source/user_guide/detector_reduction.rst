@@ -26,3 +26,24 @@ union option retains the other ranges with NaNs outside each energy's
 support. Per-energy corrected source bins are recorded as ``q_abs``.
 Use ``radial="q_perp"`` to compare to detector-plane references. Angular
 sector means use overlap with the reported chi bins.
+
+Signed coordinates
+------------------
+
+Input volume arrays use ZYX order. At normal incidence the detector faces
+the side of increasing Z. The solver applies the negative-exponent Fourier
+transform at ``q = k_out - k_in``; the detector coordinates increase along
+positive X and Y. Display a detector panel with the origin at the lower
+left to show these axes.
+
+Chi is sampled at the 360 reported bin centers from −179.5° to +179.5°.
+Zero follows detector +qx, and positive chi turns toward detector +qy.
+The E-angle solver rotates each projection into its polarization reference
+before averaging. Sector means center on the resulting detector +qx
+direction. Edge weights are fractions of the chi bins, including across
+the seam.
+
+``backend_options={"fourier_order": "legacy_igor"}`` selects the historical
+all-axis frequency inversion and the historical 0° to 359° azimuthal
+samples. The independently selectable ``chi_convention`` values are
+``"centered"`` and ``"legacy_igor"``.

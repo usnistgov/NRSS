@@ -13,14 +13,17 @@ from .backends._cupy_reduction import (
 from .backends.cupy_rsoxs import CupyIntegratedResult, CupyRsoxsBackendRuntime
 
 
-def integrate_detector(scattering: xr.DataArray, *, radial="auto", q_grid="intersection", mask=None):
+def integrate_detector(
+    scattering: xr.DataArray, *, radial="auto", q_grid="intersection", chi_convention=None, mask=None,
+):
     """Remesh a detector DataArray onto energy, chi (degrees), and q (nm⁻¹).
 
     Supply ascending, uniformly spaced qy and qx coordinates. For a single
     panel, supply a scalar energy coordinate in eV. By default, z_dim=1 uses
     detector-plane q_perp and z_dim>1 uses detector-corrected |q|. The radial
     argument can explicitly select "q_perp" or "q_abs" for reference data.
-    A true value in mask excludes that source pixel.
+    Chi increases from detector +qx toward +qy. Use chi_convention="legacy_igor"
+    for historical angular sampling. A true value in mask excludes that pixel.
     """
     if radial not in {"auto", "q_perp", "q_abs"}:
         raise ValueError("radial must be 'auto', 'q_perp', or 'q_abs'.")
@@ -45,6 +48,10 @@ def integrate_detector(scattering: xr.DataArray, *, radial="auto", q_grid="inter
         raise ValueError("Detector energies must be finite and positive.")
     z_dim = int(scattering.attrs.get("z_dim", 1))
     corrected = z_dim > 1 if radial == "auto" else radial == "q_abs"
+    if chi_convention is None:
+        chi_convention = scattering.attrs.get("chi_convention", "centered")
+    if chi_convention not in {"centered", "legacy_igor"}:
+        raise ValueError("chi_convention must be 'centered' or 'legacy_igor'.")
     # Use actual detector coordinates, including rectangular experimental grids.
     d = scattering.attrs.get("phys_size_nm")
     if d is not None and not all(
@@ -56,6 +63,7 @@ def integrate_detector(scattering: xr.DataArray, *, radial="auto", q_grid="inter
         runtime, qy, qx, energies, np, "integrated",
         shape_zyx=(z_dim, qy.size, qx.size), phys_size_nm=d,
         q_grid_mode=q_grid, total_chi_wedge_deg=90., detector_corrected=corrected,
+        chi_convention=chi_convention,
     )
     values = integrate_projection_chunk(
         runtime, scattering.values, energy_start=0, reduction_plan=plan, cp=np,
