@@ -205,9 +205,32 @@ def _detector_columns(cp, projection):
     return columns, projection.safe_z0.ravel()[columns], projection.safe_z1.ravel()[columns]
 
 
-def _detector_endpoint_union(runtime, morphology, cp, energies, detector, pixel_region=None):
+def _detector_endpoint_union(
+    runtime, morphology, cp, energies, detector, pixel_region=None, *, max_tile_pixels=None,
+):
     logical_plane = detector.y_count * detector.x_count
     plane_size = logical_plane if pixel_region is None else pixel_region.size
+    if max_tile_pixels is not None and plane_size > max_tile_pixels:
+        from ._cupy_q_window import PixelRectangle
+
+        y, x = (0, 0) if pixel_region is None else pixel_region.origin
+        height, width = (detector.y_count, detector.x_count) if pixel_region is None else pixel_region.shape
+        rows = max(1, max_tile_pixels // width)
+        used = cp.zeros(detector.z_count * logical_plane, dtype=cp.bool_)
+        for iy in range(y, y + height, rows):
+            tile = PixelRectangle((min(rows, y + height - iy), width), (iy, x))
+            for energy in dict.fromkeys(energies):
+                projection = runtime._detector_projection_geometry(
+                    morphology, energy, cp, detector, pixel_region=tile,
+                )
+                columns, z0, z1 = _detector_columns(cp, projection)
+                columns = tile.global_columns(columns, detector.x_count)
+                if z0 is None:
+                    used[columns] = True
+                else:
+                    for indices in (z0, z1):
+                        used[indices.astype(columns.dtype) * logical_plane + columns] = True
+        return cp.flatnonzero(used)
     region_options = {} if pixel_region is None else {"pixel_region": pixel_region}
     used = cp.zeros(detector.z_count * plane_size, dtype=cp.bool_)
     for energy in dict.fromkeys(energies):
@@ -361,6 +384,7 @@ def _nonzero_basis_rows(runtime, cp, materials, counts, coefficients):
 def build_energy_basis(
     runtime, morphology, cp, materials, energies, window, mode, execution, *,
     shape_override=None, recorder=None, xyz_plan=None, pixel_region=None, ray_plan=None,
+    ray_support_counts=None, endpoint_tile_pixels=None,
 ):
     if ray_plan is None:
         detector = runtime._detector_geometry(morphology, cp, shape_override=shape_override)
@@ -392,12 +416,14 @@ def build_energy_basis(
         zero_fields_skipped = None
         destinations = np.arange(field_count, dtype=np.intp)
     if ray_plan is not None:
-        indices = ray_plan.endpoints(energies, cp)
+        indices = ray_plan.endpoints(energies, cp, support_counts=ray_support_counts)
         endpoint_plan = {"layout": "tiled_ray_union", "planner_arrays_bytes": math.prod(ray_plan.fft_shape) + 1}
 
     if shape_override is None:
         if ray_plan is None:
-            indices = _detector_endpoint_union(runtime, morphology, cp, energies, detector, **region_options)
+            indices = _detector_endpoint_union(
+                runtime, morphology, cp, energies, detector, max_tile_pixels=endpoint_tile_pixels, **region_options,
+            )
         if pixel_region is not None:
             endpoint_plan = {"layout": "bitmap", "planner_arrays_bytes": pixel_region.size * detector.z_count}
         native, reflect = _native_indices(runtime, cp, shape, indices, True, order)

@@ -50,7 +50,7 @@ def _project_smaller_basis_tiles(
             width = max(1, width // 2)
             continue
         for index, energy in enumerate(tile):
-            yield project_energy(basis, index, energy)
+            yield project_energy(basis, index, energy, start + index)
         del basis
         start += len(tile)
 
@@ -73,8 +73,6 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
     pending_copy_done = None
     pending_host_projection = None
     chunk_buffers = None
-    integrated_chunk_buffers = None
-    reduced_chunk_buffers = None
     reduction_plan = None
     radial_window = None
     detector_window = None
@@ -91,17 +89,18 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
     padding_attrs = runtime._virtual_padding_metadata(morphology, virtual_shape)
     ray_plan = None
     ray_counts = []
+    ray_support_counts = {}
+    aligned_ray = False
+    logical_shape = runtime._shape_tuple(morphology, virtual_shape)
     if use_ray_geometry(morphology._backend_options):
         from ._cupy_rays import FourierRayPlan
 
         ray_plan = FourierRayPlan.build(morphology, runtime, virtual_shape or tuple(morphology.NumZYX))
-        if reduced_result and (
-            ray_plan.detector.kind != "reciprocal"
-            or not np.allclose(ray_plan.detector.normal, ray_plan.detector.beam.k_in, rtol=0, atol=1e-10)
-        ):
-            raise ValueError("This detector frame requires result_layout='detector'.")
-        if reduced_result:
-            detector = ray_plan.detector
+        detector = ray_plan.detector
+        aligned_ray = detector.kind == "reciprocal" and np.allclose(
+            detector.normal, detector.beam.k_in, rtol=0, atol=1e-10,
+        )
+        if reduced_result and aligned_ray:
             e = detector.beam.electric_field
             offset = math.degrees(math.atan2(np.dot(e, detector.v), np.dot(e, detector.u)))
             padding_attrs = {**(padding_attrs or {}), "detector_grid_convention": "reciprocal_rays_v1",
@@ -111,7 +110,6 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         "A2", lambda: runtime._runtime_material_views(morphology, cp, **material_options),
     )
     if q_max is not None and ray_plan is None:
-        logical_shape = runtime._shape_tuple(morphology, virtual_shape)
         if result_layout == "detector":
             from ._cupy_q_window import CartesianQWindow
 
@@ -137,12 +135,41 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         projection_demand = ProjectionDemand.plan(
             runtime, morphology, cp, logical_shape[1:], detector_window, reduction_plan,
         )
+    direct = reduced_result
+    if direct:
+        from . import _cupy_direct_reduction
+
+        direct_angles = None
+        direct_setup = None
+        with recorder.range("reduction"):
+            if reduction_plan is None:
+                if ray_plan is not None and not aligned_ray:
+                    reduction_plan, direct_angles = _cupy_direct_reduction.calibrated_reduction(
+                        runtime, morphology, detector, energies, cp, result_layout, padding_attrs,
+                        logical_shape,
+                    )
+                else:
+                    reduction_plan = runtime._reduced_result_plan(
+                        morphology=morphology, projection_shape=logical_shape[1:], energies=energies,
+                        cp=cp, result_layout=result_layout, shape_override=virtual_shape,
+                        padding_attrs=padding_attrs,
+                    )
+            if ray_plan is not None and q_max is not None:
+                from ._cupy_q_window import RadialQWindow
+
+                radial_window = RadialQWindow.plan(reduction_plan, q_max, cp)
+                reduction_plan = replace(reduction_plan, source_q_count=radial_window.source_q_count)
+
     virtual_options = {"shape_override": virtual_shape, "recorder": recorder} if virtual_shape else {}
     if projection_demand is not None and projection_demand.source.shape != projection_demand.logical_shape:
         virtual_options["pixel_region"] = projection_demand.source
     xyz_plan = None
     if ray_plan is not None:
         virtual_options["ray_plan"] = ray_plan
+        if direct:
+            virtual_options["ray_support_counts"] = ray_support_counts
+    elif direct and virtual_shape is None:
+        virtual_options["endpoint_tile_pixels"] = _cupy_direct_reduction._SOURCE_PIXEL_LIMIT
     if ray_plan is None and virtual_shape is not None and "virtual_3d_pad_to" in morphology.backend_options:
         from ._cupy_xyz_policy import xyz_performance_plan
 
@@ -151,13 +178,55 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             energies, result_layout, result_residency, chunk_size,
         )
         virtual_options["xyz_plan"] = xyz_plan
-    if ray_plan is None:
-        def project_energy(basis, index, energy):
+    if direct:
+        def project_energy(basis, index, energy, result_index):
+            nonlocal direct_setup
+            if recorder.execution is not None:
+                route = "compact_r2c"
+                if ray_plan is not None:
+                    route = "compact_r2c_rays"
+                elif basis.virtual_method is not None:
+                    route = f"virtual_{basis.virtual_mode}_{basis.virtual_method}"
+                recorder.execution.record_tile(route, (energy,))
+            if ray_plan is None:
+                if direct_setup is None:
+                    with recorder.range("reduction"):
+                        direct_setup = _cupy_direct_reduction.compact_stencils(
+                            runtime, morphology, reduction_plan, cp, logical_shape[1:], projection_demand,
+                        )
+                polar = _cupy_direct_reduction.project_compact(
+                    runtime, morphology, cp, ndimage, basis, index, energy, recorder, direct_setup,
+                )
+            else:
+                stencils = direct_setup
+                if stencils is None:
+                    with recorder.range("reduction"):
+                        stencils = _cupy_direct_reduction.ray_stencils(
+                            reduction_plan, detector, cp, direct_angles, energy,
+                        )
+                    if aligned_ray or detector.kind == "physical":
+                        direct_setup = stencils
+                if recorder.execution is not None:
+                    trace = stencils.allocation_trace(detector.shape, (tile for tile, _ in stencils.rectangles))
+                    recorder.execution.direct_reduction.append(
+                        {"energy_ev": energy, "projection": detector.kind, **trace}
+                    )
+                with recorder.range("D"):
+                    polar = stencils.sample(cp, lambda rectangle: ray_plan.project_rectangle(
+                        basis, index, energy, cp, rectangle,
+                    ), skip_zero=not aligned_ray)
+                ray_counts.append(ray_support_counts[energy])
+            with recorder.range("reduction"):
+                return _cupy_direct_reduction.finalize(
+                    runtime, cp, polar, reduction_plan, radial_window, result_index,
+                )
+    elif ray_plan is None:
+        def project_energy(basis, index, energy, result_index):
             return runtime._run_energy_from_basis(
                 morphology, basis, basis_mode, index, energy, cp, ndimage, recorder, projection_demand,
             )
     else:
-        def project_energy(basis, index, energy):
+        def project_energy(basis, index, energy, result_index):
             if recorder.execution is not None:
                 recorder.execution.record_tile("compact_r2c_rays", (energy,))
             projection, counts = recorder.measure("D", lambda: ray_plan.project(basis, index, energy, cp))
@@ -202,11 +271,9 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         else:
             runtime_materials = None
             window = None
-        if projection_demand is not None and reduction_plan is not None:
-            reduction_plan = replace(reduction_plan, projection_demand=projection_demand)
-        tile_request = morphology._backend_runtime_state.get(
-            XYZ_ENERGY_TILE_KEY, xyz_plan.energy_tile if xyz_plan is not None else None,
-        )
+        default_tile = xyz_plan.energy_tile if xyz_plan is not None and not direct else None
+        tile_request = morphology._backend_runtime_state.get(XYZ_ENERGY_TILE_KEY, default_tile)
+        materialized_reduction = None
         if ray_plan is None and energy_basis is not None and tile_request is not None:
             from ._cupy_energy_tiles import make_xyz_energy_projector
 
@@ -218,6 +285,8 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
                 tiled_energies = runtime._iter_xyz_tile_projections(
                     morphology, energy_basis, projector, energies, cp, ndimage, recorder, projection_demand,
                 )
+                if direct:
+                    materialized_reduction = replace(reduction_plan, projection_demand=projection_demand)
         runtime._emit_result_streaming_summary(
             stdout=stdout,
             result_residency=result_residency,
@@ -236,187 +305,54 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
                     if tiled_energies is not None:
                         projection = next(tiled_energies)
                     else:
-                        projection = project_energy(energy_basis, energy_index, energy)
+                        projection = project_energy(energy_basis, energy_index, energy, energy_index)
                 if detector_window is not None:
                     projection = detector_window.select(projection, energy, cp, cropped=projection_demand is not None)
-                if reduction_plan is None and reduced_result:
+                if materialized_reduction is not None:
                     with recorder.range("reduction"):
-                        reduction_plan = runtime._reduced_result_plan(
-                            morphology=morphology,
-                            projection_shape=projection.shape,
-                            energies=energies,
-                            cp=cp,
-                            result_layout=result_layout,
-                            shape_override=virtual_shape,
-                            padding_attrs=padding_attrs,
+                        integrated = runtime._integrate_projection_chunk(
+                            projection[None], energy_start=energy_index,
+                            reduction_plan=materialized_reduction, cp=cp,
                         )
+                        reduced = runtime._reduce_integrated_chunk_for_layout(
+                            integrated, reduction_plan=materialized_reduction, cp=cp,
+                        )
+                        projection = (radial_window.select(reduced, energy_index, cp) if radial_window else reduced)[0]
+                        del integrated, reduced
                 if result_data is None:
-                    if reduced_result:
-                        result_shape = reduction_plan.result_shape
-                        if radial_window is not None:
-                            result_shape = (*result_shape[:-1], radial_window.indices.size)
-                        result_dtype = np.float64
-                    else:
-                        result_shape = (len(energies), *projection.shape)
-                        result_dtype = projection.dtype
+                    shape = (len(energies), *projection.shape)
                     if host_result:
-                        result_data = runtime._allocate_host_result_buffer(result_shape, result_dtype)
+                        result_data = runtime._allocate_host_result_buffer(shape, projection.dtype)
                         if chunk_size > 1:
-                            if reduced_result:
-                                chunk_buffers = (
-                                    cp.empty((chunk_size, *projection.shape), dtype=projection.dtype),
-                                    cp.empty((chunk_size, *projection.shape), dtype=projection.dtype),
-                                )
-                                integrated_chunk_buffers = (
-                                    cp.empty(
-                                        (chunk_size, reduction_plan.chi.size, reduction_plan.q.size),
-                                        dtype=cp.float64,
-                                    ),
-                                    cp.empty(
-                                        (chunk_size, reduction_plan.chi.size, reduction_plan.q.size),
-                                        dtype=cp.float64,
-                                    ),
-                                )
-                                if result_layout != "integrated":
-                                    reduced_chunk_buffers = (
-                                        cp.empty((chunk_size, *reduction_plan.result_shape[1:]), dtype=cp.float64),
-                                        cp.empty((chunk_size, *reduction_plan.result_shape[1:]), dtype=cp.float64),
-                                    )
-                            else:
-                                chunk_buffers = (
-                                    cp.empty((chunk_size, *projection.shape), dtype=projection.dtype),
-                                    cp.empty((chunk_size, *projection.shape), dtype=projection.dtype),
-                                )
-                    else:
-                        if reduced_result:
-                            result_data = cp.empty(result_shape, dtype=cp.float64)
-                        else:
-                            result_data = cp.empty(result_shape, dtype=projection.dtype)
-                if reduced_result:
-                    if host_result:
-                        if int(chunk_size) == 1:
-                            if pending_copy_done is not None:
-                                recorder.measure("synchronization", pending_copy_done.synchronize)
-                                pending_copy_done = None
-                                if pending_host_projection is not None:
-                                    del pending_host_projection
-                                    pending_host_projection = None
-                            with recorder.range("reduction"):
-                                integrated_projection = runtime._integrate_projection_chunk(
-                                    projection[None, ...],
-                                    energy_start=energy_index,
-                                    reduction_plan=reduction_plan,
-                                    cp=cp,
-                                )[0]
-                                del projection
-                                if result_layout != "integrated":
-                                    reduced_projection = runtime._reduce_integrated_chunk_for_layout(
-                                        integrated_projection[None, ...],
-                                        reduction_plan=reduction_plan,
-                                        cp=cp,
-                                    )[0]
-                                    del integrated_projection
-                                else:
-                                    reduced_projection = integrated_projection
-                                if radial_window is not None:
-                                    reduced_projection = radial_window.select(
-                                        reduced_projection[None, ...], energy_index, cp,
-                                    )[0]
-                            pending_copy_done = runtime._enqueue_host_copy(
-                                reduced_projection, result_data[energy_index], copy_stream, cp, recorder
+                            chunk_buffers = tuple(
+                                cp.empty((chunk_size, *projection.shape), dtype=projection.dtype) for _ in range(2)
                             )
-                            pending_host_projection = reduced_projection
-                        else:
-                            chunk_buffer = chunk_buffers[active_chunk_buffer_index]
-                            integrated_chunk_buffer = integrated_chunk_buffers[active_chunk_buffer_index]
-                            chunk_buffer[active_chunk_fill] = projection
-                            active_chunk_fill += 1
-                            del projection
-                            if active_chunk_fill == chunk_buffer.shape[0] or energy_index == len(energies) - 1:
-                                chunk_stop = active_chunk_start + active_chunk_fill
-                                if pending_copy_done is not None:
-                                    recorder.measure("synchronization", pending_copy_done.synchronize)
-                                    pending_copy_done = None
-                                with recorder.range("reduction"):
-                                    runtime._integrate_projection_chunk(
-                                        chunk_buffer[:active_chunk_fill],
-                                        energy_start=active_chunk_start,
-                                        reduction_plan=reduction_plan,
-                                        cp=cp,
-                                        out=integrated_chunk_buffer[:active_chunk_fill],
-                                    )
-                                    chunk_to_copy = integrated_chunk_buffer[:active_chunk_fill]
-                                    if result_layout != "integrated":
-                                        reduced_chunk_buffer = reduced_chunk_buffers[active_chunk_buffer_index]
-                                        runtime._reduce_integrated_chunk_for_layout(
-                                            integrated_chunk_buffer[:active_chunk_fill],
-                                            reduction_plan=reduction_plan,
-                                            cp=cp,
-                                            out=reduced_chunk_buffer[:active_chunk_fill],
-                                        )
-                                        chunk_to_copy = reduced_chunk_buffer[:active_chunk_fill]
-                                    if radial_window is not None:
-                                        chunk_to_copy = radial_window.select(chunk_to_copy, active_chunk_start, cp)
-                                pending_copy_done = runtime._enqueue_host_copy(
-                                    chunk_to_copy, result_data[active_chunk_start:chunk_stop], copy_stream, cp, recorder
-                                )
-                                active_chunk_start = chunk_stop
-                                active_chunk_fill = 0
-                                active_chunk_buffer_index = 1 - active_chunk_buffer_index
                     else:
-                        with recorder.range("reduction"):
-                            integrated_projection = runtime._integrate_projection_chunk(
-                                projection[None, ...],
-                                energy_start=energy_index,
-                                reduction_plan=reduction_plan,
-                                cp=cp,
-                            )[0]
-                            if result_layout == "integrated":
-                                reduced_projection = integrated_projection
-                            else:
-                                reduced_projection = runtime._reduce_integrated_chunk_for_layout(
-                                    integrated_projection[None, ...],
-                                    reduction_plan=reduction_plan,
-                                    cp=cp,
-                                )[0]
-                            if radial_window is not None:
-                                reduced_projection = radial_window.select(
-                                    reduced_projection[None, ...], energy_index, cp,
-                                )[0]
-                            result_data[energy_index] = reduced_projection
-                        del projection
-                        del integrated_projection, reduced_projection
-                elif host_result:
-                    if int(chunk_size) == 1:
+                        result_data = cp.empty(shape, dtype=projection.dtype)
+                if not host_result:
+                    result_data[energy_index] = projection
+                elif chunk_size == 1:
+                    if pending_copy_done is not None:
+                        recorder.measure("synchronization", pending_copy_done.synchronize)
+                    pending_copy_done = runtime._enqueue_host_copy(
+                        projection, result_data[energy_index], copy_stream, cp, recorder,
+                    )
+                    pending_host_projection = projection
+                else:
+                    buffer = chunk_buffers[active_chunk_buffer_index]
+                    buffer[active_chunk_fill] = projection
+                    active_chunk_fill += 1
+                    if active_chunk_fill == chunk_size or energy_index == len(energies) - 1:
                         if pending_copy_done is not None:
                             recorder.measure("synchronization", pending_copy_done.synchronize)
-                            pending_copy_done = None
-                            if pending_host_projection is not None:
-                                del pending_host_projection
-                                pending_host_projection = None
                         pending_copy_done = runtime._enqueue_host_copy(
-                            projection, result_data[energy_index], copy_stream, cp, recorder
+                            buffer[:active_chunk_fill], result_data[active_chunk_start:energy_index + 1],
+                            copy_stream, cp, recorder,
                         )
-                        pending_host_projection = projection
-                    else:
-                        chunk_buffer = chunk_buffers[active_chunk_buffer_index]
-                        chunk_buffer[active_chunk_fill] = projection
-                        active_chunk_fill += 1
-                        del projection
-                        if active_chunk_fill == chunk_buffer.shape[0] or energy_index == len(energies) - 1:
-                            chunk_stop = active_chunk_start + active_chunk_fill
-                            if pending_copy_done is not None:
-                                recorder.measure("synchronization", pending_copy_done.synchronize)
-                                pending_copy_done = None
-                            pending_copy_done = runtime._enqueue_host_copy(
-                                chunk_buffer[:active_chunk_fill], result_data[active_chunk_start:chunk_stop], copy_stream, cp, recorder
-                            )
-                            active_chunk_start = chunk_stop
-                            active_chunk_fill = 0
-                            active_chunk_buffer_index = 1 - active_chunk_buffer_index
-                else:
-                    result_data[energy_index] = projection
-                    del projection
+                        active_chunk_start = energy_index + 1
+                        active_chunk_fill = 0
+                        active_chunk_buffer_index = 1 - active_chunk_buffer_index
+                del projection
     finally:
         if pending_copy_done is not None:
             recorder.measure("synchronization", pending_copy_done.synchronize)
@@ -425,15 +361,6 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             tiled_energies.close()
         if pending_host_projection is not None:
             del pending_host_projection
-        if chunk_buffers is not None:
-            for chunk_buffer in chunk_buffers:
-                del chunk_buffer
-        if integrated_chunk_buffers is not None:
-            for integrated_chunk_buffer in integrated_chunk_buffers:
-                del integrated_chunk_buffer
-        if reduced_chunk_buffers is not None:
-            for reduced_chunk_buffer in reduced_chunk_buffers:
-                del reduced_chunk_buffer
         if copy_stream is not None:
             recorder.measure("synchronization", copy_stream.synchronize)
         if window is not None:

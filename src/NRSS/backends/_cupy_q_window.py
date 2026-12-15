@@ -67,12 +67,19 @@ class ProjectionDemand:
         else:
             output = PixelRectangle.from_slices(cartesian.slices)
 
+        demand = cls.for_output(logical_shape, output, angles, runtime._rotation_affines(morphology, cp, logical_shape))
+        if demand.source.shape == output.shape == logical_shape:
+            return None
+        return demand
+
+    @classmethod
+    def for_output(cls, logical_shape, output, angles, affines):
         sources = [output] if any(angle.is_identity_rotation for angle in angles) else []
         y, x = output.origin
         height, width = output.shape
         corners = np.asarray(((y, x), (y + height - 1, x),
                               (y, x + width - 1), (y + height - 1, x + width - 1)))
-        for angle, (matrix, offset) in zip(angles, runtime._rotation_affines(morphology, cp, logical_shape)):
+        for angle, (matrix, offset) in zip(angles, affines):
             if angle.is_identity_rotation:
                 continue
             samples = corners @ matrix.T + offset
@@ -80,8 +87,6 @@ class ProjectionDemand:
         lower = tuple(min(region.origin[i] for region in sources) for i in range(2))
         upper = tuple(max(region.origin[i] + region.shape[i] for region in sources) for i in range(2))
         source = PixelRectangle(tuple(end - start for start, end in zip(lower, upper)), lower)
-        if source.shape == output.shape == logical_shape:
-            return None
         return cls(logical_shape, source, output)
 
 

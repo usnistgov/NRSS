@@ -147,6 +147,7 @@ class _ExecutionReport:
         self.basis_cache = None
         self.energy_projector = None
         self.q_window = None
+        self.direct_reduction = []
 
     def record_fft(self, method, array):
         self.fft_calls[method, tuple(array.shape), array.dtype.name] += 1
@@ -203,6 +204,8 @@ class _ExecutionReport:
         }
         if self.q_window is not None:
             report["q_window"] = self.q_window
+        if self.direct_reduction:
+            report["direct_reduction"] = self.direct_reduction
         return report
 
 

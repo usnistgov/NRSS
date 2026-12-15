@@ -106,44 +106,50 @@ class FourierRayPlan:
                    angles)
 
     def tiles(self, energy, xp):
+        count = math.prod(self.detector.shape)
+        for start in range(0, count, _TILE_PIXELS):
+            stop = min(start + _TILE_PIXELS, count)
+            yield self._tile(energy, xp.arange(start, stop), xp, slice(start, stop))
+
+    def _tile(self, energy, pixels, xp, span):
         shape = self.fft_shape
         center = xp.asarray([n//2 for n in shape])
         end = xp.asarray(shape) - 1
         step = 2 * np.pi / (xp.asarray(shape) * self.voxel_nm)
-        for start in range(0, math.prod(self.detector.shape), _TILE_PIXELS):
-            stop = min(start + _TILE_PIXELS, math.prod(self.detector.shape))
-            q, outgoing, valid, omega = self.detector.rays(energy, xp.arange(start, stop), xp)
-            logical = q[:, ::-1] / step + center
-            # A singleton spatial axis represents a thin sheet. Its transform
-            # has no resolved variation with that q component.
-            for axis, size in enumerate(shape):
-                if size == 1:
-                    logical[:, axis] = 0
-            # Snap only roundoff at exact lattice points and at support edges.
-            nearest = xp.rint(logical)
-            logical = xp.where(xp.abs(logical - nearest) < 2e-10, nearest, logical)
-            in_fft = xp.all((logical >= 0) & (logical <= end), axis=1)
-            reason = xp.where(valid, xp.where(in_fft, 0, _OUTSIDE_FFT), _OUTSIDE_RAY)
-            if self.q_max is not None:
-                outside_q = xp.linalg.norm(q, axis=1) > self.q_max
-                reason = xp.where((reason == 0) & outside_q, _OUTSIDE_Q_MAX, reason)
-            reason = reason.astype(xp.uint8)
-            safe = xp.where((reason == 0)[:, None], logical, 0)
-            lower = xp.floor(safe).astype(xp.int64)
-            upper = xp.minimum(lower + 1, end)
-            yield _RayTile(slice(start, stop), outgoing.T.astype(xp.float32), omega,
-                           reason, lower, upper, safe-lower)
+        q, outgoing, valid, omega = self.detector.rays(energy, pixels, xp)
+        logical = q[:, ::-1] / step + center
+        # A singleton spatial axis has no resolved variation in its q component.
+        for axis, size in enumerate(shape):
+            if size == 1:
+                logical[:, axis] = 0
+        nearest = xp.rint(logical)
+        logical = xp.where(xp.abs(logical - nearest) < 2e-10, nearest, logical)
+        in_fft = xp.all((logical >= 0) & (logical <= end), axis=1)
+        reason = xp.where(valid, xp.where(in_fft, 0, _OUTSIDE_FFT), _OUTSIDE_RAY)
+        if self.q_max is not None:
+            outside_q = xp.linalg.norm(q, axis=1) > self.q_max
+            reason = xp.where((reason == 0) & outside_q, _OUTSIDE_Q_MAX, reason)
+        reason = reason.astype(xp.uint8)
+        safe = xp.where((reason == 0)[:, None], logical, 0)
+        lower = xp.floor(safe).astype(xp.int64)
+        upper = xp.minimum(lower + 1, end)
+        return _RayTile(span, outgoing.T.astype(xp.float32), omega, reason, lower, upper, safe-lower)
 
-    def endpoints(self, energies, xp):
+    def endpoints(self, energies, xp, *, support_counts=None):
         """Union the participating bins using one byte per logical FFT point."""
         sentinel = math.prod(self.fft_shape)
         selected = xp.zeros(sentinel + 1, dtype=xp.bool_)
         for energy in dict.fromkeys(energies):
+            counts = xp.zeros(4, dtype=xp.int64) if support_counts is not None else None
             for tile in self.tiles(energy, xp):
+                if counts is not None:
+                    counts += self._counts(tile, xp)
                 live = tile.reason == 0
                 for coords, weight in tile.corners(self.fft_shape, xp, self.interpolation):
                     endpoint = _indices(coords, self.fft_shape)
                     selected[xp.where(live & (weight != 0), endpoint, sentinel)] = True
+            if support_counts is not None:
+                support_counts[energy] = counts
         return xp.flatnonzero(selected[:-1])
 
     def _center_phase(self, coords, xp):
@@ -154,35 +160,47 @@ class FourierRayPlan:
         sign = 1 if self.fourier_order == "physical" else -1
         return xp.exp(sign * 2j * np.pi * ((coords-midpoint) @ shift)).astype(xp.complex64)
 
-    def project(self, basis, energy_index, energy, xp):
-        count = math.prod(self.detector.shape)
-        result = xp.full(count, xp.nan, dtype=xp.float32)
-        coverage = xp.zeros(4, dtype=xp.int64)
+    @staticmethod
+    def _counts(tile, xp):
+        return (xp.arange(4, dtype=xp.uint8)[:, None] == tile.reason).sum(axis=1)
+
+    def _project_tile(self, basis, energy_index, energy, xp, tile):
+        if basis.indices.size == 0:
+            return xp.full(tile.reason.size, xp.nan, dtype=xp.float32)
         k = 2 * math.pi / (HC_EV_NM / energy)
         scale = np.float32((k*k/(4*np.pi))**2)
         electric = np.asarray(self.detector.beam.electric_field, dtype=np.float32)
-        reasons = xp.arange(4, dtype=xp.uint8)
+        live = tile.reason == 0
+        amplitude_mode = self.interpolation == "linear_amplitude"
+        accum = xp.zeros((3, live.size), dtype=xp.complex64) if amplitude_mode else xp.zeros(live.size, dtype=xp.float32)
+        for coords, weight in tile.corners(self.fft_shape, xp, self.interpolation):
+            values = xp.where(live & (weight != 0), _indices(coords, self.fft_shape), basis.indices[0])
+            tensor = mix_endpoint_tensor(xp, basis, energy_index, values)
+            field = _polarized_field(tensor, self.components, electric, xp)
+            if amplitude_mode:
+                accum += field * (weight * self._center_phase(coords, xp))
+            else:
+                accum += weight * _intensity(field, tile.out, xp)
+        intensity = _intensity(accum, tile.out, xp) if amplitude_mode else accum
+        if self.detector.pixel_counts:
+            intensity *= tile.solid_angle.astype(xp.float32)
+        return xp.where(live, intensity * scale, xp.nan)
+
+    def project_rectangle(self, basis, energy_index, energy, xp, rectangle):
+        result = xp.empty(rectangle.size, dtype=xp.float32)
+        for start in range(0, rectangle.size, _TILE_PIXELS):
+            span = slice(start, min(start + _TILE_PIXELS, rectangle.size))
+            indices = rectangle.global_columns(xp.arange(span.start, span.stop), self.detector.shape[1])
+            tile = self._tile(energy, indices, xp, span)
+            result[span] = self._project_tile(basis, energy_index, energy, xp, tile)
+        return result.reshape(rectangle.shape)
+
+    def project(self, basis, energy_index, energy, xp):
+        result = xp.empty(math.prod(self.detector.shape), dtype=xp.float32)
+        coverage = xp.zeros(4, dtype=xp.int64)
         for tile in self.tiles(energy, xp):
-            coverage += (reasons[:, None] == tile.reason).sum(axis=1)
-            if basis.indices.size == 0:
-                continue
-            live = tile.reason == 0
-            amplitude_mode = self.interpolation == "linear_amplitude"
-            accum = xp.zeros((3, live.size), dtype=xp.complex64) if amplitude_mode else xp.zeros(
-                live.size, dtype=xp.float32,
-            )
-            for coords, weight in tile.corners(self.fft_shape, xp, self.interpolation):
-                values = xp.where(live & (weight != 0), _indices(coords, self.fft_shape), basis.indices[0])
-                tensor = mix_endpoint_tensor(xp, basis, energy_index, values)
-                field = _polarized_field(tensor, self.components, electric, xp)
-                if amplitude_mode:
-                    accum += field * (weight * self._center_phase(coords, xp))
-                else:
-                    accum += weight * _intensity(field, tile.out, xp)
-            intensity = _intensity(accum, tile.out, xp) if amplitude_mode else accum
-            if self.detector.pixel_counts:
-                intensity *= tile.solid_angle.astype(xp.float32)
-            result[tile.span] = xp.where(live, intensity * scale, xp.nan)
+            coverage += self._counts(tile, xp)
+            result[tile.span] = self._project_tile(basis, energy_index, energy, xp, tile)
         return result.reshape(self.detector.shape), coverage
 
     def metadata(self):

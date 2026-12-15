@@ -369,10 +369,13 @@ class Morphology:
               For all non-``"detector"`` layouts, the reduction stays on GPU
               until the final requested result buffer is streamed or retained,
               and ``result_chunk_size`` applies to reduced chunks rather than
-              raw detector images.
+              raw detector images. Calibrated physical panels and reciprocal
+              panels tilted relative to the beam use scattering-angle bins
+              labeled by ``|q|``, with chi measured from the beam frame's
+              ``u`` toward ``v`` and sectors centered on the incident field.
             - ``result_q_grid_mode``: ``"intersection"`` (default) or
               ``"union"``. Controls the shared detector-corrected ``q``
-              coordinate for multi-energy 3D reduced layouts.
+              coordinate for multi-energy 3D and calibrated reduced layouts.
               ``"intersection"`` retains common support by
               retaining only the q range supported by every energy. ``"union"``
               retains the range supported by any energy and fills samples

@@ -936,7 +936,7 @@ Optical-constants direction for parity:
 ### Output policy and result ownership
 
 For reduced `cupy-rsoxs` result layouts, `result_q_grid_mode` controls the
-shared detector-corrected q grid for multi-energy 3D output:
+shared detector-corrected q grid for multi-energy 3D and calibrated output:
 
 1. `intersection` is the default and preserves `NRSSIntegrator` compatibility
    by limiting the shared q coordinate to the range supported by every energy.
@@ -946,9 +946,8 @@ shared detector-corrected q grid for multi-energy 3D output:
 3. The option applies to `integrated`, `i_only`, `i_para_i_perp`, and `i_a`.
    Detector-layout output has no shared radial grid and therefore rejects the
    union setting.
-4. Single-energy reduced results use their native detector-corrected q axis,
-   and 2D reciprocal-plane results use energy-independent `q_perp`; the option
-   changes output only for multi-energy 3D reductions.
+4. Single-energy reduced results use their native radial axis. The regular
+   2D reciprocal plane uses energy-independent `q_perp`.
 5. Both modes keep the polar remesh bin count. Their uniform common-grid
    increment is therefore `(q_max - q_min) / (N_q - 1)`, not necessarily the
    Cartesian detector increment `2*pi/(N*PhysSize)`. Intersection mode can
@@ -958,6 +957,25 @@ shared detector-corrected q grid for multi-energy 3D output:
    `radial_coordinate_mode='shared_q_grid_union_interpolated'`, and a
    descriptive `q_axis_note`. The pre-interpolation axes remain available as
    the energy-dependent `q_abs` coordinate.
+
+Reduced layouts evaluate the detector's bilinear polar stencils from bounded
+detector tiles. For finite field-angle sweeps, each sampled detector pixel
+uses the ordinary rotated intensity and mask rule before polar interpolation.
+The common-q remap precedes the finite-weight chi means. `i_only` and the I
+channel of `i_a` use all chi samples. The A channel uses the independently
+normalized sectors and returns NaN when their sum is zero or undefined.
+
+Physical and non-beam-aligned reciprocal panels use native scattering-angle
+rings with `|q| = 2 k sin(theta/2)`. Chi increases from the beam's u toward
+v. The solver maps each outgoing direction back to the calibrated detector
+and samples the four neighboring pixel centers. Missing corners with positive
+interpolation weight and directions outside the panel give NaN. Zero-weight
+corners have no effect. The reported `scattering_angle_range_deg` and
+`scattering_angle_bin_count` give the native ring endpoints and count. The
+field azimuth defines the sector centers. Angular averages use finite equal-chi
+samples with sector edge-overlap weights. `intensity_measure` records whether
+the detector pixels carry intensity per solid angle or intensity multiplied
+by each pixel's solid angle.
 
 Output policy direction:
 

@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from ._cupy_detector import _DETECTOR_GRID_CONVENTION
+from .._detector_geometry import HC_EV_NM
 
 
 @dataclass(frozen=True)
@@ -60,7 +61,7 @@ def reduced_result_plan(
 def plan_detector_reduction(
     runtime, qy, qx, energies, cp, result_layout, *,
     shape_zyx, phys_size_nm, q_grid_mode, total_chi_wedge_deg, attrs=None,
-    detector_corrected=None, chi_convention="centered",
+    detector_corrected=None, chi_convention="centered", native_angles=None,
 ) -> _ReducedResultPlan:
     projection_shape = (len(qy), len(qx))
     center = (
@@ -75,13 +76,18 @@ def plan_detector_reduction(
         raise ValueError(f"Integrated result computed a non-positive polar radius {radius!r}.")
 
     chi = np.linspace(-179.5, 179.5, 360, dtype=np.float64)
-    if phys_size_nm is not None:
+    if native_angles is not None:
+        radial_step_q = 1.0
+        dq_y = dq_x = 1.0
+        q_count = native_angles.size
+    elif phys_size_nm is not None:
         dq_y = 2.0 * math.pi / (qy.size * phys_size_nm)
         dq_x = 2.0 * math.pi / (qx.size * phys_size_nm)
     else:
         dq_y = float((qy[-1] - qy[0]) / (qy.size - 1))
         dq_x = float((qx[-1] - qx[0]) / (qx.size - 1))
-    radial_step_q = math.hypot(extent_y * dq_y, extent_x * dq_x) / q_count
+    if native_angles is None:
+        radial_step_q = math.hypot(extent_y * dq_y, extent_x * dq_x) / q_count
     q_perp = np.arange(q_count, dtype=np.float64) * radial_step_q
     # A circle in q has different pixel radii when the detector is rectangular.
     radial_step_pixels = (radial_step_q / dq_y, radial_step_q / dq_x)
@@ -115,11 +121,15 @@ def plan_detector_reduction(
     device_q_bounds = None
 
     if detector_corrected:
-        q_axes = runtime._detector_corrected_q_batch(q_perp, np.asarray(energies, dtype=np.float64))
+        if native_angles is None:
+            q_axes = runtime._detector_corrected_q_batch(q_perp, np.asarray(energies, dtype=np.float64))
+        else:
+            k = 2 * np.pi * np.asarray(energies) / HC_EV_NM
+            q_axes = 2 * k[:, None] * np.sin(native_angles / 2)
         if len(energies) == 1:
             q = np.asarray(q_axes[0], dtype=np.float64)
-            if not np.allclose(q, q_perp, atol=0.0, rtol=0.0):
-                q_perp_coord = q_perp
+            if native_angles is None and not np.allclose(q, q_perp, atol=0.0, rtol=0.0):
+                q_perp_coord = q_perp if native_angles is None else None
         else:
             q_common = runtime._shared_q_grid(q_axes, mode=q_grid_mode)
             q_abs = np.asarray(q_axes, dtype=np.float64)
@@ -282,9 +292,16 @@ def integrate_projection_chunk(
             chi_samples_deg=reduction_plan.chi_samples_deg,
             projection_demand=reduction_plan.projection_demand,
         )
+    else:
+        reduced = cp.empty((projections.shape[0], reduction_plan.chi.size, 0), dtype=cp.float64)
+    return remap_polar_chunk(runtime, reduced, energy_start, reduction_plan, cp, out=out)
+
+
+def remap_polar_chunk(runtime, reduced, energy_start, reduction_plan, cp, *, out=None):
+    source_count = reduction_plan.source_q_count
     if source_count is not None and source_count < reduction_plan.q.size:
         # Restore the original stride for common-q interpolation and chi means.
-        full = cp.empty((projections.shape[0], reduction_plan.chi.size, reduction_plan.q.size), dtype=cp.float64)
+        full = cp.empty((reduced.shape[0], reduction_plan.chi.size, reduction_plan.q.size), dtype=cp.float64)
         if source_count:
             full[..., :source_count] = reduced
         full[..., source_count:] = np.nan

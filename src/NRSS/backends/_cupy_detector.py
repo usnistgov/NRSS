@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 import math
 from typing import Any
 
@@ -19,12 +20,20 @@ class _DetectorGeometry:
     qz: Any
     x_idx: Any
     y_idx: Any
-    border_valid: Any
-    radius_sq: Any
+    qx_exact: Any
+    qy_exact: Any
     z_count: int
     y_count: int
     x_count: int
     dz: float
+
+    @cached_property
+    def border_valid(self):
+        return (self.x_idx != self.x_count - 1) & (self.y_idx != self.y_count - 1)
+
+    @cached_property
+    def radius_sq(self):
+        return (self.qx_exact[None, :] ** 2 + self.qy_exact[:, None] ** 2).astype("float32")
 
 
 @dataclass(frozen=True)
@@ -81,19 +90,14 @@ def detector_geometry(runtime, morphology, cp, shape_override=None):
 
     x_idx = cp.arange(x, dtype=cp.int32)[None, :]
     y_idx = cp.arange(y, dtype=cp.int32)[:, None]
-    border_valid = (x_idx != (x - 1)) & (y_idx != (y - 1))
-    # Round the physical radius once so exact support boundaries agree
-    # with the radius limits computed from the axial grid.
-    radius_sq = (qx[None, :] ** 2 + qy[:, None] ** 2).astype(cp.float32)
-
     detector_geometry = _DetectorGeometry(
         qx=qx.astype(cp.float32),
         qy=qy.astype(cp.float32),
         qz=qz.astype(cp.float32),
         x_idx=x_idx,
         y_idx=y_idx,
-        border_valid=border_valid,
-        radius_sq=radius_sq,
+        qx_exact=qx,
+        qy_exact=qy,
         z_count=z,
         y_count=y,
         x_count=x,
@@ -136,11 +140,15 @@ def detector_projection_geometry(
 
     k, radius_limit_sq = runtime._detector_projection_parameters(energy, detector_geometry)
     mid = detector_geometry.z_count // 2
-    radius_sq = detector_geometry.radius_sq
-    border = detector_geometry.border_valid
-    if pixel_region is not None:
-        radius_sq = radius_sq[pixel_region.slices]
-        border = border[pixel_region.slices]
+    if pixel_region is None:
+        radius_sq = detector_geometry.radius_sq
+        border = detector_geometry.border_valid
+    else:
+        sy, sx = pixel_region.slices
+        # Round the physical radius once, exactly as on the full grid.
+        qx, qy = detector_geometry.qx_exact[sx], detector_geometry.qy_exact[sy]
+        radius_sq = (qx[None, :] ** 2 + qy[:, None] ** 2).astype(cp.float32)
+        border = (detector_geometry.x_idx[:, sx] != x - 1) & (detector_geometry.y_idx[sy] != y - 1)
     valid = (radius_sq <= radius_limit_sq) & border
 
     if detector_geometry.z_count == 1:

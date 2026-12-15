@@ -27,7 +27,8 @@ extern "C" __global__ void compact_rotate_accumulate(
     const bool mask, const float nan_value
 #ifdef NRSS_PIXEL_RECTANGLE
     , const int source_y, const int source_x, const int source_width,
-    const int output_y, const int output_x, const int output_width, const long long output_size
+    const int output_y, const int output_x, const int output_width, const long long output_size,
+    const int angle_start, const int angle_stop, int *counts
 #endif
 ) {
     const long long index = (long long)blockIdx.x * blockDim.x + threadIdx.x;
@@ -44,7 +45,19 @@ extern "C" __global__ void compact_rotate_accumulate(
 #endif
     float sum = 0.0f;
     int count = 0;
-    for (int angle = 0; angle < angles; ++angle) {
+#ifdef NRSS_PIXEL_RECTANGLE
+    if (angle_start != 0) {
+        sum = output[index];
+        if (mask) {
+            count = counts[index];
+        } else if (isnan(sum)) {
+            return;
+        }
+    }
+#else
+    const int angle_start = 0, angle_stop = angles;
+#endif
+    for (int angle = angle_start; angle < angle_stop; ++angle) {
         const int flags = families[angle];
         const int family = flags & 3;
         const float *const w = weights + 3 * angle;
@@ -94,6 +107,13 @@ extern "C" __global__ void compact_rotate_accumulate(
             sum += pixel;
         }
     }
+#ifdef NRSS_PIXEL_RECTANGLE
+    if (angle_stop < angles) {
+        output[index] = sum;
+        if (mask) counts[index] = count;
+        return;
+    }
+#endif
     output[index] = mask ? (count > 0 ? sum / count : 0.0f) : sum / angles;
 }
 """
@@ -119,7 +139,10 @@ def _rotation_parameters(runtime, morphology, cp, angle_family, shape):
     return params
 
 
-def rotate_and_accumulate(runtime, morphology, cp, proj_x, proj_y, proj_xy, angle_family, demand=None):
+def rotate_and_accumulate(
+    runtime, morphology, cp, proj_x, proj_y, proj_xy, angle_family, demand=None,
+    *, output=None, angle_range=None, counts=None,
+):
     cropped = demand is not None
     kernel = _ROTATION_KERNELS.get(cropped)
     if kernel is None:
@@ -128,8 +151,14 @@ def rotate_and_accumulate(runtime, morphology, cp, proj_x, proj_y, proj_xy, angl
         _ROTATION_KERNELS[cropped] = kernel
     shape = demand.logical_shape if cropped else (proj_x if proj_x is not None else proj_y).shape
     matrices, weights, families = _rotation_parameters(runtime, morphology, cp, angle_family, shape)
-    projection = cp.empty(demand.output.shape if cropped else shape, dtype=cp.float32)
-    region_args = (*demand.source.kernel_args, *demand.output.kernel_args, np.int64(projection.size)) if cropped else ()
+    projection = cp.empty(demand.output.shape if cropped else shape, dtype=cp.float32) if output is None else output
+    region_args = ()
+    if cropped:
+        start, stop = (0, len(angle_family.angles)) if angle_range is None else angle_range
+        region_args = (
+            *demand.source.kernel_args, *demand.output.kernel_args, np.int64(projection.size),
+            np.int32(start), np.int32(stop), counts if counts is not None else np.uintp(0),
+        )
     threads = 128
     kernel(
         ((projection.size + threads - 1) // threads,), (threads,),
