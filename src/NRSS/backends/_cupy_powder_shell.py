@@ -214,7 +214,7 @@ class ShellPowderPlan:
             self._reuse = None
             factors, mapping = optical_factors(cp.asnumpy(basis.coefficients))
             energies, rank = factors.shape
-            if rank and (self.method == "reuse" or (rank <= 8 and energies >= max(20, 4*rank))):
+            if rank and (self.method == "reuse" or (rank <= 6 and energies >= 3)):
                 grams, support = self._assemble_grams(cp, basis, mapping)
                 self.gram_bytes = max(self.gram_bytes, grams.nbytes)
                 self._reuse = cp.asarray(factors, dtype=cp.complex128), grams, support
@@ -230,7 +230,7 @@ class ShellPowderPlan:
     def _shells(self, cp, basis, index, k):
         if self.method == "five_roll":
             return self._direct_shells(cp, basis, index, k, rolled_powers), "five_roll"
-        if self.method == "reuse" or (self.method == "auto" and basis.coefficients.shape[0] >= 20):
+        if self.method == "reuse" or (self.method == "auto" and basis.coefficients.shape[0] >= 3):
             result, method = self._reuse_shells(cp, basis, index, k)
             if result is not None:
                 return result, method

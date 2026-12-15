@@ -969,6 +969,22 @@ allocation retry continues to split energy batches independently.
 
 For finite field-angle sweeps, each sampled detector pixel uses the ordinary
 rotated intensity and mask rule before polar interpolation.
+
+Explicit `powder="2d"` evaluates the three harmonics of the full-turn
+beam-axis ensemble. The aligned thin path emits all three coherent
+response channels in one on-shell projection. The bounded ring kernel
+uses FP64 quadrature weights and accumulation. Calibrated output applies
+laboratory coverage at the target rays. `powder_axis="sample_normal"`
+uses tiled inverse pose mapping at oblique incidence and the beam integral
+at normal incidence.
+
+`powder="3d"` samples signed Fourier endpoints over full q shells.
+The analytic reciprocal Born roll average uses all six symmetric tensor
+components. Within a run, a low optical rank and a long energy scan can
+reuse four Hermitian forms at shared shell nodes. Weak or negative
+channels from cancellation in the expanded forms use the nonnegative
+direct contraction. Complete spherical support is required in either route.
+
 The common-q remap precedes the finite-weight chi means. `i_only` and the I
 channel of `i_a` use all chi samples. The A channel uses the independently
 normalized sectors and returns NaN when their sum is zero or undefined.

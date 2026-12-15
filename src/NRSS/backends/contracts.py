@@ -670,9 +670,12 @@ def normalize_backend_options(
                 raise BackendOptionError("powder_sphere_order must be an integer of at least two.")
             normalized_options["powder_sphere_order"] = int(order)
         if "powder_shell_step_nm_inv" in options:
-            step = normalize_q_max(options["powder_shell_step_nm_inv"])
-            if step is None:
-                raise BackendOptionError("powder_shell_step_nm_inv must be positive and finite.")
+            try:
+                step = normalize_q_max(options["powder_shell_step_nm_inv"])
+                if step is None or step == 0:
+                    raise ValueError
+            except ValueError:
+                raise BackendOptionError("powder_shell_step_nm_inv must be positive and finite.") from None
             normalized_options["powder_shell_step_nm_inv"] = step
 
     if "total_chi_wedge_deg" in spec["supported_backend_options"]:

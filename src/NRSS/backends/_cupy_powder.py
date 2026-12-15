@@ -221,7 +221,8 @@ class BeamPowderPlan:
         detector = self.output.detector
         source = self.endpoint_plan.detector
         max_y, max_x = ((max(abs(axis[0]), abs(axis[-1]))) for axis in source.axes())
-        last = min(k, math.hypot(max_y, max_x), self.output.q_max or k)
+        q_limit = k if self.output.q_max is None else self.output.q_max
+        last = min(k, math.hypot(max_y, max_x), q_limit)
         pitch = min(source.step_xy) / 4
         radii = cp.linspace(0, last, math.ceil(last / pitch) + 1)
         harmonics = self._harmonics(cp, planes, radii)

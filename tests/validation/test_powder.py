@@ -290,7 +290,7 @@ def test_3d_powder_reuse_at_public_result_boundary(interpolation):
         return model.run(stdout=False, stderr=False)
 
     ref = result("five_roll")
-    for candidate in (result("analytic"), result("reuse")):
+    for candidate in (result("analytic"), result("reuse"), result("auto")):
         np.testing.assert_array_equal(candidate.q, ref.q)
         np.testing.assert_array_equal(np.isfinite(candidate.I), np.isfinite(ref.I))
         np.testing.assert_allclose(candidate.I, ref.I, rtol=5e-6)
