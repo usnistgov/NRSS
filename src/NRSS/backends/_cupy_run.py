@@ -11,7 +11,6 @@ from .._beam import use_ray_geometry
 
 
 XYZ_ENERGY_TILE_KEY = "_private_xyz_energy_tile"
-COMPACT_REDUCTION_TILES_KEY = "_private_compact_reduction_tiles"
 
 
 def _reclaim_workspace(cp):
@@ -152,11 +151,8 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             runtime, morphology, cp, logical_shape[1:], detector_window, reduction_plan,
         )
     # Calibrated rays use bounded sampling. Ordinary reductions use one
-    # fused projection per energy, with an instance-local override for
-    # allocator-limited diagnostics.
-    direct = powder_plan is None and reduced_result and (
-        ray_plan is not None or morphology._backend_runtime_state.get(COMPACT_REDUCTION_TILES_KEY, False)
-    )
+    # fused projection per energy.
+    direct = ray_plan is not None and reduced_result
     if direct:
         from . import _cupy_direct_reduction
 
@@ -164,7 +160,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         direct_setup = None
         with recorder.range("reduction"):
             if reduction_plan is None:
-                if ray_plan is not None and not aligned_ray:
+                if not aligned_ray:
                     reduction_plan, direct_angles = _cupy_direct_reduction.calibrated_reduction(
                         runtime, morphology, detector, energies, cp, result_layout, padding_attrs,
                         logical_shape,
@@ -175,7 +171,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
                         cp=cp, result_layout=result_layout, shape_override=virtual_shape,
                         padding_attrs=padding_attrs,
                     )
-            if ray_plan is not None and q_max is not None:
+            if q_max is not None:
                 from ._cupy_q_window import RadialQWindow
 
                 radial_window = RadialQWindow.plan(reduction_plan, q_max, cp)
@@ -191,8 +187,6 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             virtual_options["dc_phase_aligned"] = True
         if direct:
             virtual_options["ray_support_counts"] = ray_support_counts
-    elif direct and virtual_shape is None:
-        virtual_options["endpoint_tile_pixels"] = _cupy_direct_reduction._SOURCE_PIXEL_LIMIT
     if endpoints is None and virtual_shape is not None and "virtual_3d_pad_to" in morphology.backend_options:
         from ._cupy_xyz_policy import xyz_performance_plan
 
@@ -208,40 +202,25 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         def project_energy(basis, index, energy, result_index):
             nonlocal direct_setup
             if recorder.execution is not None:
-                route = "compact_r2c"
-                if ray_plan is not None:
-                    route = "compact_r2c_rays"
-                elif basis.virtual_method is not None:
-                    route = f"virtual_{basis.virtual_mode}_{basis.virtual_method}"
-                recorder.execution.record_tile(route, (energy,))
-            if ray_plan is None:
-                if direct_setup is None:
-                    with recorder.range("reduction"):
-                        direct_setup = _cupy_direct_reduction.compact_stencils(
-                            runtime, morphology, reduction_plan, cp, logical_shape[1:], projection_demand,
-                        )
-                polar = _cupy_direct_reduction.project_compact(
-                    runtime, morphology, cp, ndimage, basis, index, energy, recorder, direct_setup,
-                )
-            else:
-                stencils = direct_setup
-                if stencils is None:
-                    with recorder.range("reduction"):
-                        stencils = _cupy_direct_reduction.ray_stencils(
-                            reduction_plan, detector, cp, direct_angles, energy,
-                        )
-                    if aligned_ray or detector.kind == "physical":
-                        direct_setup = stencils
-                if recorder.execution is not None:
-                    trace = stencils.allocation_trace(detector.shape, (tile for tile, _ in stencils.rectangles))
-                    recorder.execution.direct_reduction.append(
-                        {"energy_ev": energy, "projection": detector.kind, **trace}
+                recorder.execution.record_tile("compact_r2c_rays", (energy,))
+            stencils = direct_setup
+            if stencils is None:
+                with recorder.range("reduction"):
+                    stencils = _cupy_direct_reduction.ray_stencils(
+                        reduction_plan, detector, cp, direct_angles, energy,
                     )
-                with recorder.range("D"):
-                    polar = stencils.sample(cp, lambda rectangle: ray_plan.project_rectangle(
-                        basis, index, energy, cp, rectangle,
-                    ), skip_zero=not aligned_ray)
-                ray_counts.append(ray_support_counts[energy])
+                if aligned_ray or detector.kind == "physical":
+                    direct_setup = stencils
+            if recorder.execution is not None:
+                trace = stencils.allocation_trace(detector.shape)
+                recorder.execution.direct_reduction.append(
+                    {"energy_ev": energy, "projection": detector.kind, **trace}
+                )
+            with recorder.range("D"):
+                polar = stencils.sample(cp, lambda rectangle: ray_plan.project_rectangle(
+                    basis, index, energy, cp, rectangle,
+                ), skip_zero=not aligned_ray)
+            ray_counts.append(ray_support_counts[energy])
             with recorder.range("reduction"):
                 return _cupy_direct_reduction.finalize(
                     runtime, cp, polar, reduction_plan, radial_window, result_index,
@@ -297,7 +276,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         else:
             runtime_materials = None
             window = None
-        default_tile = xyz_plan.energy_tile if xyz_plan is not None and not direct else None
+        default_tile = xyz_plan.energy_tile if xyz_plan is not None else None
         tile_request = morphology._backend_runtime_state.get(XYZ_ENERGY_TILE_KEY, default_tile)
         reduce_panels = reduced_result and not direct and powder_plan is None
         if reduce_panels and projection_demand is not None:
@@ -314,8 +293,6 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
                     morphology, energy_basis, projector, energies, cp, ndimage, recorder, projection_demand,
                 )
                 reduce_panels = reduced_result
-                if direct and projection_demand is not None:
-                    reduction_plan = replace(reduction_plan, projection_demand=projection_demand)
         batch_reduction = reduce_panels and host_result and chunk_size > 1
 
         def reduce_chunk(panels, energy_start, *, integrated_out=None, reduced_out=None):

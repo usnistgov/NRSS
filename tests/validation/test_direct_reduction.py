@@ -159,10 +159,9 @@ def test_direct_layouts_against_detector(
 
     from NRSS.backends import _cupy_direct_reduction
 
-    if mask:
-        # Force multiple bounded source groups on a small explicit-angle fixture.
+    if options.get("detector", {}).get("kind") == "physical":
+        # Exercise multiple bounded ray rectangles on the calibrated panel.
         monkeypatch.setattr(_cupy_direct_reduction, "_TILE_SIDE", 8)
-        monkeypatch.setattr(_cupy_direct_reduction, "_SOURCE_PIXEL_LIMIT", 96)
     energies = (285.,) if shape[0] == 1 else (303., 285., 340.)
     detector = _morphology(shape, angles, energies, **options)
     detector.RotMask = mask
