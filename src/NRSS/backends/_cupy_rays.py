@@ -190,12 +190,13 @@ class FourierRayPlan:
             indices = xp.where(live & (weight != 0), _indices(coords, self.fft_shape), basis.indices[0])
             yield mix_endpoint_tensor(xp, basis, energy_index, indices), weight, coords
 
-    def _project_tile(self, basis, energy_index, energy, xp, tile):
+    def _project_tile(self, basis, energy_index, energy, xp, tile, electric=None):
         if basis.indices.size == 0:
             return xp.full(tile.reason.size, xp.nan, dtype=xp.float32)
         k = 2 * math.pi / (HC_EV_NM / energy)
         scale = np.float32((k*k/(4*np.pi))**2)
-        electric = np.asarray(self.detector.beam.electric_field, dtype=np.float32)
+        if electric is None:
+            electric = np.asarray(self.detector.beam.electric_field, dtype=np.float32)
         live = tile.reason == 0
         amplitude_mode = self.interpolation == "linear_amplitude"
         accum = xp.zeros((3, live.size), dtype=xp.complex64) if amplitude_mode else xp.zeros(live.size, dtype=xp.float32)

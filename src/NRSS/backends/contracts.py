@@ -118,7 +118,10 @@ _BACKEND_ARRAY_CONTRACTS = {
             "interpolation",
             "powder",
             "powder_axis",
+            "powder_normal",
             "powder_azimuth_samples",
+            "powder_sphere_order",
+            "powder_shell_step_nm_inv",
             "virtual_z_pad_to",
             "virtual_3d_pad_to",
             "virtual_z_method",
@@ -633,21 +636,44 @@ def normalize_backend_options(
 
     if "powder" in options:
         powder = options["powder"]
-        if powder not in ("none", "2d"):
-            raise BackendOptionError("powder must be 'none' or '2d'.")
+        if powder not in ("none", "2d", "3d"):
+            raise BackendOptionError("powder must be 'none', '2d', or '3d'.")
         normalized_options["powder"] = powder
-    if {"powder_axis", "powder_azimuth_samples"} & options.keys():
+    if {"powder_axis", "powder_azimuth_samples", "powder_normal"} & options.keys():
         if options.get("powder") != "2d":
-            raise BackendOptionError("powder_axis and powder_azimuth_samples require powder='2d'.")
+            raise BackendOptionError("Powder axis, normal and azimuth options require powder='2d'.")
         axis = options.get("powder_axis", "beam")
-        if axis != "beam":
-            raise BackendOptionError("2D powder currently supports powder_axis='beam'.")
+        if axis not in ("beam", "sample_normal"):
+            raise BackendOptionError("powder_axis must be 'beam' or 'sample_normal'.")
         normalized_options["powder_axis"] = axis
+        if "powder_normal" in options:
+            from .._beam import unit_vector
+
+            if axis != "sample_normal":
+                raise BackendOptionError("powder_normal requires powder_axis='sample_normal'.")
+            try:
+                normalized_options["powder_normal"] = unit_vector(options["powder_normal"], "powder_normal")
+            except ValueError as exc:
+                raise BackendOptionError(str(exc)) from exc
         if "powder_azimuth_samples" in options:
             nodes = options["powder_azimuth_samples"]
             if isinstance(nodes, (bool, np.bool_)) or not isinstance(nodes, (int, np.integer)) or nodes < 5:
                 raise BackendOptionError("powder_azimuth_samples must be an integer of at least five.")
             normalized_options["powder_azimuth_samples"] = int(nodes)
+
+    if {"powder_sphere_order", "powder_shell_step_nm_inv"} & options.keys():
+        if options.get("powder") != "3d":
+            raise BackendOptionError("Powder sphere and shell options require powder='3d'.")
+        if "powder_sphere_order" in options:
+            order = options["powder_sphere_order"]
+            if isinstance(order, (bool, np.bool_)) or not isinstance(order, (int, np.integer)) or order < 2:
+                raise BackendOptionError("powder_sphere_order must be an integer of at least two.")
+            normalized_options["powder_sphere_order"] = int(order)
+        if "powder_shell_step_nm_inv" in options:
+            step = normalize_q_max(options["powder_shell_step_nm_inv"])
+            if step is None:
+                raise BackendOptionError("powder_shell_step_nm_inv must be positive and finite.")
+            normalized_options["powder_shell_step_nm_inv"] = step
 
     if "total_chi_wedge_deg" in spec["supported_backend_options"]:
         normalized_options["total_chi_wedge_deg"] = normalize_total_chi_wedge_deg(

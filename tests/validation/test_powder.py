@@ -41,9 +41,9 @@ def test_ring_harmonics_against_explicit_rotations():
     assert np.all((partial[3, 1:] > 0) & (partial[3, 1:] < 1))
 
 
-def _point_morphology(layout, *, powder="2d", **options):
+def _point_morphology(layout, *, powder="2d", shape=(1, 33, 49), **options):
     energy = [284.8, 287.0]
-    fraction = np.zeros((1, 33, 49), dtype=np.float32)
+    fraction = np.zeros(shape, dtype=np.float32)
     fraction[0, 0, 0] = 1.0
     material = Material(
         1, Vfrac=fraction, S=SFieldMode.ISOTROPIC, energies=energy,
@@ -113,3 +113,116 @@ def test_fused_rings_match_masked_interpolant(partial):
         cp, cp.asarray(planes), cp.asarray(radii), spacing, center, quadrature_directions(count, cp), partial,
     )
     np.testing.assert_allclose(cp.asnumpy(actual), expect, rtol=2e-13, atol=2e-15)
+
+
+@pytest.mark.physics_validation
+@pytest.mark.gpu
+def test_tilted_sample_normal_uses_physical_poses():
+    """Rotate an anisotropic dielectric direction before the laboratory projector."""
+    from scipy.spatial.transform import Rotation
+
+    from NRSS.backends._cupy_powder_poses import pose_rotations
+
+    energy = 284.8
+    shape = (1, 17, 21)
+    phi = np.zeros(shape, dtype=np.float32)
+    phi[0, 0, 0] = 1
+    polar, azimuth = 0.61, 0.39
+    optics = [0.003, 0.018, 0.001, 0.003]
+    material = Material(
+        1, phi, np.ones_like(phi), np.full_like(phi, polar), np.full_like(phi, azimuth),
+        energies=[energy], opt_constants={energy: optics},
+    )
+    matrix = Material(2, 1-phi, SFieldMode.ISOTROPIC, energies=[energy], opt_constants={energy: [0.]*4})
+    tilt = 0.56
+    k_in = np.array([np.sin(tilt), 0, np.cos(tilt)])
+    a, b = np.array([np.cos(tilt), 0, -np.sin(tilt)]), np.array([0, 1., 0])
+    field, roll = np.deg2rad((37., 21.))
+    electric = np.cos(field)*a + np.sin(field)*b
+    u, v = np.cos(roll)*a + np.sin(roll)*b, np.cos(roll)*b - np.sin(roll)*a
+    detector = dict(kind="physical", shape_yx=(7, 9), distance_mm=110, pitch_mm=(1.5, 2), roll_deg=21.)
+    options = dict(powder="2d", k_in=k_in, polarization_angle_deg=37.,
+                   detector=detector, powder_azimuth_samples=48)
+    model = Morphology(
+        2, {1: material, 2: matrix}, PhysSize=3., config={"Energies": [energy]},
+        backend_options={**options, "powder_axis": "sample_normal"},
+    )
+    actual = model.run(stdout=False, stderr=False).values[0]
+    beta = np.arange(48)*2*np.pi/48
+    angles = np.column_stack((0*beta, 0*beta, beta))
+    rotations = Rotation.from_rotvec(angles)
+    np.testing.assert_allclose(pose_rotations((0., 0., 1.), 48), rotations.as_matrix(), atol=4e-16)
+    direction = np.array([np.sin(polar)*np.cos(azimuth), np.sin(polar)*np.sin(azimuth), np.cos(polar)])
+    axis = rotations.apply(direction)
+    # The material optics array is [delta_parallel, beta_parallel, delta_perp, beta_perp].
+    ne, no = 1-optics[0]+1j*optics[1], 1-optics[2]+1j*optics[3]
+    response = (no*no-1)*electric + (ne*ne-no*no)*(axis @ electric)[:, None]*axis
+    y, x = np.mgrid[-3:4, -4:5]
+    rays = 110*k_in + (1.5*x[..., None])*u + (2*y[..., None])*v
+    rays /= np.linalg.norm(rays, axis=-1, keepdims=True)
+    outgoing = response - (rays @ response.T)[..., None] * rays[..., None, :]
+    k = 2*np.pi*energy/1239.84197
+    expected = np.mean(np.sum(np.abs(outgoing)**2, axis=-1), axis=-1)*(k*k/(4*np.pi))**2
+    np.testing.assert_allclose(actual, expected, rtol=3e-5)
+
+    clean_materials = {
+        1: Material(1, phi, np.ones_like(phi), np.full_like(phi, polar), np.full_like(phi, azimuth),
+                    energies=[energy], opt_constants={energy: optics}),
+        2: Material(2, 1-phi, SFieldMode.ISOTROPIC, energies=[energy], opt_constants={energy: [0.]*4}),
+    }
+    beam_model = Morphology(
+        2, clean_materials, PhysSize=3., config={"Energies": [energy]}, backend_options=options,
+    )
+    wrong = beam_model.run(stdout=False, stderr=False).values[0]
+    assert np.linalg.norm(actual - wrong) / np.linalg.norm(actual) > 0.01
+
+
+@pytest.mark.physics_validation
+@pytest.mark.cpu
+def test_five_rolls_match_lab_tensor_rotation():
+    """A general complex tensor aliases under four rolls about a fixed q."""
+    from scipy.spatial.transform import Rotation
+
+    from NRSS.backends._cupy_energy_basis import _TENSOR_AXES
+    from NRSS.backends._cupy_powder_shell import frame_components, rolled_powers, sphere_frame
+
+    n, t, b, _ = sphere_frame(4)
+    rng = np.random.default_rng(491)
+    tensor = rng.normal(size=(len(n), 3, 3)) + 1j*rng.normal(size=(len(n), 3, 3))
+    tensor = (tensor + tensor.transpose(0, 2, 1)) / 2
+    six = np.stack([tensor[:, i, j] for i, j in _TENSOR_AXES])
+    components = frame_components(six, n, t, b, np)
+    x = 0.41
+    cos, sin = np.sqrt(1 - x), np.sqrt(x)
+    outgoing = cos*t + sin*n
+    incident = np.stack((sin*t + cos*n, b), axis=-1)
+    exact = np.zeros((2, len(n)))
+    for phase in np.arange(64)*(2*np.pi/64):
+        rotations = Rotation.from_rotvec(phase*n).as_matrix()
+        lab = rotations @ tensor @ rotations.transpose(0, 2, 1)
+        field = lab @ incident
+        field -= outgoing[..., None] * np.sum(field*outgoing[..., None], axis=1)[:, None]
+        exact += (np.abs(field)**2).sum(axis=1).T / 64
+    five = rolled_powers(components, x, np)
+    for rolls in (5, 8, 16, 64):
+        np.testing.assert_allclose(rolled_powers(components, x, np, rolls=rolls, phase=0.23), exact, rtol=3e-14)
+    np.testing.assert_allclose(five, exact, rtol=3e-14)
+    assert np.linalg.norm(rolled_powers(components, x, np, rolls=4) - exact) / np.linalg.norm(exact) > 0.01
+
+
+@pytest.mark.physics_validation
+@pytest.mark.gpu
+def test_sphere_powder_point_and_incomplete_shells():
+    """A scalar point gives P/S=cos^2(scattering angle) on full q shells."""
+    model = _point_morphology("integrated", powder="3d", shape=(15, 19, 23),
+                              powder_sphere_order=5, polarization_angle_deg=37.)
+    polar = model.run(stdout=False, stderr=False)
+    k = (2*np.pi/1239.84197) * polar.energy.values[:, None, None]
+    chi = np.deg2rad(polar.chi.values[None, :, None] - 37.)
+    scattering_cos = 1 - (polar.q.values/k)**2/2
+    expected = (scattering_cos*np.cos(chi))**2 + np.sin(chi)**2
+    live = np.isfinite(polar.values)
+    assert live[..., :3].all()
+    assert (~live[..., -1]).all()
+    norm = polar.values[..., :1]
+    np.testing.assert_allclose((polar.values/norm)[live], expected[live], rtol=7e-4)

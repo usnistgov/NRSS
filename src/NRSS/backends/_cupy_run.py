@@ -97,11 +97,11 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
     aligned_ray = False
     logical_shape = runtime._shape_tuple(morphology, virtual_shape)
     if morphology._backend_options.get("powder", "none") != "none":
-        from ._cupy_powder import PowderPlan
+        from ._cupy_powder import build_powder_plan
 
-        powder_plan = PowderPlan.build(runtime, morphology, cp, logical_shape, energies, result_layout, padding_attrs)
-        reduction_plan = powder_plan.reduction_plan
-        radial_window = powder_plan.radial_window
+        powder_plan = build_powder_plan(runtime, morphology, cp, logical_shape, energies, result_layout, padding_attrs)
+        reduction_plan = powder_plan.output.reduction_plan
+        radial_window = powder_plan.output.radial_window
     elif use_ray_geometry(morphology._backend_options):
         from ._cupy_rays import FourierRayPlan
 
@@ -447,7 +447,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         reduction_plan = radial_window.public_plan(reduction_plan, result_data.shape)
     ray_options = {}
     if powder_plan is not None:
-        ray_options = {"ray_metadata": powder_plan.metadata(), "ray_detector": powder_plan.detector}
+        ray_options = {"ray_metadata": powder_plan.metadata(), "ray_detector": powder_plan.output.detector}
     elif ray_plan is not None:
         ray_plan_attributes = ray_plan.metadata()
         ray_plan_attributes["support_counts"] = {
