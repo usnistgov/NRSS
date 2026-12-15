@@ -122,9 +122,11 @@ class FourierRayPlan:
             nearest = xp.rint(logical)
             logical = xp.where(xp.abs(logical - nearest) < 2e-10, nearest, logical)
             in_fft = xp.all((logical >= 0) & (logical <= end), axis=1)
-            within_limit = True if self.q_max is None else (q*q).sum(axis=1) <= self.q_max**2
-            reason = xp.where(~valid, _OUTSIDE_RAY, xp.where(~in_fft, _OUTSIDE_FFT,
-                              xp.where(within_limit, 0, _OUTSIDE_Q_MAX))).astype(xp.uint8)
+            reason = xp.where(valid, xp.where(in_fft, 0, _OUTSIDE_FFT), _OUTSIDE_RAY)
+            if self.q_max is not None:
+                outside_q = (q*q).sum(axis=1) > self.q_max**2
+                reason = xp.where((reason == 0) & outside_q, _OUTSIDE_Q_MAX, reason)
+            reason = reason.astype(xp.uint8)
             safe = xp.where((reason == 0)[:, None], logical, 0)
             lower = xp.floor(safe).astype(xp.int64)
             upper = xp.minimum(lower + 1, end)
