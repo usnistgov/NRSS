@@ -90,12 +90,19 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
     basis_mode = "compact_r2c"
     virtual_shape = runtime._virtual_padding_shape(morphology)
     padding_attrs = runtime._virtual_padding_metadata(morphology, virtual_shape)
+    powder_plan = None
     ray_plan = None
     ray_counts = []
     ray_support_counts = {}
     aligned_ray = False
     logical_shape = runtime._shape_tuple(morphology, virtual_shape)
-    if use_ray_geometry(morphology._backend_options):
+    if morphology._backend_options.get("powder", "none") != "none":
+        from ._cupy_powder import PowderPlan
+
+        powder_plan = PowderPlan.build(runtime, morphology, cp, logical_shape, energies, result_layout, padding_attrs)
+        reduction_plan = powder_plan.reduction_plan
+        radial_window = powder_plan.radial_window
+    elif use_ray_geometry(morphology._backend_options):
         from ._cupy_rays import FourierRayPlan
 
         ray_plan = FourierRayPlan.build(morphology, runtime, virtual_shape or tuple(morphology.NumZYX))
@@ -108,11 +115,12 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             offset = math.degrees(math.atan2(np.dot(e, detector.v), np.dot(e, detector.u)))
             padding_attrs = {**(padding_attrs or {}), "detector_grid_convention": "reciprocal_rays_v1",
                              "sector_polarization_offset_deg": offset}
-    material_options = {} if ray_plan is None else {"required_components": ray_plan.components}
+    endpoints = powder_plan.endpoint_plan if powder_plan is not None else ray_plan
+    material_options = {} if endpoints is None else {"required_components": endpoints.components}
     runtime_materials = recorder.measure(
         "A2", lambda: runtime._runtime_material_views(morphology, cp, **material_options),
     )
-    if q_max is not None and ray_plan is None:
+    if q_max is not None and endpoints is None:
         if result_layout == "detector":
             from ._cupy_q_window import CartesianQWindow
 
@@ -141,7 +149,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
     # Calibrated rays use bounded sampling. Ordinary reductions use one
     # fused projection per energy, with an instance-local override for
     # allocator-limited diagnostics.
-    direct = reduced_result and (
+    direct = powder_plan is None and reduced_result and (
         ray_plan is not None or morphology._backend_runtime_state.get(COMPACT_REDUCTION_TILES_KEY, False)
     )
     if direct:
@@ -172,13 +180,13 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
     if projection_demand is not None and projection_demand.source.shape != projection_demand.logical_shape:
         virtual_options["pixel_region"] = projection_demand.source
     xyz_plan = None
-    if ray_plan is not None:
-        virtual_options["ray_plan"] = ray_plan
+    if endpoints is not None:
+        virtual_options["ray_plan"] = endpoints
         if direct:
             virtual_options["ray_support_counts"] = ray_support_counts
     elif direct and virtual_shape is None:
         virtual_options["endpoint_tile_pixels"] = _cupy_direct_reduction._SOURCE_PIXEL_LIMIT
-    if ray_plan is None and virtual_shape is not None and "virtual_3d_pad_to" in morphology.backend_options:
+    if endpoints is None and virtual_shape is not None and "virtual_3d_pad_to" in morphology.backend_options:
         from ._cupy_xyz_policy import xyz_performance_plan
 
         xyz_plan = xyz_performance_plan(
@@ -186,7 +194,10 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             energies, result_layout, result_residency, chunk_size,
         )
         virtual_options["xyz_plan"] = xyz_plan
-    if direct:
+    if powder_plan is not None:
+        def project_energy(basis, index, energy, result_index):
+            return powder_plan.project(runtime, morphology, cp, basis, index, energy, result_index, recorder)
+    elif direct:
         def project_energy(basis, index, energy, result_index):
             nonlocal direct_setup
             if recorder.execution is not None:
@@ -281,10 +292,10 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             window = None
         default_tile = xyz_plan.energy_tile if xyz_plan is not None and not direct else None
         tile_request = morphology._backend_runtime_state.get(XYZ_ENERGY_TILE_KEY, default_tile)
-        reduce_panels = reduced_result and not direct
+        reduce_panels = reduced_result and not direct and powder_plan is None
         if reduce_panels and projection_demand is not None:
             reduction_plan = replace(reduction_plan, projection_demand=projection_demand)
-        if ray_plan is None and energy_basis is not None and tile_request is not None:
+        if endpoints is None and energy_basis is not None and tile_request is not None:
             from ._cupy_energy_tiles import make_xyz_energy_projector
 
             projector = make_xyz_energy_projector(
@@ -413,7 +424,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         if window is not None:
             del window
         del runtime_materials, energy_basis
-    if q_max is not None and ray_plan is None and recorder.execution is not None:
+    if q_max is not None and endpoints is None and recorder.execution is not None:
         report = {
             "q_max": q_max,
             "returned_cells": result_data.size,
@@ -435,7 +446,9 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
     if radial_window is not None:
         reduction_plan = radial_window.public_plan(reduction_plan, result_data.shape)
     ray_options = {}
-    if ray_plan is not None:
+    if powder_plan is not None:
+        ray_options = {"ray_metadata": powder_plan.metadata(), "ray_detector": powder_plan.detector}
+    elif ray_plan is not None:
         ray_plan_attributes = ray_plan.metadata()
         ray_plan_attributes["support_counts"] = {
             "columns": ["valid", "outside_ray", "outside_fft", "outside_q_max"],

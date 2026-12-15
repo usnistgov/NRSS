@@ -315,6 +315,10 @@ class Morphology:
               historical Fourier lookup defaults to ``"legacy_igor"`` for chi.
             - ``rotation_convention`` takes ``"reciprocal"`` (default) or
               ``"legacy_pixel"`` (default with historical Fourier lookup).
+            - ``powder="2d"`` averages a uniform full turn about the incident
+              beam. Select a single incident field and optionally set
+              ``powder_azimuth_samples`` to refine the source ring quadrature.
+              The default, ``powder="none"``, uses the configured field sweep.
             - ``virtual_z_pad_to``: opt-in centered vacuum extension, given as
               the total axial transform depth in planes. Requires full-depth
               float32 compact tensor when the depth exceeds the material depth.

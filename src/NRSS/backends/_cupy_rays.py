@@ -56,10 +56,23 @@ def _polarized_field(tensor, components, electric, xp):
     return polarized
 
 
-def _intensity(field, outgoing, xp):
+def _transverse(field, outgoing, xp):
     longitudinal = (outgoing * field).sum(axis=0)
-    transverse = field - outgoing * longitudinal
-    return (transverse.real**2 + transverse.imag**2).sum(axis=0)
+    return field - outgoing * longitudinal
+
+
+def _power(field):
+    return (field.real**2 + field.imag**2).sum(axis=0)
+
+
+def _intensity(field, outgoing, xp):
+    return _power(_transverse(field, outgoing, xp))
+
+
+def _cross_powers(fx, fy, outgoing, xp):
+    x = _transverse(fx, outgoing, xp)
+    y = _transverse(fy, outgoing, xp)
+    return xp.stack((_power(x), _power(y), 2 * (x.real * y.real + x.imag * y.imag).sum(axis=0)))
 
 
 @dataclass
@@ -112,11 +125,13 @@ class FourierRayPlan:
             yield self._tile(energy, xp.arange(start, stop), xp, slice(start, stop))
 
     def _tile(self, energy, pixels, xp, span):
+        return self.tile_for_rays(*self.detector.rays(energy, pixels, xp), xp, span=span)
+
+    def tile_for_rays(self, q, outgoing, valid, omega, xp, *, span=None):
         shape = self.fft_shape
         center = xp.asarray([n//2 for n in shape])
         end = xp.asarray(shape) - 1
         step = 2 * np.pi / (xp.asarray(shape) * self.voxel_nm)
-        q, outgoing, valid, omega = self.detector.rays(energy, pixels, xp)
         logical = q[:, ::-1] / step + center
         # A singleton spatial axis has no resolved variation in its q component.
         for axis, size in enumerate(shape):
@@ -164,6 +179,12 @@ class FourierRayPlan:
     def _counts(tile, xp):
         return (xp.arange(4, dtype=xp.uint8)[:, None] == tile.reason).sum(axis=1)
 
+    def _tensor_corners(self, basis, energy_index, xp, tile):
+        live = tile.reason == 0
+        for coords, weight in tile.corners(self.fft_shape, xp, self.interpolation):
+            indices = xp.where(live & (weight != 0), _indices(coords, self.fft_shape), basis.indices[0])
+            yield mix_endpoint_tensor(xp, basis, energy_index, indices), weight, coords
+
     def _project_tile(self, basis, energy_index, energy, xp, tile):
         if basis.indices.size == 0:
             return xp.full(tile.reason.size, xp.nan, dtype=xp.float32)
@@ -173,9 +194,7 @@ class FourierRayPlan:
         live = tile.reason == 0
         amplitude_mode = self.interpolation == "linear_amplitude"
         accum = xp.zeros((3, live.size), dtype=xp.complex64) if amplitude_mode else xp.zeros(live.size, dtype=xp.float32)
-        for coords, weight in tile.corners(self.fft_shape, xp, self.interpolation):
-            values = xp.where(live & (weight != 0), _indices(coords, self.fft_shape), basis.indices[0])
-            tensor = mix_endpoint_tensor(xp, basis, energy_index, values)
+        for tensor, weight, coords in self._tensor_corners(basis, energy_index, xp, tile):
             field = _polarized_field(tensor, self.components, electric, xp)
             if amplitude_mode:
                 accum += field * (weight * self._center_phase(coords, xp))
@@ -185,6 +204,40 @@ class FourierRayPlan:
         if self.detector.pixel_counts:
             intensity *= tile.solid_angle.astype(xp.float32)
         return xp.where(live, intensity * scale, xp.nan)
+
+    def response_planes(self, basis, energy_index, energy, xp):
+        """Project the coherent orthogonal responses onto one source panel."""
+        detector = self.detector
+        size = math.prod(detector.shape)
+        result = xp.empty((3, size), dtype=xp.float32)
+        for tile in self.tiles(energy, xp):
+            result[:, tile.span] = self.response_tile(basis, energy_index, energy, xp, tile)
+        return result.reshape((3, *detector.shape))
+
+    def response_tile(self, basis, energy_index, energy, xp, tile):
+        live = tile.reason == 0
+        result = xp.zeros((3, live.size), dtype=xp.float32)
+        if not basis.indices.size:
+            result.fill(xp.nan)
+            return result
+        k = 2 * math.pi * energy / HC_EV_NM
+        u, v = (np.asarray(axis, dtype=np.float32) for axis in (self.detector.beam.u, self.detector.beam.v))
+        amplitude = self.interpolation == "linear_amplitude"
+        if amplitude:
+            fx = xp.zeros((3, live.size), dtype=xp.complex64)
+            fy = xp.zeros_like(fx)
+        for tensor, weight, coords in self._tensor_corners(basis, energy_index, xp, tile):
+            x = _polarized_field(tensor, self.components, u, xp)
+            y = _polarized_field(tensor, self.components, v, xp)
+            if amplitude:
+                factor = weight * self._center_phase(coords, xp)
+                fx += x * factor
+                fy += y * factor
+            else:
+                result += weight * _cross_powers(x, y, tile.out, xp)
+        if amplitude:
+            result = _cross_powers(fx, fy, tile.out, xp)
+        return xp.where(live, result * np.float32((k*k/(4*np.pi))**2), xp.nan)
 
     def project_rectangle(self, basis, energy_index, energy, xp, rectangle):
         result = xp.empty(rectangle.size, dtype=xp.float32)

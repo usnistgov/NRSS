@@ -116,6 +116,9 @@ _BACKEND_ARRAY_CONTRACTS = {
             "polarization_angle_deg",
             "detector",
             "interpolation",
+            "powder",
+            "powder_axis",
+            "powder_azimuth_samples",
             "virtual_z_pad_to",
             "virtual_3d_pad_to",
             "virtual_z_method",
@@ -627,6 +630,24 @@ def normalize_backend_options(
 
     if "q_max" in options:
         normalized_options["q_max"] = normalize_q_max(options["q_max"])
+
+    if "powder" in options:
+        powder = options["powder"]
+        if powder not in ("none", "2d"):
+            raise BackendOptionError("powder must be 'none' or '2d'.")
+        normalized_options["powder"] = powder
+    if {"powder_axis", "powder_azimuth_samples"} & options.keys():
+        if options.get("powder") != "2d":
+            raise BackendOptionError("powder_axis and powder_azimuth_samples require powder='2d'.")
+        axis = options.get("powder_axis", "beam")
+        if axis != "beam":
+            raise BackendOptionError("2D powder currently supports powder_axis='beam'.")
+        normalized_options["powder_axis"] = axis
+        if "powder_azimuth_samples" in options:
+            nodes = options["powder_azimuth_samples"]
+            if isinstance(nodes, (bool, np.bool_)) or not isinstance(nodes, (int, np.integer)) or nodes < 5:
+                raise BackendOptionError("powder_azimuth_samples must be an integer of at least five.")
+            normalized_options["powder_azimuth_samples"] = int(nodes)
 
     if "total_chi_wedge_deg" in spec["supported_backend_options"]:
         normalized_options["total_chi_wedge_deg"] = normalize_total_chi_wedge_deg(
