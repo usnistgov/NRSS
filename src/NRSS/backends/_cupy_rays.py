@@ -184,11 +184,21 @@ class FourierRayPlan:
     def _counts(tile, xp):
         return (xp.arange(4, dtype=xp.uint8)[:, None] == tile.reason).sum(axis=1)
 
-    def _tensor_corners(self, basis, energy_index, xp, tile):
+    def _endpoint_corners(self, basis, xp, tile):
         live = tile.reason == 0
         for coords, weight in tile.corners(self.fft_shape, xp, self.interpolation):
             indices = xp.where(live & (weight != 0), _indices(coords, self.fft_shape), basis.indices[0])
-            yield mix_endpoint_tensor(xp, basis, energy_index, indices), weight, coords
+            yield indices, weight, coords
+
+    def _tensor_corners(self, basis, energy_index, xp, tile, *, precise=False):
+        for indices, weight, coords in self._endpoint_corners(basis, xp, tile):
+            if precise:
+                columns = xp.searchsorted(basis.indices, indices)
+                coeff = basis.coefficients[energy_index].astype(xp.complex128)
+                tensor = coeff @ basis.values[:, columns].astype(xp.complex128)
+            else:
+                tensor = mix_endpoint_tensor(xp, basis, energy_index, indices)
+            yield tensor, weight, coords
 
     def _project_tile(self, basis, energy_index, energy, xp, tile, electric=None):
         if basis.indices.size == 0:

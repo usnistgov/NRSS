@@ -226,3 +226,73 @@ def test_sphere_powder_point_and_incomplete_shells():
     assert (~live[..., -1]).all()
     norm = polar.values[..., :1]
     np.testing.assert_allclose((polar.values/norm)[live], expected[live], rtol=7e-4)
+
+
+@pytest.mark.physics_validation
+@pytest.mark.cpu
+def test_analytic_and_gram_contractions_preserve_complex_cross_terms():
+    from NRSS.backends._cupy_powder_gram import analytic_powers, contract_grams, optical_grams
+    from NRSS.backends._cupy_powder_shell import rolled_powers
+
+    rng = np.random.default_rng(920)
+    components = rng.normal(size=(6, 4, 17, 3)) + 1j*rng.normal(size=(6, 4, 17, 3))
+    weights = rng.uniform(size=(4, 17))
+    weights /= weights.sum(axis=1, keepdims=True)
+    grams = optical_grams(components, weights, np)
+    x = np.linspace(0., 1., 4)
+    c = np.array([0.8+0.2j, .3-0.5j, -.9+0.4j])
+    mixed = components @ c
+    expected = (rolled_powers(mixed, x[:, None], np) * weights).sum(axis=-1)
+    analytic = (analytic_powers(mixed, x[:, None], np) * weights).sum(axis=-1)
+    reused, unstable = contract_grams(grams, c, x, np)
+    assert not unstable.any()
+    np.testing.assert_allclose(analytic, expected, rtol=2e-15)
+    np.testing.assert_allclose(reused, expected, rtol=2e-15)
+    diagonal = grams * np.eye(c.size)
+    without_coherence, _ = contract_grams(diagonal, c, x, np)
+    assert np.linalg.norm(without_coherence - expected) / np.linalg.norm(expected) > 0.05
+
+    weak = np.zeros((6, 1, 1, 1), dtype=complex)
+    weak[:2] = 1
+    weak[0] += 1e-10
+    weak_grams = optical_grams(weak, np.ones((1, 1)), np)
+    _, unstable = contract_grams(weak_grams, np.ones(1), np.array([0.5]), np)
+    assert unstable.all()
+    assert 0.0 < analytic_powers(weak[..., 0], np.array([[0.5]]), np)[0, 0, 0] < 1e-19
+
+
+@pytest.mark.physics_validation
+@pytest.mark.gpu
+@pytest.mark.parametrize("interpolation", ["linear_intensity", "linear_amplitude"])
+def test_3d_powder_reuse_at_public_result_boundary(interpolation):
+    from NRSS.backends._cupy_powder_shell import SHELL_METHOD_KEY
+
+    shape = (15, 21, 25)
+    z, y, x = np.indices(shape, dtype=np.float32)
+    phi = (0.72*np.exp(-((z-6)**2+(y-11)**2+(x-16)**2)/23)).astype(np.float32)
+    s = np.full(shape, .79, dtype=np.float32)
+    theta = .6 + .025*z + .019*y
+    psi = .28 + .062*x
+    energies = [282., 284.8, 287.]
+    optics = {energy: [.002, .007+(energy-284.8)*.0004, .0012, .0031] for energy in energies}
+
+    def result(method):
+        material = Material(1, phi, s, theta, psi, energies=energies, opt_constants=optics)
+        matrix = Material(2, 1-phi, SFieldMode.ISOTROPIC, energies=energies,
+                          opt_constants={energy: [0.]*4 for energy in energies})
+        model = Morphology(
+            2, {1: material, 2: matrix}, PhysSize=3.5, config={"Energies": energies},
+            backend_options={"powder": "3d", "result_layout": "i_a", "q_max": .58,
+                             "interpolation": interpolation, "powder_sphere_order": 5,
+                             "result_q_grid_mode": "union", "result_chunk_size": 2},
+        )
+        model._backend_runtime_state[SHELL_METHOD_KEY] = method
+        return model.run(stdout=False, stderr=False)
+
+    ref = result("five_roll")
+    for candidate in (result("analytic"), result("reuse")):
+        np.testing.assert_array_equal(candidate.q, ref.q)
+        np.testing.assert_array_equal(np.isfinite(candidate.I), np.isfinite(ref.I))
+        np.testing.assert_allclose(candidate.I, ref.I, rtol=5e-6)
+        np.testing.assert_allclose(candidate.A, ref.A, atol=5e-7)
+    assert '"reused_grams":3' in candidate.attrs["ray_geometry"]

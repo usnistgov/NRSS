@@ -1,17 +1,20 @@
 """Full-sphere Born tensor sampling and roll quadrature."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import math
+import weakref
 
 import numpy as np
 
 from .._detector_geometry import HC_EV_NM
+from ._cupy_powder_gram import analytic_powers, contract_grams, optical_factors, optical_grams
 from ._cupy_rays import _indices
 from ._cupy_energy_basis import _TENSOR_AXES
 
 
 _SHELL_TILE = 4
 _DIRECTION_TILE = 4096
+SHELL_METHOD_KEY = "_private_powder_3d_method"
 
 
 def sphere_frame(order):
@@ -77,6 +80,11 @@ class ShellPowderPlan:
     frame: tuple
     max_radius: float
     order: int
+    method: str
+    _basis_reference: object = None
+    _reuse: tuple | None = None
+    used: dict = field(default_factory=dict)
+    gram_bytes: int = 0
 
     @classmethod
     def build(cls, morphology, cp, ray_plan, output, energies):
@@ -110,7 +118,10 @@ class ShellPowderPlan:
         if cached is None or cached[0] != signature:
             cached = state[key] = (signature, tuple(cp.asarray(item) for item in sphere_frame(order)))
         rays = replace(ray_plan, q_max=None, components=tuple(range(6)))
-        return cls(rays, output, radii, direct_q, cached[1], max_radius, order)
+        method = state.get(SHELL_METHOD_KEY, "auto")
+        if method not in ("auto", "five_roll", "analytic", "reuse"):
+            raise ValueError(f"Unknown internal Born shell method {method!r}.")
+        return cls(rays, output, radii, direct_q, cached[1], max_radius, order, method)
 
     @property
     def endpoint_plan(self):
@@ -145,7 +156,7 @@ class ShellPowderPlan:
                 selected[cp.where(valid & (weight != 0), endpoint, sentinel)] = True
         return cp.flatnonzero(selected[:-1])
 
-    def _direct_shells(self, cp, basis, index, k):
+    def _direct_shells(self, cp, basis, index, k, powers, *, precise=False):
         result = cp.zeros((2, self.radii.size), dtype=cp.float64)
         covered = cp.ones(self.radii.size, dtype=cp.bool_)
         for shells, tile, n, t, b, weights in self._blocks(cp):
@@ -154,18 +165,76 @@ class ShellPowderPlan:
             amplitude = self.rays.interpolation == "linear_amplitude"
             fields = cp.zeros((6, tile.reason.size), dtype=cp.complex128) if amplitude else None
             values = cp.zeros((2, *shape), dtype=cp.float64)
-            for tensor, weight, coords in self.rays._tensor_corners(basis, index, cp, tile):
+            for tensor, weight, coords in self.rays._tensor_corners(basis, index, cp, tile, precise=precise):
                 if amplitude:
                     fields += tensor * (weight * self.rays._center_phase(coords, cp))
                 else:
                     components = frame_components(tensor.astype(cp.complex128).reshape(6, *shape), n, t, b, cp)
-                    values += weight.reshape(shape) * rolled_powers(components, x, cp)
+                    values += weight.reshape(shape) * powers(components, x, cp)
             if amplitude:
                 components = frame_components(fields.reshape(6, *shape), n, t, b, cp)
-                values = rolled_powers(components, x, cp)
+                values = powers(components, x, cp)
             result[:, shells] += values @ weights
             covered[shells] &= (tile.reason.reshape(shape) == 0).all(axis=1)
+        return self._scaled(cp, result, covered, k)
+
+    def _scaled(self, cp, result, covered, k):
         return cp.where(covered & (self.radii <= 2*k), result * (k*k/(4*np.pi))**2, cp.nan)
+
+    def _assemble_grams(self, cp, basis, mapping):
+        rank = mapping.shape[1]
+        mapping = cp.asarray(mapping.reshape(6*rank, -1), dtype=cp.complex128)
+        grams = cp.zeros((4, self.radii.size, rank, rank), dtype=cp.complex128)
+        covered = cp.ones(self.radii.size, dtype=cp.bool_)
+        amplitude = self.rays.interpolation == "linear_amplitude"
+        for shells, tile, n, t, b, directions in self._blocks(cp):
+            points = tile.reason.size
+            if amplitude:
+                sampled = cp.zeros((6*rank, points), dtype=cp.complex128)
+            n, t, b = (axis[:, None, :] for axis in (n, t, b))
+            for indices, weight, coords in self.rays._endpoint_corners(basis, cp, tile):
+                columns = cp.searchsorted(basis.indices, indices)
+                tensor = mapping @ basis.values[:, columns].astype(cp.complex128)
+                if amplitude:
+                    sampled += tensor * (weight*self.rays._center_phase(coords, cp))
+                else:
+                    tensor = tensor.reshape(6, rank, -1, directions.size).transpose(0, 2, 3, 1)
+                    components = frame_components(tensor, n, t, b, cp)
+                    grams[:, shells] += optical_grams(components, weight.reshape(-1, directions.size)*directions, cp)
+            if amplitude:
+                tensor = sampled.reshape(6, rank, -1, directions.size).transpose(0, 2, 3, 1)
+                components = frame_components(tensor, n, t, b, cp)
+                grams[:, shells] += optical_grams(components, directions, cp)
+            covered[shells] &= (tile.reason.reshape(-1, directions.size) == 0).all(axis=1)
+        return grams, covered
+
+    def _reuse_shells(self, cp, basis, index, k):
+        if self._basis_reference is None or self._basis_reference() is not basis:
+            self._basis_reference = weakref.ref(basis)
+            self._reuse = None
+            factors, mapping = optical_factors(cp.asnumpy(basis.coefficients))
+            energies, rank = factors.shape
+            if rank and (self.method == "reuse" or (rank <= 8 and energies >= max(20, 4*rank))):
+                grams, support = self._assemble_grams(cp, basis, mapping)
+                self.gram_bytes = max(self.gram_bytes, grams.nbytes)
+                self._reuse = cp.asarray(factors, dtype=cp.complex128), grams, support
+        if self._reuse is None:
+            return None, "analytic"
+        factors, grams, covered = self._reuse
+        x = cp.minimum((self.radii / (2*k))**2, 1)
+        powers, unstable = contract_grams(grams, factors[index], x, cp)
+        if bool(cp.any(unstable & covered & (self.radii <= 2*k))):
+            return self._direct_shells(cp, basis, index, k, analytic_powers, precise=True), "analytic_weak_channel"
+        return self._scaled(cp, powers, covered, k), "reused_grams"
+
+    def _shells(self, cp, basis, index, k):
+        if self.method == "five_roll":
+            return self._direct_shells(cp, basis, index, k, rolled_powers), "five_roll"
+        if self.method == "reuse" or (self.method == "auto" and basis.coefficients.shape[0] >= 20):
+            result, method = self._reuse_shells(cp, basis, index, k)
+            if result is not None:
+                return result, method
+        return self._direct_shells(cp, basis, index, k, analytic_powers), "analytic"
 
     def _render(self, cp, ps, q, supported, omega, q_abs=None):
         beam = self.output.detector.beam
@@ -182,9 +251,10 @@ class ShellPowderPlan:
 
     def project(self, runtime, morphology, cp, basis, index, energy, result_index, recorder):
         k = 2 * np.pi * energy / HC_EV_NM
+        ps, method = recorder.measure("D", lambda: self._shells(cp, basis, index, k))
+        self.used[method] = self.used.get(method, 0) + 1
         if recorder.execution is not None:
-            recorder.execution.record_tile("powder_3d_five_rolls", (energy,))
-        ps = recorder.measure("D", lambda: self._direct_shells(cp, basis, index, k))
+            recorder.execution.record_tile(f"powder_3d_{method}", (energy,))
         with recorder.range("reduction"):
             if self.output.reduction_plan is None:
                 field = cp.empty(math.prod(self.output.detector.shape), dtype=cp.float32)
@@ -209,5 +279,7 @@ class ShellPowderPlan:
                 "powder_full_sphere_q_limit_nm_inv": self.max_radius,
                 "powder_3d_sphere_order": self.order,
                 "powder_3d_directions": self.frame[0].shape[0],
-                "powder_3d_rolls": 5,
+                "powder_3d_method_counts": self.used,
+                "powder_3d_gram_bytes": self.gram_bytes,
+                "powder_3d_rolls": 5 if "five_roll" in self.used else 0,
                 "interpolation": self.rays.interpolation}
