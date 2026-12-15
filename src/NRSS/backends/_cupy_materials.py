@@ -23,6 +23,10 @@ class _RuntimeMaterialView:
     sx: Any | None = None
     sy: Any | None = None
     sz: Any | None = None
+    q_components: dict[int, Any] | None = None
+    q_convention: str | None = None
+    f_A: Any | None = None
+    fraction_basis: bool = False
 
 
 def is_runtime_zero_field_array(runtime, value, cp) -> bool:
@@ -106,12 +110,45 @@ def build_precomputed_runtime_fields_gpu(runtime, *, vfrac, s, theta, psi, cp) -
     }
 
 
+def _stage_q(runtime, morphology, material_id, material, staging_reports):
+    def stage(field, name):
+        return runtime._stage_runtime_field(
+            field, field_name=name, material_id=material_id,
+            runtime_contract=morphology._runtime_compute_contract, staging_reports=staging_reports,
+        )
+
+    q = material.Q
+    # The compact solver uses xx, xy, xz, yy, yz.
+    names = ("qxx", "qxy", "qxz", "qyy", "qyz")
+    fields = q.named_arrays()
+    components = {
+        index: stage(fields[names[index]], names[index])
+        for index in runtime._angle_family_plan(morphology).required_nt_components
+    }
+    f = q.f_A if q.optical_convention == "population" else None
+    if "f_A" in fields and f is not None:
+        f = stage(f, "f_A")
+    # A spatial f needs a transform. A scalar f only needs a separate row
+    # when the exterior belongs to this material and has f=0.
+    separate_fraction = f is not None and (
+        not np.isscalar(f) or (f != 0 and morphology.backend_options.get("virtual_pad_material") == material_id)
+    )
+    return _RuntimeMaterialView(
+        material_id, material.opt_constants, stage(material.Vfrac, "Vfrac"),
+        None, None, None, False, q_components=components,
+        q_convention=q.optical_convention, f_A=f, fraction_basis=separate_fraction,
+    )
+
+
 def runtime_material_views(runtime, morphology, cp):
     runtime_contract = morphology._runtime_compute_contract
     staging_reports = []
     runtime_materials = []
     use_host_reusables = runtime._uses_host_reusable_precompute(morphology)
     for material_id, material in morphology.materials.items():
+        if material.Q is not None:
+            runtime_materials.append(_stage_q(runtime, morphology, material_id, material, staging_reports))
+            continue
         is_full_isotropic = morphology._material_is_explicit_isotropic(material) or (
             runtime._material_is_runtime_zero_field(morphology, material, cp)
         )

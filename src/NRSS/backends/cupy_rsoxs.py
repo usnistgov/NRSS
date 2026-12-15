@@ -994,7 +994,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
 
     def _validate_supported_config(self, morphology) -> None:
         if morphology.MorphologyType != 0:
-            raise NotImplementedError("cupy-rsoxs currently supports Euler morphology only.")
+            raise NotImplementedError("cupy-rsoxs requires MorphologyType=0 for Euler and Q materials.")
         if morphology.CaseType != 0:
             raise NotImplementedError("cupy-rsoxs currently supports CaseType=0 only.")
         if morphology.ReferenceFrame != 1:

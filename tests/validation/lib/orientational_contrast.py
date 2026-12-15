@@ -142,8 +142,9 @@ def predict_uniaxial_material_response(
     and for a uniaxial tensor the first Euler angle is unused, so the SciPy
     call is ``Rotation.from_euler("zyz", [0, theta, psi])``.
 
-    ``S`` is treated as the aligned fraction. The remaining ``(1-S)`` part is
-    mixed with the isotropic average index ``(n_para + 2 * n_perp) / 3``.
+    ``S`` weights the aligned susceptibility. The remainder contributes
+    the isotropic susceptibility formed from ``(n_para + 2 * n_perp) / 3``.
+    The averaged index is retained as a diagnostic.
 
     For consistency with current NRSS terminology, the projector
     ``I - k_hat k_hat.T`` is called the "far field" projection here. It removes
@@ -189,9 +190,11 @@ def predict_uniaxial_material_response(
     effective_scalar_beta = float(np.imag(effective_scalar_index))
 
     identity = np.eye(3, dtype=np.complex128)
-    induced_polarization = (
-        refractive_index_effective @ refractive_index_effective - identity
-    ) @ incident_polarization
+    susceptibility = (
+        state.S * (refractive_index_rotated @ refractive_index_rotated - identity)
+        + (1.0 - state.S) * (isotropic_index**2 - 1) * identity
+    )
+    induced_polarization = susceptibility @ incident_polarization
 
     # In the far field, the measured field must be transverse to the scattered
     # propagation direction. This projector is the measurement-geometry step.

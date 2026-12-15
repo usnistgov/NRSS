@@ -20,10 +20,12 @@ except ImportError:
 
 from .backends import available_backends, format_backend_availability, get_backend_info, known_backends
 from .material_contracts import SFieldMode
+from .qfield import QField
 
 __all__ = [
     "__version__",
     "SFieldMode",
+    "QField",
     "available_backends",
     "format_backend_availability",
     "get_backend_info",

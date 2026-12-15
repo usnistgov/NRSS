@@ -278,19 +278,42 @@ def _windowed_basis_kernels(cp):
     return _WINDOWED_BASIS_KERNELS
 
 
+def _q_optical_scalars(material, energy):
+    d_par, b_par, d_per, b_per = material.opt_constants[energy]
+    ne, no = complex(1 - d_par, b_par), complex(1 - d_per, b_per)
+    mean = (ne + 2 * no) / 3
+    offset = (2 / 9) * (ne - no)**2
+    anisotropic = (2 / 3) * (ne - no) * (ne + no)
+    diagonal = (mean - 1) * (mean + 1)
+    if material.q_convention == "ensemble":
+        return diagonal + offset, 0, anisotropic
+    if not material.fraction_basis:
+        return diagonal + material.f_A * offset, 0, anisotropic
+    return diagonal, offset, anisotropic
+
+
+def _basis_row_count(material, components):
+    if material.q_components is not None:
+        return 1 + material.fraction_basis + len(components)
+    return 1 if material.is_full_isotropic else 2 + len(components)
+
+
 def _basis_coefficients(runtime, materials, energies, components):
     diagonal_rows = [row for row, component in enumerate(components) if component in (0, 3)]
-    counts = [1 if material.is_full_isotropic else 2 + len(components) for material in materials]
+    counts = [_basis_row_count(material, components) for material in materials]
     coefficients = np.zeros((len(energies), len(components), sum(counts)), dtype=np.complex64)
     start = 0
     for material, count in zip(materials, counts):
-        optical = np.asarray([runtime._material_optical_scalars(material, energy) for energy in energies])
-        diagonal = optical[:, :2, None]
-        coefficients[:, diagonal_rows, start] = diagonal[:, 0]
+        is_q = material.q_components is not None
+        optics = _q_optical_scalars if is_q else runtime._material_optical_scalars
+        optical = np.asarray([optics(material, energy) for energy in energies])
+        coefficients[:, diagonal_rows, start] = optical[:, 0, None]
         if count > 1:
-            coefficients[:, diagonal_rows, start + 1] = diagonal[:, 1]
+            has_fraction = material.fraction_basis if is_q else True
+            if has_fraction:
+                coefficients[:, diagonal_rows, start + 1] = optical[:, 1, None]
             rows = np.arange(len(components))
-            coefficients[:, rows, start + 2 + rows] = optical[:, 2, None]
+            coefficients[:, rows, start + 1 + has_fraction + rows] = optical[:, 2, None]
         start += count
     return coefficients, counts
 
@@ -314,7 +337,11 @@ def _nonzero_basis_rows(runtime, cp, materials, counts, coefficients):
         checks.append(cp.all((vfrac >= 0) & (vfrac <= 1)))
         if not omitted[1:].any():
             continue
-        if runtime._has_precomputed_runtime_reusables(material):
+        if material.q_components is not None:
+            checks.extend(cp.all(cp.isfinite(arr)) for arr in material.q_components.values())
+            if material.fraction_basis:
+                checks.append(cp.all((material.f_A >= 0) & (material.f_A <= 1)))
+        elif runtime._has_precomputed_runtime_reusables(material):
             phi = material.phi_a
             checks.append(cp.all((phi >= 0) & (phi <= 1)))
             if omitted[2:].any():
@@ -450,12 +477,25 @@ def build_energy_basis(
             buffer[...] = field
         capture(row)
 
+    def capture_weighted(row, vfrac, field):
+        if row >= 0:
+            cp.multiply(vfrac, field, out=buffer)
+            if fused_window:
+                window_scalar(buffer, *window, buffer)
+            capture(row)
+
     start = 0
     for material, count in zip(materials, counts):
         rows = destinations[start:start + count]
         start += count
         if rows[0] >= 0:
             capture_scalar(rows[0], material.Vfrac, fill_box=material.materialID == fill_material)
+        if material.q_components is not None:
+            if material.fraction_basis:
+                capture_weighted(rows[1], material.Vfrac, material.f_A)
+            for component, row in zip(components, rows[1 + material.fraction_basis:]):
+                capture_weighted(row, material.Vfrac, material.q_components[component])
+            continue
         if material.is_full_isotropic:
             continue
         aligned = rows[1]

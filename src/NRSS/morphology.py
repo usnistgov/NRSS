@@ -3,6 +3,7 @@ import h5py
 import warnings
 from .checkH5 import check_NumMat
 from .material_contracts import SFieldMode, is_isotropic_s_field_mode
+from .qfield import QField
 from .reader import read_material, read_config
 from .writer import write_opts, write_hdf5
 from .visualizer import morphology_visualizer
@@ -518,9 +519,17 @@ class Morphology:
             self._normalize_material_contract(material)
 
     def _material_contract_field_names(self, material, *, include_effective_euler=False):
+        if material.Q is not None:
+            return ("Vfrac",)
         if self._material_is_explicit_isotropic(material) and not include_effective_euler:
             return ("Vfrac",)
         return ("Vfrac", "S", "theta", "psi")
+
+    def _material_array_fields(self, material):
+        fields = {name: getattr(material, name) for name in self._material_contract_field_names(material)}
+        if material.Q is not None:
+            fields.update(material.Q.named_arrays())
+        return fields
 
     def _material_effective_field(self, material, field_name):
         if field_name == "Vfrac":
@@ -637,6 +646,35 @@ class Morphology:
         # remain bound to the same material.
         self._reset_result_state()
         material.S = field
+        self.refresh_backend_assessment()
+
+    def update_Q(self, material_id, values):
+        """Replace a Q field transactionally, preserving retained results."""
+        material = self.materials[material_id]
+        if material.Q is None or not isinstance(values, QField):
+            raise ValueError("Updating Q requires a Q material and a QField.")
+        if values.shape != tuple(self.NumZYX or ()):
+            raise ValueError(f"Q must have morphology ZYX shape {self.NumZYX}.")
+        values.validate()
+        fields = values.named_arrays()
+        plans = {
+            name: self._assess_material_array(arr, name, material_id) for name, arr in fields.items()
+        }
+        unsupported = [plan for plan in plans.values() if not plan.supported]
+        if unsupported:
+            raise TypeError(self._format_backend_input_error(unsupported, strict=False))
+        required = [plan for plan in plans.values() if self._plan_requires_coercion(plan)]
+        if required and self._effective_input_policy() == "strict":
+            raise TypeError(self._format_backend_input_error(required, strict=True))
+        updates = {}
+        for name, arr in fields.items():
+            field = coerce_array_for_backend(arr, plans[name])
+            updates[name] = field.copy() if field is arr and self.ownership_policy == "copy" else field
+        if any(updates[name] is not arr for name, arr in fields.items()):
+            values = values.with_arrays(updates)
+
+        self.invalidate_runtime()
+        material.Q = values
         self.refresh_backend_assessment()
 
     @property
@@ -839,27 +877,20 @@ class Morphology:
             self._backend_options,
         )
 
+    def _assess_material_array(self, value, field_name, material_id):
+        return assess_array_for_backend(
+            value, backend_name=self._backend, field_name=field_name,
+            material_id=material_id, backend_options=self._backend_options,
+            resident_mode=self._resident_mode, contract=self._backend_array_contract,
+        )
+
     def _collect_backend_assessment(self):
         self._normalize_material_contracts()
-        contract = self._backend_array_contract
-        backend_name = self._backend
-        resident_mode = self._resident_mode
-        backend_options = self._backend_options
-        reports = []
-        for material_id, mat in self.materials.items():
-            for field_name in self._material_contract_field_names(mat):
-                reports.append(
-                    assess_array_for_backend(
-                        getattr(mat, field_name),
-                        backend_name=backend_name,
-                        field_name=field_name,
-                        material_id=material_id,
-                        backend_options=backend_options,
-                        resident_mode=resident_mode,
-                        contract=contract,
-                    )
-                )
-        return reports
+        return [
+            self._assess_material_array(arr, field_name, material_id)
+            for material_id, mat in self.materials.items()
+            for field_name, arr in self._material_array_fields(mat).items()
+        ]
 
     @staticmethod
     def _plan_requires_coercion(plan):
@@ -936,27 +967,27 @@ class Morphology:
                 self.input_compatibility_report = reports
                 return self.input_compatibility_report
 
-        contract = self._backend_array_contract
-        backend_name = self._backend
-        resident_mode = self._resident_mode
-        backend_options = self._backend_options
-        normalized_reports = []
+        # Prepare conversions before mutating bound materials.
+        originals = {material_id: self._material_array_fields(mat) for material_id, mat in self.materials.items()}
+        normalized = {material_id: {} for material_id in self.materials}
+        for plan in reports:
+            arr = originals[plan.material_id][plan.field_name]
+            if arr is not None:
+                normalized[plan.material_id][plan.field_name] = coerce_array_for_backend(arr, plan)
+        q_replacements = {}
         for material_id, mat in self.materials.items():
-            for field_name in self._material_contract_field_names(mat):
-                plan = assess_array_for_backend(
-                    getattr(mat, field_name),
-                    backend_name=backend_name,
-                    field_name=field_name,
-                    material_id=material_id,
-                    backend_options=backend_options,
-                    resident_mode=resident_mode,
-                    contract=contract,
-                )
-                normalized_reports.append(plan)
-                if getattr(mat, field_name) is not None:
-                    setattr(mat, field_name, coerce_array_for_backend(getattr(mat, field_name), plan))
+            if mat.Q is not None:
+                arrays = {name: normalized[material_id].pop(name) for name in mat.Q.named_arrays()}
+                if any(arrays[name] is not arr for name, arr in mat.Q.named_arrays().items()):
+                    q_replacements[material_id] = mat.Q.with_arrays(arrays)
+        for material_id, fields in normalized.items():
+            mat = self.materials[material_id]
+            for name, arr in fields.items():
+                setattr(mat, name, arr)
+            if material_id in q_replacements:
+                mat.Q = q_replacements[material_id]
 
-        setattr(self, report_attr, normalized_reports)
+        setattr(self, report_attr, reports)
         self.input_compatibility_report = self._collect_backend_assessment()
         return self.input_compatibility_report
 
@@ -1194,6 +1225,11 @@ class Morphology:
                     if not to_python_bool(xp.all((validation_arr >= 0) & (validation_arr <= 1))):
                         raise AssertionError(f'Material {i} {name} value(s) does not lie between 0 and 1')
 
+            if mat.Q is not None:
+                if mat.Q.shape != material_shape:
+                    raise ValueError(f"Material {i} Q shape must match its Vfrac shape {material_shape}.")
+                mat.Q.validate()
+
             if reference_shape is None:
                 reference_shape = material_shape
             elif material_shape != reference_shape:
@@ -1330,6 +1366,7 @@ class Material(OpticalConstants):
 
     _guarded_attributes = {
         "Vfrac",
+        "Q",
         "S",
         "theta",
         "psi",
@@ -1340,7 +1377,7 @@ class Material(OpticalConstants):
     }
 
     def __init__(self, materialID=1, Vfrac=None, S=None, theta=None, psi=None,
-                 NumZYX=None, energies=None, opt_constants=None, name=None):
+                 NumZYX=None, energies=None, opt_constants=None, name=None, *, Q=None):
         """
         Create a material field bundle and optional optical-constant mapping.
 
@@ -1368,6 +1405,10 @@ class Material(OpticalConstants):
         name : str or None, default None
             Optional material name. ``name="vacuum"`` is treated as an explicit
             isotropic convenience contract.
+
+        Q : QField or None, default None
+            Packed orientation tensor. Supply Q in place of S, theta and psi.
+            Q and a named vacuum are mutually exclusive.
 
         Notes
         -----
@@ -1413,6 +1454,7 @@ class Material(OpticalConstants):
         if (energies is None) & (opt_constants is not None):
             self.energies = list(opt_constants.keys())
 
+        self.Q = Q
         self._normalize_named_vacuum_contract()
         super().__init__(self.energies, self.opt_constants, name=name)
 
@@ -1459,6 +1501,21 @@ class Material(OpticalConstants):
         owner = self.__dict__.get("_owner_morphology")
         if owner is not None and key in self._guarded_attributes:
             owner._assert_mutation_allowed(f"Material.{key}")
+        if key == "Q" and value is not None:
+            if not isinstance(value, QField):
+                raise TypeError("Material Q must be a QField.")
+            if any(getattr(self, field) is not None for field in ("S", "theta", "psi")) or self.name == "vacuum":
+                raise ValueError("Q, Euler fields and explicit isotropic contracts are mutually exclusive.")
+            for shape in (self.NumZYX, getattr(self.Vfrac, "shape", None)):
+                if shape is not None and tuple(shape) != value.shape:
+                    raise ValueError("Q and Vfrac must have the same ZYX shape.")
+        elif getattr(self, "Q", None) is not None:
+            if (key in {"S", "theta", "psi"} and value is not None) or (key == "name" and value == "vacuum"):
+                raise ValueError("Q, Euler fields and explicit isotropic contracts are mutually exclusive.")
+            if key in {"Vfrac", "NumZYX"}:
+                shape = getattr(value, "shape", None) if key == "Vfrac" else value
+                if shape is not None and tuple(shape) != self.Q.shape:
+                    raise ValueError("Q and Vfrac must have the same ZYX shape.")
         super().__setattr__(key, value)
         if key in {"name", "S", "theta", "psi"}:
             self._normalize_named_vacuum_contract()
@@ -1485,7 +1542,8 @@ class Material(OpticalConstants):
                         NumZYX=self.NumZYX,
                         energies=self.energies,
                         opt_constants=self.opt_constants,
-                        name=self.name)
+                        name=self.name,
+                        Q=self._copy_field(self.Q))
 
     def copy(self):
         return copy.copy(self)
