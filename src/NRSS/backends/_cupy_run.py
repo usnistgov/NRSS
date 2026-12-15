@@ -11,6 +11,8 @@ from .._beam import use_ray_geometry
 
 
 XYZ_ENERGY_TILE_KEY = "_private_xyz_energy_tile"
+# TD23a experiment only. Allow the regression suite to force the original scheduler.
+_TD23_FORCE_COMPACT_TILES = False
 
 
 def _reclaim_workspace(cp):
@@ -135,8 +137,11 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         projection_demand = ProjectionDemand.plan(
             runtime, morphology, cp, logical_shape[1:], detector_window, reduction_plan,
         )
-    direct = reduced_result
-    if direct:
+    # Keep calibrated and explicit ray reductions on their qualified TD23 path.
+    # For ordinary compact reductions, reuse the fused projection and reduce
+    # each energy before it enters the result buffers.
+    direct = reduced_result and (ray_plan is not None or _TD23_FORCE_COMPACT_TILES)
+    if reduced_result:
         from . import _cupy_direct_reduction
 
         direct_angles = None
@@ -273,7 +278,10 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             window = None
         default_tile = xyz_plan.energy_tile if xyz_plan is not None and not direct else None
         tile_request = morphology._backend_runtime_state.get(XYZ_ENERGY_TILE_KEY, default_tile)
-        materialized_reduction = None
+        materialized_reduction = (
+            replace(reduction_plan, projection_demand=projection_demand)
+            if reduced_result and not direct else None
+        )
         if ray_plan is None and energy_basis is not None and tile_request is not None:
             from ._cupy_energy_tiles import make_xyz_energy_projector
 
