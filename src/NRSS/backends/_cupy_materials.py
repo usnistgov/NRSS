@@ -121,11 +121,19 @@ def _stage_q(runtime, morphology, material_id, material, staging_reports):
     # The compact solver uses xx, xy, xz, yy, yz.
     names = ("qxx", "qxy", "qxz", "qyy", "qyz")
     fields = q.named_arrays()
-    components = {
-        index: stage(fields[names[index]], names[index])
-        for index in runtime._angle_family_plan(morphology).required_nt_components
-    }
-    f = q.f_A if q.optical_convention == "population" else None
+    # All Q tensor rows and the population correction vanish when the
+    # indices match throughout this scan. Keep only the scalar spatial row.
+    birefringent = any(
+        (d_par, b_par) != (d_per, b_per)
+        for d_par, b_par, d_per, b_per in (material.opt_constants[e] for e in morphology.Energies)
+    )
+    components = {}
+    if birefringent:
+        components = {
+            index: stage(fields[names[index]], names[index])
+            for index in runtime._angle_family_plan(morphology).required_nt_components
+        }
+    f = q.f_A if birefringent and q.optical_convention == "population" else None
     if "f_A" in fields and f is not None:
         f = stage(f, "f_A")
     # A spatial f needs a transform. A scalar f only needs a separate row

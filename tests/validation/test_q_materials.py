@@ -219,3 +219,74 @@ def test_q_compact_complex_amplitudes(nrss_path, monkeypatch, mode):
     changed = morph.run(stdout=False, return_xarray=False).to_backend_array()
     assert np.nanmax(np.abs(changed - before)) > 0.05 * np.nanmax(before)
     np.testing.assert_array_equal(result, before)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("windowed", [False, True])
+def test_q_virtual_fill_scalar_fraction(nrss_path, windowed):
+    from tests.validation.lib.virtual_z_padding import xy_hann_reference
+
+    shape = (5, 11, 13)
+    target = (7, 15, 17)
+    phi = np.full(shape, 0.7, np.float32)
+    f = 0.4
+    qxx = np.sin(np.arange(phi.size).reshape(shape) / 41).astype("f4") * f * 0.4
+    zeros = np.zeros_like(phi)
+    opt = {284.8: [0.011, 0.009, 0.004, 0.008]}
+
+    def run(fields, fraction, q, options):
+        morph = Morphology(
+            2, {1: Material(1, fraction, Q=QField.from_tensor(*fields, f_A=q, optical_convention="population"),
+                            opt_constants=opt),
+                2: Material(2, 1-fraction, name="vacuum", energies=list(opt))},
+            PhysSize=2, backend=nrss_path.backend, backend_options=options,
+        )
+        if windowed and options:
+            morph.WindowingType = 1
+        elif windowed:
+            xy_hann_reference(morph)
+        morph.EAngleRotation = [0, 22, 44]
+        return morph.run(stdout=False, validate=True)
+
+    fields = (qxx, -qxx, zeros, zeros, zeros)
+    virtual = run(fields, phi, f, {"virtual_3d_pad_to": target, "virtual_pad_material": 1})
+    pad = tuple(((after-before)//2, (after-before+1)//2) for before, after in zip(shape, target))
+    explicit = run(tuple(np.pad(x, pad) for x in fields), np.pad(phi, pad, constant_values=1),
+                   np.pad(np.full(shape, f, np.float32), pad), {})
+    np.testing.assert_array_equal(virtual.qx, explicit.qx)
+    np.testing.assert_array_equal(virtual.qy, explicit.qy)
+    np.testing.assert_array_equal(np.isfinite(virtual), np.isfinite(explicit))
+    actual = virtual.values[np.isfinite(virtual.values)]
+    expected = explicit.values[np.isfinite(explicit.values)]
+    assert np.linalg.norm(actual - expected) < 2e-5 * np.linalg.norm(expected)
+    assert np.max(abs(actual - expected)) < 2e-5 * np.max(abs(expected))
+
+
+@pytest.mark.gpu
+def test_q_optical_edit_activates_pruned_rows(nrss_path):
+    shape = (4, 10, 12)
+    coords = np.indices(shape, dtype=np.float32)
+    phi = coords[2] / shape[2]
+    zero = np.zeros_like(phi)
+    q = QField.from_tensor(zero + 0.4, zero - 0.2, zero, zero, zero,
+                           f_A=zero + 0.4, optical_convention="population")
+    e = 284.8
+    oc = {e: [0.02, 0.01, 0.02, 0.01]}
+    morph = Morphology(
+        2, {1: Material(1, phi, Q=q, opt_constants=oc), 2: Material(2, 1-phi, name="vacuum", energies=[e])},
+        PhysSize=2.0, backend=nrss_path.backend,
+    )
+    morph.EAngleRotation = [0, 15, 45]
+    morph._set_private_backend_timing_segments(("energy",))
+    first = morph.run(stdout=False, validate=True)
+    assert morph.backend_timings["execution"]["fft_count"] == 2
+    assert [p.field_name for p in morph.last_runtime_staging_report] == ["Vfrac", "Vfrac"]
+
+    morph.invalidate_runtime()
+    morph.materials[1].opt_constants = {e: [0.014, 0.012, 0.02, 0.01]}
+    second = morph.run(stdout=False, validate=True)
+    assert morph.backend_timings["execution"]["fft_count"] == 8
+    assert np.nanmax(abs(second.values-first.values)) > 0.1 * np.nanmax(first.values)
+    morph.invalidate_runtime()
+    morph.materials[1].opt_constants = oc
+    np.testing.assert_array_equal(morph.run(stdout=False).values, first.values)

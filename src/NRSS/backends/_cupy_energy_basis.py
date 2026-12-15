@@ -288,13 +288,13 @@ def _q_optical_scalars(material, energy):
     if material.q_convention == "ensemble":
         return diagonal + offset, 0, anisotropic
     if not material.fraction_basis:
-        return diagonal + material.f_A * offset, 0, anisotropic
+        return diagonal + (material.f_A or 0) * offset, 0, anisotropic
     return diagonal, offset, anisotropic
 
 
 def _basis_row_count(material, components):
     if material.q_components is not None:
-        return 1 + material.fraction_basis + len(components)
+        return 1 + material.fraction_basis + len(material.q_components)
     return 1 if material.is_full_isotropic else 2 + len(components)
 
 
@@ -493,8 +493,8 @@ def build_energy_basis(
         if material.q_components is not None:
             if material.fraction_basis:
                 capture_weighted(rows[1], material.Vfrac, material.f_A)
-            for component, row in zip(components, rows[1 + material.fraction_basis:]):
-                capture_weighted(row, material.Vfrac, material.q_components[component])
+            for field, row in zip(material.q_components.values(), rows[1 + material.fraction_basis:]):
+                capture_weighted(row, material.Vfrac, field)
             continue
         if material.is_full_isotropic:
             continue

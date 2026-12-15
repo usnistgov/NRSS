@@ -52,6 +52,7 @@ class QField:
     units = "dimensionless"
 
     def __post_init__(self):
+        object.__setattr__(self, "components", tuple(self.components))
         self.validate()
 
     @property
