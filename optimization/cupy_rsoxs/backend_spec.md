@@ -958,9 +958,17 @@ shared detector-corrected q grid for multi-energy 3D and calibrated output:
    descriptive `q_axis_note`. The pre-interpolation axes remain available as
    the energy-dependent `q_abs` coordinate.
 
-Reduced layouts evaluate the detector's bilinear polar stencils from bounded
-detector tiles. For finite field-angle sweeps, each sampled detector pixel
-uses the ordinary rotated intensity and mask rule before polar interpolation.
+Ordinary compact reduced layouts project each energy onto its required detector
+region once and evaluate the bilinear polar stencils on the GPU. Host results
+batch the polar integration at the configured chunk size and transfer the
+requested reduced layout. Calibrated ray reductions sample bounded detector
+tiles. For internal capacity comparisons, a morphology's
+`_backend_runtime_state[COMPACT_REDUCTION_TILES_KEY]` selects bounded sampling
+for ordinary compact reductions when set to `True`. The energy-basis
+allocation retry continues to split energy batches independently.
+
+For finite field-angle sweeps, each sampled detector pixel uses the ordinary
+rotated intensity and mask rule before polar interpolation.
 The common-q remap precedes the finite-weight chi means. `i_only` and the I
 channel of `i_a` use all chi samples. The A channel uses the independently
 normalized sectors and returns NaN when their sum is zero or undefined.

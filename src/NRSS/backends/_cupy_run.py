@@ -11,8 +11,7 @@ from .._beam import use_ray_geometry
 
 
 XYZ_ENERGY_TILE_KEY = "_private_xyz_energy_tile"
-# TD23a experiment only. Allow the regression suite to force the original scheduler.
-_TD23_FORCE_COMPACT_TILES = False
+COMPACT_REDUCTION_TILES_KEY = "_private_compact_reduction_tiles"
 
 
 def _reclaim_workspace(cp):
@@ -139,10 +138,12 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         projection_demand = ProjectionDemand.plan(
             runtime, morphology, cp, logical_shape[1:], detector_window, reduction_plan,
         )
-    # Keep calibrated and explicit ray reductions on their qualified TD23 path.
-    # For ordinary compact reductions, reuse the fused projection and reduce
-    # each energy before it enters the result buffers.
-    direct = reduced_result and (ray_plan is not None or _TD23_FORCE_COMPACT_TILES)
+    # Calibrated rays use bounded sampling. Ordinary reductions use one
+    # fused projection per energy, with an instance-local override for
+    # allocator-limited diagnostics.
+    direct = reduced_result and (
+        ray_plan is not None or morphology._backend_runtime_state.get(COMPACT_REDUCTION_TILES_KEY, False)
+    )
     if direct:
         from . import _cupy_direct_reduction
 
