@@ -296,3 +296,40 @@ def test_3d_powder_reuse_at_public_result_boundary(interpolation):
         np.testing.assert_allclose(candidate.I, ref.I, rtol=5e-6)
         np.testing.assert_allclose(candidate.A, ref.A, atol=5e-7)
     assert '"reused_grams":3' in candidate.attrs["ray_geometry"]
+
+
+@pytest.mark.physics_validation
+@pytest.mark.gpu
+def test_3d_automatic_reuse_handles_complementary_materials_near_match(monkeypatch):
+    import json
+
+    from NRSS.backends._cupy_powder_shell import SHELL_METHOD_KEY, ShellPowderPlan
+
+    rng = np.random.default_rng(97230)
+    phi = (rng.integers(1, 127, size=(13, 17, 19))/128).astype(np.float32)
+    energies = [280., 285., 292.]
+    left = {e: [.002, .003]*2 for e in energies}
+    right = {e: [.002 + gap/2, .003]*2 for e, gap in zip(energies, (1e-3, 1e-8, 0.))}
+    materials = {
+        1: Material(1, phi, SFieldMode.ISOTROPIC, energies=energies, opt_constants=left),
+        2: Material(2, 1-phi, SFieldMode.ISOTROPIC, energies=energies, opt_constants=right),
+    }
+    model = Morphology(2, materials, PhysSize=1.8, config={"Energies": energies},
+                       backend_options=dict(powder="3d", interpolation="linear_amplitude",
+                                            result_layout="i_a", q_max=.8, powder_sphere_order=8))
+    actual = model.run(stdout=False, stderr=False)
+    counts = json.loads(actual.attrs["ray_geometry"])["powder_3d_method_counts"]
+    assert counts == {"reused_grams": 1, "analytic_weak_channel": 2}
+
+    direct = ShellPowderPlan._direct_shells
+
+    def precise(self, cp, basis, index, k, powers, **kwargs):
+        return direct(self, cp, basis, index, k, powers, precise=True)
+
+    monkeypatch.setattr(ShellPowderPlan, "_direct_shells", precise)
+    model._backend_runtime_state[SHELL_METHOD_KEY] = "analytic"
+    reference = model.run(stdout=False, stderr=False)
+    np.testing.assert_array_equal(actual.q, reference.q)
+    np.testing.assert_array_equal(np.isfinite(actual.I), np.isfinite(reference.I))
+    np.testing.assert_allclose(actual.I, reference.I, rtol=5e-5, atol=1e-34)
+    np.testing.assert_allclose(actual.A, reference.A, atol=1e-4)

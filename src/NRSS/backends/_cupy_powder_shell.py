@@ -7,7 +7,7 @@ import weakref
 import numpy as np
 
 from .._detector_geometry import HC_EV_NM
-from ._cupy_powder_gram import analytic_powers, contract_grams, optical_factors, optical_grams
+from ._cupy_powder_gram import analytic_powers, contract_grams, gram_entry_bound, optical_factors, optical_grams
 from ._cupy_rays import _indices
 from ._cupy_energy_basis import _TENSOR_AXES
 
@@ -217,12 +217,15 @@ class ShellPowderPlan:
             if rank and (self.method == "reuse" or (rank <= 6 and energies >= 3)):
                 grams, support = self._assemble_grams(cp, basis, mapping)
                 self.gram_bytes = max(self.gram_bytes, grams.nbytes)
-                self._reuse = cp.asarray(factors, dtype=cp.complex128), grams, support
+                bound = gram_entry_bound(grams, cp)
+                coefficient_scale = cp.asarray(np.abs(factors.astype(np.complex128)).max(axis=1)**2)
+                self._reuse = cp.asarray(factors, dtype=cp.complex128), grams, support, bound, coefficient_scale
         if self._reuse is None:
             return None, "analytic"
-        factors, grams, covered = self._reuse
+        factors, grams, covered, bound, coefficient_scale = self._reuse
         x = cp.minimum((self.radii / (2*k))**2, 1)
-        powers, unstable = contract_grams(grams, factors[index], x, cp)
+        powers, unstable = contract_grams(grams, factors[index], x, cp,
+                                          precontraction_scale=bound*coefficient_scale[index])
         if bool(cp.any(unstable & covered & (self.radii <= 2*k))):
             return self._direct_shells(cp, basis, index, k, analytic_powers, precise=True), "analytic_weak_channel"
         return self._scaled(cp, powers, covered, k), "reused_grams"

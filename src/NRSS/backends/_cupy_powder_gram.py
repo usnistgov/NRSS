@@ -37,13 +37,20 @@ def optical_grams(components, weights, xp):
     return xp.stack((u2 + v + c, c - v, product(l) - u2 - c, product(l + u) + c))
 
 
-def contract_grams(grams, coefficients, x, xp):
+def gram_entry_bound(grams, xp):
+    """Sum the pre-contraction entry magnitudes on each shell."""
+    return xp.abs(grams).sum(axis=(0, 2, 3))
+
+
+def contract_grams(grams, coefficients, x, xp, *, precontraction_scale=None):
     g = xp.einsum("a,jqab,b->jq", coefficients.conj(), grams, coefficients).real
     g0, g1, g2, g3 = g
     s = g0 + x*g1
     p = s + (1-x)*(g2 - x*g3)
-    # Comparison with the pre-cancellation scale also catches a small but
-    # positive channel lost to cancellation in the expanded expression.
-    scale = xp.abs(g0) + xp.abs(x*g1) + (1-x)*(xp.abs(g2) + x*xp.abs(g3))
-    unstable = (p < 0) | (s < 0) | ((scale > 0) & (xp.minimum(p, s) < 1e-10 * scale))
+    # Bound all terms before optical mixing. Using the four contracted
+    # scalars as the scale hides cancellation between optical columns.
+    if precontraction_scale is None:
+        precontraction_scale = gram_entry_bound(grams, xp) * xp.abs(coefficients).max()**2
+    weak = (precontraction_scale > 0) & (xp.minimum(p, s) < 1e-10 * precontraction_scale)
+    unstable = (p < 0) | (s < 0) | weak
     return xp.stack((p, s)), unstable
