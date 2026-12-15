@@ -4,8 +4,13 @@ import datetime
 import warnings
 import pathlib
 
+from ._morphology_hdf5 import to_host, write_extensions
 
-def write_hdf5(material_list, PhysSize, fname, MorphologyType=0, ordering='ZYX', author='NIST'):
+
+def write_hdf5(
+    material_list, PhysSize, fname, MorphologyType=0, ordering='ZYX', author='NIST', *,
+    q_materials=None, metadata=None, optics=None,
+):
     '''
     Writes Euler or Vector Morphology format into CyRSoXS-compatible HDF5 file and returns the hdf5 filename
 
@@ -33,23 +38,25 @@ def write_hdf5(material_list, PhysSize, fname, MorphologyType=0, ordering='ZYX',
             Name of hdf5 file written
     '''
 
+    if q_materials is not None:
+        expected = {i for i, mat in enumerate(material_list, 1) if mat is None}
+        if MorphologyType != 0 or ordering != "ZYX" or set(q_materials) != expected:
+            raise ValueError("Each Q material must occupy one ZYX Euler-list slot reserved with None.")
+
     print(f'--> Marking {fname}')
     with h5py.File(fname, 'w') as f:
         num_mat = len(material_list)
         if MorphologyType == 0:
-            i = 1
-            for material in material_list:
-                f.create_dataset(f"Euler_Angles/Mat_{i}_Vfrac", data=material[0], compression="gzip", compression_opts=9)
-                f.create_dataset(f"Euler_Angles/Mat_{i}_S", data=material[1], compression="gzip", compression_opts=9)
-                f.create_dataset(f"Euler_Angles/Mat_{i}_Theta", data=material[2], compression="gzip", compression_opts=9)
-                f.create_dataset(f"Euler_Angles/Mat_{i}_Psi", data=material[3], compression="gzip", compression_opts=9)
-                for j in range(3):
-                    f[f"Euler_Angles/Mat_{i}_Vfrac"].dims[j].label = ordering[j]
-                    f[f"Euler_Angles/Mat_{i}_S"].dims[j].label = ordering[j]
-                    f[f"Euler_Angles/Mat_{i}_Theta"].dims[j].label = ordering[j]
-                    f[f"Euler_Angles/Mat_{i}_Psi"].dims[j].label = ordering[j]
-                i += 1
-        
+            for i, material in enumerate(material_list, 1):
+                if material is None and q_materials is not None:
+                    continue
+                for name, field in zip(("Vfrac", "S", "Theta", "Psi"), material, strict=True):
+                    ds = f.create_dataset(
+                        f"Euler_Angles/Mat_{i}_{name}", data=to_host(field), compression="gzip", compression_opts=9,
+                    )
+                    for axis, label in enumerate(ordering):
+                        ds.dims[axis].label = label
+
         elif MorphologyType == 1:
             i = 1
             for material in material_list:
@@ -68,6 +75,8 @@ def write_hdf5(material_list, PhysSize, fname, MorphologyType=0, ordering='ZYX',
         f.create_dataset('Morphology_Parameters/morphology_creator', data=author)
         f.create_dataset('Morphology_Parameters/PhysSize', data=PhysSize)
         f.create_dataset('Morphology_Parameters/NumMaterial', data=num_mat)
+        if q_materials or metadata is not None or optics:
+            write_extensions(f, q_materials, metadata, optics)
 
     return fname
 

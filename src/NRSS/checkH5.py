@@ -8,8 +8,10 @@ import h5py
 import datetime
 import warnings
 
+from ._morphology_hdf5 import Q_GROUP
 
-def check_NumMat(f, morphology_type):
+
+def check_NumMat(f, morphology_type, *, allow_q=False):
     """
     Checks and validates the number of materials in the HDF5 file
 
@@ -29,6 +31,15 @@ def check_NumMat(f, morphology_type):
     """
     morphology_num = f['Morphology_Parameters/NumMaterial'][()]
 
+    if morphology_type == 0 and Q_GROUP in f:
+        if not allow_q:
+            raise ValueError("This file contains Q materials. Use Morphology.load_morph_hdf5 for lossless access.")
+        ids = {f"Mat_{i}" for i in range(1, int(morphology_num) + 1)}
+        q_ids = set(f[Q_GROUP])
+        euler_ids = {name.removesuffix("_Vfrac") for name in f.get("Euler_Angles", {}) if name.endswith("_Vfrac")}
+        if q_ids & euler_ids or q_ids | euler_ids != ids:
+            raise ValueError("Expected exactly one representation for every HDF5 material ID.")
+        return int(morphology_num)
     if morphology_type == 0:
         num_mat = 0
         while f'Euler_Angles/Mat_{num_mat + 1}_Vfrac' in f.keys():

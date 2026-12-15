@@ -1,6 +1,11 @@
 import h5py
 # import pathlib
 import warnings
+from . import __version__
+from ._morphology_hdf5 import (
+    Q_GROUP, SCHEMA_VERSION, json_record, optical_table, optical_table_id,
+    read_metadata, read_optics, read_q,
+)
 from .checkH5 import check_NumMat
 from .material_contracts import SFieldMode, is_isotropic_s_field_mode
 from .qfield import QField
@@ -1052,37 +1057,48 @@ class Morphology:
         output_policy='numpy',
         ownership_policy=None,
     ):
+        """Read an Euler, Q or mixed file. Optional NRSS metadata restores run settings."""
         with h5py.File(hdf5_file, 'r') as f:
-            if 'Euler_Angles' not in f.keys():
-                raise KeyError('Only the Euler Angle convention is currently supported')
-            # get number of materials in HDF5
-            numMat = check_NumMat(f, morphology_type=0)
-            PhysSize = f['Morphology_Parameters/PhysSize'][()]
-            materials = dict()
+            if "Euler_Angles" not in f and Q_GROUP not in f:
+                raise KeyError("Expected an Euler_Angles or NRSS_Q HDF5 morphology.")
+            num_mat = check_NumMat(f, morphology_type=0, allow_q=True)
+            phys_size = f["Morphology_Parameters/PhysSize"][()]
+            metadata = read_metadata(f)
+            materials = {}
 
-            for i in range(numMat):
-                materialID = i + 1
-                # Load arrays directly without type conversion
-                materials[materialID] = Material(
-                    materialID=materialID,
-                    Vfrac=f[f'Euler_Angles/Mat_{i+1}_Vfrac'][()],
-                    S=f[f'Euler_Angles/Mat_{i+1}_S'][()],
-                    theta=f[f'Euler_Angles/Mat_{i+1}_Theta'][()],
-                    psi=f[f'Euler_Angles/Mat_{i+1}_Psi'][()],
-                    NumZYX=f[f'Euler_Angles/Mat_{i+1}_Vfrac'][()].shape)
+            for material_id in range(1, num_mat + 1):
+                record = metadata.get("materials", {}).get(str(material_id), {})
+                optical_constants = read_optics(f, material_id, record.get("optical_table_sha256"))
+                options = dict(
+                    materialID=material_id, name=record.get("name"), energies=record.get("energy_grid_eV"),
+                    opt_constants=optical_constants,
+                )
+                if f"{Q_GROUP}/Mat_{material_id}" in f:
+                    options["Vfrac"], options["Q"] = read_q(f, material_id)
+                else:
+                    prefix = f"Euler_Angles/Mat_{material_id}"
+                    options["Vfrac"] = f[f"{prefix}_Vfrac"][()]
+                    if record.get("orientation") == "isotropic":
+                        options["S"] = SFieldMode.ISOTROPIC
+                    else:
+                        options.update(S=f[f"{prefix}_S"][()], theta=f[f"{prefix}_Theta"][()],
+                                       psi=f[f"{prefix}_Psi"][()])
+                materials[material_id] = Material(**options)
 
-        return cls(
-            numMat,
-            materials=materials,
-            PhysSize=PhysSize,
-            create_cy_object=create_cy_object,
-            backend=backend,
-            backend_options=backend_options,
-            resident_mode=resident_mode,
-            input_policy=input_policy,
-            output_policy=output_policy,
+        # Preserve an explicitly requested scan sequence even when the first
+        # material carries a larger optical table or a different energy order.
+        config = metadata.get("config", {})
+        result = cls(
+            num_mat, materials=materials, PhysSize=phys_size, config=config,
+            create_cy_object=False, backend=backend,
+            backend_options={**metadata.get("backend_options_effective", {}), **(backend_options or {})},
+            resident_mode=resident_mode, input_policy=input_policy, output_policy=output_policy,
             ownership_policy=ownership_policy,
         )
+        result.config = config
+        if create_cy_object:
+            result.prepare()
+        return result
 
     def load_config(self, config_file):
         self.config = read_config(config_file)
@@ -1113,20 +1129,24 @@ class Morphology:
     update_voxel_data = create_update_cy
 
     def write_to_file(self, fname, author='NIST'):
+        """Write the historical Euler layout and lossless NRSS Q extensions."""
         self._normalize_material_contracts()
-        _ = write_hdf5(
-            [
-                [
-                    self._material_effective_field(self.materials[i], field_name)
-                    for field_name in ('Vfrac', 'S', 'theta', 'psi')
-                ]
-                for i in self.materials
-            ],
-            self.PhysSize,
-            fname,
-            self.MorphologyType,
-            ordering='ZYX',
-            author=author,
+        euler = []
+        q_materials = {}
+        for material_id, material in self.materials.items():
+            if material.Q is None:
+                euler.append([
+                    self._material_effective_field(material, field)
+                    for field in ("Vfrac", "S", "theta", "psi")
+                ])
+            else:
+                euler.append(None)
+                q_materials[material_id] = material.Vfrac, material.Q
+        tables = {i: optical_table(mat.opt_constants) for i, mat in self.materials.items()}
+        metadata = self._morphology_metadata(tables, include_config=True)
+        write_hdf5(
+            euler, self.PhysSize, fname, self.MorphologyType, ordering="ZYX", author=author,
+            q_materials=q_materials or None, metadata=metadata, optics=tables,
         )
 
     # TODO : function to write a config.txt file from config dict
@@ -1158,8 +1178,43 @@ class Morphology:
         self.scattering_data = scattering_data
         return None
 
+    def _morphology_metadata(self, tables, *, include_config=False):
+        materials = {}
+        for i, material in self.materials.items():
+            q = material.Q
+            record = {
+                "name": material.name,
+                "orientation": q.optical_convention if q is not None else (
+                    "isotropic" if self._material_is_explicit_isotropic(material) else "euler"
+                ),
+                "optical_table_sha256": optical_table_id(tables[i]),
+            }
+            if include_config:
+                record["energy_grid_eV"] = material.energies
+            materials[i] = record
+        metadata = {
+            "schema_version": SCHEMA_VERSION,
+            "nrss_version": __version__,
+            "shape_ZYX": self.NumZYX,
+            "voxel_pitch_nm": self.PhysSize,
+            "solver": "compact_r2c",
+            "beam": {"k_in": [0, 0, 1], "field_frame": "laboratory"},
+            "detector": {"coordinate_system": "signed_reciprocal_grid", "q_units": "nm^-1"},
+            "averaging": {"degrees": self.EAngleRotation, "rule": "inclusive_equal_weights"},
+            "materials": materials,
+        }
+        if include_config:
+            metadata.update(
+                config=self.config, backend_requested=self._requested_backend or "default",
+                backend_options_requested=self._requested_backend_options,
+                backend_options_effective=self._backend_options,
+            )
+        return metadata
+
     def _backend_provenance(self):
+        tables = {i: optical_table(mat.opt_constants) for i, mat in self.materials.items()}
         return {
+            "nrss_metadata": json_record(self._morphology_metadata(tables)),
             "backend": self.backend,
             "fourier_order": self._backend_options["fourier_order"],
             "chi_convention": self._backend_options["chi_convention"],

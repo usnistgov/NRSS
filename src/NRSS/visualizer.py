@@ -72,6 +72,68 @@ def _histogram_values(
     return np.asarray(flat), False, total_size
 
 
+def _visualize_q(
+    material, region, *, summary, returns, plots, outputaxes, dpi, export_dir, export_params, batch,
+):
+    q = material.Q
+    fields = {"vfrac": material.Vfrac, **q.named_arrays(), "qzz": None}
+    if np.isscalar(q.f_A):
+        fields["f_A"] = q.f_A
+    names = [name for name in fields if summary or name in plots]
+    if not names:
+        return []
+    cols = min(3, len(names))
+    rows = (len(names) + cols - 1) // cols
+    fig, axes = plt.subplots(rows, cols, figsize=(3.3*cols, 3*rows), dpi=dpi, squeeze=False,
+                             layout="constrained")
+    images = []
+    try:
+        for axis, name in zip(axes.flat, names):
+            field = fields[name]
+            if name == "qzz":
+                field = -fields["qxx"][region] - fields["qyy"][region]
+            elif np.isscalar(field):
+                field = np.full(material.Vfrac[region].shape, field)
+            else:
+                field = field[region]
+            if _is_cupy_array(field):
+                field = field.get()
+            signed = name.startswith("q")
+            image = axis.imshow(field, cmap="RdBu_r" if signed else "viridis", origin="lower",
+                                vmin=-1 if signed else 0, vmax=1, interpolation="none")
+            axis.set(title=f"Mat {material.materialID} {name}", xlabel="X index", ylabel="Y index")
+            colorbar = fig.colorbar(image, ax=axis, fraction=0.05)
+            if returns and name in plots:
+                images.append((axis, colorbar.ax))
+        for axis in axes.flat[len(names):]:
+            axis.set_visible(False)
+        if summary and export_dir is not None:
+            options = dict(export_params or {})
+            options.pop("figsize", None)
+            options.setdefault("dpi", dpi)
+            fmt = options.setdefault("format", "png")
+            fig.savefig(pathlib.Path(export_dir) / f"Mat{material.materialID}_viz.{fmt}", **options)
+        if summary and not batch:
+            plt.show()
+        if not images:
+            return []
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        pixels = np.asarray(fig.canvas.buffer_rgba())
+        result = []
+        for axis, colorbar in images:
+            bbox = axis.get_window_extent()
+            if outputaxes:
+                bbox = matplotlib.transforms.Bbox.union([axis.get_tightbbox(renderer),
+                                                          colorbar.get_tightbbox(renderer)])
+            l, b, r, t = np.round(bbox.extents).astype(int)
+            height, width = pixels.shape[:2]
+            result.append(pixels[max(0, height-t):height-b, max(0, l):min(width, r)].copy())
+        return result
+    finally:
+        plt.close(fig)
+
+
 def morphology_visualizer(
     morphology,
     z_slice: int = 0,
@@ -122,7 +184,9 @@ def morphology_visualizer(
         outputmat : list of ints
             Number of which materials to return
         outputplot : list of strings
-            Number of which plots to return, can include 'vfrac', 'S', 'theta', 'psi'
+            Plots to return. Euler materials support 'vfrac', 'S', 'theta', 'psi'.
+            Q materials support 'vfrac', 'qxx', 'qyy', 'qzz', 'qxy', 'qxz', 'qyz'
+            and 'f_A' when present.
         outputaxes : bool
             If a plot is returned, include its axes
         vfrac_range: list of tuples as [float, float]
@@ -236,6 +300,15 @@ def morphology_visualizer(
             render_material = show_full_summary or return_material
 
             if not render_material:
+                continue
+
+            if material.Q is not None:
+                rgb_return_list.extend(_visualize_q(
+                    material, (z_slice, slice(start_y, end_y), slice(start_x, end_x)),
+                    summary=show_full_summary, returns=return_material, plots=requested_plots,
+                    outputaxes=outputaxes, dpi=dpi, export_dir=exportDir,
+                    export_params=exportParams, batch=batchMode,
+                ))
                 continue
 
             show_vfrac = show_full_summary or "vfrac" in requested_plots
