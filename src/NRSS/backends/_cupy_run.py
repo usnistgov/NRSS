@@ -116,6 +116,11 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             padding_attrs = {**(padding_attrs or {}), "detector_grid_convention": "reciprocal_rays_v1",
                              "sector_polarization_offset_deg": offset}
     endpoints = powder_plan.endpoint_plan if powder_plan is not None else ray_plan
+    dc_phase_aligned = (
+        endpoints is not None
+        and morphology._backend_options["fourier_order"] == "physical"
+        and morphology._backend_options.get("interpolation") == "linear_amplitude"
+    )
     material_options = {} if endpoints is None else {"required_components": endpoints.components}
     runtime_materials = recorder.measure(
         "A2", lambda: runtime._runtime_material_views(morphology, cp, **material_options),
@@ -182,6 +187,8 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
     xyz_plan = None
     if endpoints is not None:
         virtual_options["ray_plan"] = endpoints
+        if dc_phase_aligned:
+            virtual_options["dc_phase_aligned"] = True
         if direct:
             virtual_options["ray_support_counts"] = ray_support_counts
     elif direct and virtual_shape is None:
@@ -455,6 +462,8 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             "by_energy": cp.asnumpy(cp.stack(ray_counts)).tolist(),
         }
         ray_options = {"ray_metadata": ray_plan_attributes, "ray_detector": ray_plan.detector}
+    if dc_phase_aligned:
+        ray_options["ray_metadata"]["forward_fourier_sample"] = "phase_aligned_axial_mean"
     result = recorder.measure(
         "F",
         lambda: runtime._assemble_result(

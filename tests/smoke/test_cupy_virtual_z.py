@@ -688,6 +688,28 @@ def test_virtual_xyz_matches_literal_box(target, window, fill, layout):
 
 
 @pytest.mark.gpu
+@pytest.mark.parametrize(("target", "pad", "window"), [
+    ((10, 7, 8), {"virtual_z_pad_to": 10}, 0),
+    ((10, 7, 8), {"virtual_z_pad_to": 10, "virtual_z_method": "residues"}, 1),
+    ((14, 16, 19), {"virtual_3d_pad_to": (14, 16, 19)}, 0),
+    ((14, 16, 19), {"virtual_3d_pad_to": (14, 16, 19)}, 1),
+])
+def test_phase_aligned_amplitude_matches_literal_box(target, pad, window):
+    """A non-vacuum padded host can contribute genuine Hann-weighted neighbors."""
+    materials = _absorbing_specimen((5, 7, 8))
+    options = dict(interpolation="linear_amplitude", k_in=(.13, -.07, 1.),
+                   detector=dict(kind="physical", shape_yx=(9, 11), distance_mm=22., pitch_mm=(1.8, 1.5)))
+    reference = _morphology(explicit_padded_materials(materials, target, fill_material=2), 0, **options)
+    virtual = _morphology(materials, window, virtual_pad_material=2, **options, **pad)
+    reference.EAngleRotation = virtual.EAngleRotation = [0., 0., 0.]
+    if window:
+        xy_hann_reference(reference)
+    expected, _ = _run(reference)
+    actual, _ = _run(virtual)
+    _assert_full_parity(expected, actual)
+
+
+@pytest.mark.gpu
 @pytest.mark.path_subset("cupy_tensor_coeff")
 @pytest.mark.usefixtures("nrss_path")
 def test_virtual_xyz_retries_with_fewer_planes(monkeypatch):

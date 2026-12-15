@@ -273,15 +273,27 @@ def _native_indices(runtime, cp, shape, indices, real_transform, order="legacy_i
     return (z * ny + y) * (nx // 2 + 1) + x, reflect
 
 
-def _transform_basis(cp, field, shape, execution):
+def _transform_basis(cp, field, shape, execution, *, dc_phase_aligned=False):
     transformed = cp.fft.rfftn(field)
     if execution is not None:
         execution.record_fft("basis_rfftn_r2c", field)
-    _repair_r2c_dc(transformed, shape)
+    _repair_r2c_dc(transformed, shape, phase_aligned=dc_phase_aligned)
     return transformed
 
 
-def _repair_r2c_dc(transformed, shape):
+def _repair_r2c_dc(transformed, shape, *, phase_aligned=False):
+    if phase_aligned:
+        # One +1 sample per resolved axis also represents its conjugate
+        # partner. For a length-two axis the same real Nyquist bin serves
+        # both signs, so the real pair mean still applies.
+        neighbors = []
+        for axis, length in enumerate(shape):
+            if length > 1:
+                index = tuple(int(i == axis) for i in range(3))
+                phase = transformed.dtype.type(np.exp(1j*np.pi*(length-1)/length))
+                neighbors.append((transformed[index] * phase).real)
+        transformed[0, 0, 0] = sum(neighbors) / max(1, len(neighbors))
+        return
     nz, ny, _ = shape
     neighbors = [transformed[0, 0, 1], transformed[0, 1, 0],
                  transformed[0, 0, 1].conj(), transformed[0, ny - 1, 0]]
@@ -389,7 +401,7 @@ def _nonzero_basis_rows(runtime, cp, materials, counts, coefficients):
 def build_energy_basis(
     runtime, morphology, cp, materials, energies, window, mode, execution, *,
     shape_override=None, recorder=None, xyz_plan=None, pixel_region=None, ray_plan=None,
-    ray_support_counts=None, endpoint_tile_pixels=None,
+    ray_support_counts=None, endpoint_tile_pixels=None, dc_phase_aligned=False,
 ):
     if ray_plan is None:
         detector = runtime._detector_geometry(morphology, cp, shape_override=shape_override)
@@ -437,7 +449,13 @@ def build_energy_basis(
 
         with recorder.range("zpad_plan"):
             options = morphology.backend_options
-            stencil = dc_indices(shape_override)
+            stencil = dc_indices(shape_override, phase_aligned=dc_phase_aligned)
+            dc_phases = None
+            if dc_phase_aligned:
+                logical = np.asarray(shape_override)
+                signed = np.stack(np.unravel_index(stencil[1:], shape_override), axis=1) - logical // 2
+                dc_phases = cp.asarray(np.exp(2j*np.pi*(signed @ ((logical-1)/(2*logical)))),
+                                       dtype=cp.complex64)
             if ray_plan is not None:
                 indices = cp.union1d(indices, cp.asarray(stencil))
             elif xyz:
@@ -476,7 +494,7 @@ def build_energy_basis(
                     transform_kx = full_detector_kx(runtime, cp, energies, detector, shape_override, stencil, order)
                 virtual = VirtualXYZEvaluator(
                     cp, shape, shape_override, native, reflect, dc_positions,
-                    factored=factored, transform_kx=transform_kx,
+                    factored=factored, transform_kx=transform_kx, dc_phases=dc_phases,
                 )
                 if window is not None:
                     wy, wx = window
@@ -486,7 +504,7 @@ def build_energy_basis(
                 virtual_mode = "z"
                 virtual = VirtualZEvaluator(
                     cp, shape[0], shape_override, native, reflect, dc_positions,
-                    options.get("virtual_z_method", "sum"),
+                    options.get("virtual_z_method", "sum"), dc_phases=dc_phases,
                 )
     values = cp.empty((field_count, indices.size), dtype=cp.complex64)
     buffer = cp.empty(shape, dtype=cp.float32) if field_count else None
@@ -498,7 +516,7 @@ def build_energy_basis(
         if virtual is not None:
             virtual.capture(cp, buffer, values[row], recorder)
             return
-        transformed = _transform_basis(cp, buffer, shape, execution)
+        transformed = _transform_basis(cp, buffer, shape, execution, dc_phase_aligned=dc_phase_aligned)
         samples = transformed.ravel()[native]
         if reflect is not None:
             samples = cp.where(reflect, samples.conj(), samples)

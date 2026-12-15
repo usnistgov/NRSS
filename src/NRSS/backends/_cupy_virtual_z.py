@@ -75,15 +75,20 @@ def sparse_endpoint_union(runtime, morphology, cp, energies, detector, shape_ove
         return cp.sort(cp.concatenate(blocks))
 
 
-def dc_indices(shape):
-    """Return Igor IDs for the zero bin and its six native axial/lateral neighbors."""
+def dc_indices(shape, *, phase_aligned=False):
+    """Return logical IDs for the forward bin and its axial neighbors."""
+    logical = np.asarray(shape)
     neighbors = ((0, 0, 1), (0, 1, 0), (0, 0, -1), (0, -1, 0), (1, 0, 0), (-1, 0, 0))
-    coordinates = (np.asarray(shape) // 2 - np.asarray(((0, 0, 0), *neighbors))) % shape
+    if phase_aligned:
+        # Use the canonical signed range on even axes. Both signs of an
+        # even Nyquist neighbor refer to the same real Fourier sample.
+        neighbors = tuple(offset for offset in neighbors if np.any(np.asarray(offset)[logical > 1]))
+    coordinates = (logical // 2 - np.asarray(((0, 0, 0), *neighbors))) % logical
     return np.ravel_multi_index(coordinates.T, shape)
 
 
 class VirtualZEvaluator:
-    def __init__(self, cp, occupied_z, shape, native, reflect, dc_positions, method):
+    def __init__(self, cp, occupied_z, shape, native, reflect, dc_positions, method, *, dc_phases=None):
         transform_z, ny, nx = shape
         self.method = method
         self.occupied_z = occupied_z
@@ -95,6 +100,7 @@ class VirtualZEvaluator:
         self.native = native
         self.reflect = reflect
         self.dc_positions = dc_positions
+        self.dc_phases = dc_phases
         self.phases = cp.asarray(np.exp(-2j * np.pi * np.arange(transform_z) / transform_z), dtype=cp.complex64)
         self.residues = []
         if method == "residues":
@@ -113,7 +119,12 @@ class VirtualZEvaluator:
                 self._add_uniform_box(cp, out, window, recorder)
         if repair_dc:
             with recorder.range("zpad_gather"):
-                out[self.dc_positions[:1]] = cp.mean(out[self.dc_positions[1:]].real)
+                neighbors = out[self.dc_positions[1:]]
+                if self.dc_phases is None:
+                    estimate = cp.mean(neighbors.real)
+                else:
+                    estimate = (neighbors*self.dc_phases).real.sum() / max(1, neighbors.size)
+                out[self.dc_positions[:1]] = estimate
 
     def _capture_occupied(self, cp, field, out, recorder):
         xy = recorder.measure("zpad_xy", lambda: cp.fft.rfft2(field, axes=(-2, -1)))

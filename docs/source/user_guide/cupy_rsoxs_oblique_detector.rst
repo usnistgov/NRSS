@@ -67,6 +67,10 @@ The ray solver projects intensity onto the plane transverse to the unit
 outgoing ray. It defaults to ``linear_intensity``, with ``nearest`` and
 ``linear_amplitude`` available for explicit studies. The amplitude option
 rephases to the voxel-grid center before interpolating complex samples.
+With physical Fourier ordering, it replaces the forward coefficient by
+the mean of the signed axial neighbors in that same phase convention.
+The replacement suppresses the uniform unwindowed contribution. The
+``ray_geometry`` record identifies it as ``phase_aligned_axial_mean``.
 A singleton depth axis is treated as a thin sheet. Samples outside Fourier
 support or the full-magnitude ``q_max`` cutoff are NaN. The result retains
 its calibrated detector extent.

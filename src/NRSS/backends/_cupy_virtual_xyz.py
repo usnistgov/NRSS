@@ -85,11 +85,12 @@ class VirtualXYZEvaluator(VirtualZEvaluator):
     """Sample a logical XYZ transform without allocating a logical 3D array."""
 
     def __init__(
-        self, cp, occupied_shape, logical_shape, native, reflect, dc_positions, *, factored=False, transform_kx=None,
+        self, cp, occupied_shape, logical_shape, native, reflect, dc_positions, *,
+        factored=False, transform_kx=None, dc_phases=None,
     ):
         nz, ny, nx = occupied_shape
         mz, my, mx = logical_shape
-        super().__init__(cp, nz, logical_shape, native, reflect, dc_positions, "sum")
+        super().__init__(cp, nz, logical_shape, native, reflect, dc_positions, "sum", dc_phases=dc_phases)
         self.lateral_shape = (my, mx)
         self.offset_y = (my - ny) // 2
         self.offset_x = (mx - nx) // 2

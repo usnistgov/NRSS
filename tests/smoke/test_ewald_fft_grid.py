@@ -75,3 +75,19 @@ def test_replacement_averages_neighbor_amplitudes_only_at_dc(shape):
     _repair_r2c_dc(spectrum, shape)
     np.testing.assert_allclose(spectrum[0,0,0], expected[0,0,0], rtol=2e-6, atol=2e-7)
     np.testing.assert_array_equal(spectrum.ravel()[1:], expected.ravel()[1:])
+
+
+@pytest.mark.parametrize("shape", [(1, 7, 8), (6, 7, 8), (2, 5, 2), (3, 1, 1)])
+def test_phase_aligned_dc_matches_direct_sum(shape):
+    from NRSS.backends._cupy_energy_basis import _repair_r2c_dc
+
+    rng = np.random.default_rng(249)
+    field = rng.random(shape)
+    grid = np.moveaxis(np.indices(shape), 0, -1) - (np.asarray(shape)-1)/2
+    frequencies = np.eye(3)[np.asarray(shape) > 1] / shape
+    expected = np.mean([np.sum(field * np.cos(2*np.pi*(grid @ axis))) for axis in frequencies])
+    spectrum = np.fft.rfftn(field)
+    before = spectrum.copy()
+    _repair_r2c_dc(spectrum, shape, phase_aligned=True)
+    np.testing.assert_allclose(spectrum[0, 0, 0], expected, atol=1e-12)
+    np.testing.assert_array_equal(spectrum.ravel()[1:], before.ravel()[1:])
