@@ -115,7 +115,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         from ._cupy_q_window import ProjectionDemand
 
         projection_demand = ProjectionDemand.plan(
-            runtime, morphology, logical_shape[1:], detector_window, reduction_plan,
+            runtime, morphology, cp, logical_shape[1:], detector_window, reduction_plan,
         )
     virtual_options = {"shape_override": virtual_shape, "recorder": recorder} if padding_attrs else {}
     if projection_demand is not None and projection_demand.source.shape != projection_demand.logical_shape:

@@ -38,10 +38,19 @@ left to show these axes.
 
 Chi is sampled at the 360 reported bin centers from −179.5° to +179.5°.
 Zero follows detector +qx, and positive chi turns toward detector +qy.
-The E-angle solver rotates each projection into its polarization reference
-before averaging. Sector means center on the resulting detector +qx
+The E-angle solver rotates each projection in reciprocal coordinates around
+the zero FFT bin on the full logical grid, including virtual padding. It
+then averages the projections in the polarization reference. The angle list
+is ordered ``[StartAngle, IncrementAngle, EndAngle]``. Sector means center
+on the resulting detector +qx
 direction. Edge weights are fractions of the chi bins, including across
 the seam.
+
+The default ``rotation_convention="reciprocal"`` accounts for different qx
+and qy spacing on rectangular grids. With ``fourier_order="legacy_igor"``,
+the default is ``rotation_convention="legacy_pixel"``. Set
+``rotation_convention`` explicitly to choose the rotation rule independently
+of the Fourier and chi selections. Results record all three rules.
 
 ``backend_options={"fourier_order": "legacy_igor"}`` selects the historical
 all-axis frequency inversion and the historical 0° to 359° azimuthal

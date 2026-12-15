@@ -100,9 +100,8 @@ extern "C" __global__ void compact_rotate_accumulate(
 
 
 def _rotation_parameters(runtime, morphology, cp, angle_family, shape):
-    height, width = shape
     angles = angle_family.angles
-    key = ("compact_rotation_parameters", shape, tuple(angle.angle_radians for angle in angles))
+    key = ("compact_rotation_parameters", runtime._rotation_key(morphology, cp, shape))
     params = morphology._backend_runtime_state.get(key)
     if params is not None:
         return params
@@ -110,11 +109,7 @@ def _rotation_parameters(runtime, morphology, cp, angle_family, shape):
     weights = np.empty((len(angles), 3), dtype=np.float32)
     families = np.empty(len(angles), dtype=np.int32)
     family_codes = {"x": 0, "y": 1, "general": 2}
-    for index, angle in enumerate(angles):
-        forward_xy = runtime._rotation_forward_matrix_xy(
-            width=width, height=height, angle_radians=angle.angle_radians,
-        )
-        matrix, offset = runtime._affine_inverse_yx_from_forward_xy(forward_xy)
+    for index, (angle, (matrix, offset)) in enumerate(zip(angles, runtime._rotation_affines(morphology, cp, shape))):
         matrices[index, :, :2] = matrix
         matrices[index, :, 2] = offset
         weights[index] = angle.mx * angle.mx, angle.my * angle.my, angle.mx * angle.my

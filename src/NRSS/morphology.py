@@ -306,6 +306,8 @@ class Morphology:
             - ``chi_convention`` takes ``"centered"``, which samples each reported
               angle from positive detector qx toward positive qy. The
               historical Fourier lookup defaults to ``"legacy_igor"`` for chi.
+            - ``rotation_convention`` takes ``"reciprocal"`` (default) or
+              ``"legacy_pixel"`` (default with historical Fourier lookup).
             - ``virtual_z_pad_to``: opt-in centered vacuum extension, given as
               the total axial transform depth in planes. Requires full-depth
               float32 compact tensor when the depth exceeds the material depth.
@@ -1130,6 +1132,7 @@ class Morphology:
             "backend": self.backend,
             "fourier_order": self._backend_options["fourier_order"],
             "chi_convention": self._backend_options["chi_convention"],
+            "rotation_convention": self._backend_options["rotation_convention"],
             "backend_requested": self._requested_backend or "default",
             "legacy_config_requested": json.dumps(self._requested_legacy_config, sort_keys=True),
             "backend_options_requested": json.dumps(self._requested_backend_options, default=str, sort_keys=True),

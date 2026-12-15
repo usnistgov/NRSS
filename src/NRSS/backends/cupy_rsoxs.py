@@ -500,6 +500,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
             cp.cuda.runtime.getDevice(), self._shape_tuple(morphology),
             float(morphology.PhysSize), self._angles_radians(morphology),
             self._virtual_padding_shape(morphology), morphology._backend_options["fourier_order"],
+            morphology._backend_options["rotation_convention"],
         )
         if state.get("geometry_signature") != signature:
             self._discard_derived_geometry(morphology)
@@ -1250,48 +1251,52 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         morphology._backend_runtime_state[cache_key] = plan
         return plan
 
+    def _rotation_key(self, morphology, cp, shape):
+        device = None if cp is np else cp.cuda.runtime.getDevice()
+        return (tuple(shape), float(morphology.PhysSize), self._angles_radians(morphology),
+                morphology.backend_options["rotation_convention"], device)
+
+    def _rotation_affines(self, morphology, cp, shape):
+        height, width = shape
+        key = self._rotation_key(morphology, cp, shape)
+        cache_key = ("rotation_affines_yx", key)
+        transforms = morphology._backend_runtime_state.get(cache_key)
+        if transforms is None:
+            _, pitch, angles, convention, _ = key
+            transforms = tuple(
+                self._affine_inverse_yx_from_forward_xy(self._rotation_forward_matrix_xy(
+                    width=width, height=height, angle_radians=angle, pitch=pitch, convention=convention,
+                ))
+                for angle in angles
+            )
+            morphology._backend_runtime_state[cache_key] = transforms
+        return transforms
+
     def _rotation_transforms(self, morphology, cp, projection_shape=None):
-        shape = tuple(morphology.NumZYX[1:]) if projection_shape is None else tuple(projection_shape)
-        cache_key = (
-            "angle_rotation_transforms",
-            shape,
-            tuple(round(angle, 12) for angle in self._angles_radians(morphology)),
-        )
+        shape = projection_shape or tuple(morphology.NumZYX[1:])
+        cache_key = ("angle_rotation_transforms", self._rotation_key(morphology, cp, shape))
         transforms = morphology._backend_runtime_state.get(cache_key)
         if transforms is not None:
             return transforms
 
-        height, width = shape
-        transforms = tuple(
-            tuple(
-                cp.asarray(part, dtype=cp.float64)
-                for part in self._affine_inverse_yx_from_forward_xy(
-                    self._rotation_forward_matrix_xy(width=width, height=height, angle_radians=angle)
-                )
-            )
-            for angle in self._angles_radians(morphology)
-        )
+        affines = self._rotation_affines(morphology, cp, shape)
+        transforms = tuple((cp.asarray(matrix), cp.asarray(offset)) for matrix, offset in affines)
         morphology._backend_runtime_state[cache_key] = transforms
         return transforms
 
-    def _rotation_forward_matrix_xy(self, *, width, height, angle_radians):
-        alpha = math.cos(angle_radians)
-        beta = math.sin(angle_radians)
-        return np.asarray(
-            [
-                [
-                    alpha,
-                    beta,
-                    ((1.0 - alpha) * width / 2.0) - (beta * height / 2.0),
-                ],
-                [
-                    -beta,
-                    alpha,
-                    (beta * width / 2.0) + ((1.0 - alpha) * height / 2.0),
-                ],
-            ],
-            dtype=np.float64,
-        )
+    def _rotation_forward_matrix_xy(self, *, width, height, angle_radians, pitch, convention):
+        co, si = math.cos(angle_radians), math.sin(angle_radians)
+        if convention == "legacy_pixel":
+            return np.array(
+                [[co, si, (1.0 - co) * width / 2.0 - si * height / 2.0],
+                 [-si, co, si * width / 2.0 + (1.0 - co) * height / 2.0]],
+                dtype=np.float64,
+            )
+        cx, cy = width // 2, height // 2
+        dqx, dqy = 2.0 * math.pi / (width * pitch), 2.0 * math.pi / (height * pitch)
+        u, v = si * (dqy / dqx), si * (dqx / dqy)
+        return np.array([[co, u, (1.0 - co) * cx - u * cy],
+                         [-v, co, v * cx + (1.0 - co) * cy]], dtype=np.float64)
 
     def _affine_inverse_yx_from_forward_xy(self, forward_xy):
         linear_xy = forward_xy[:, :2]

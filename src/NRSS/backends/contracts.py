@@ -110,6 +110,7 @@ _BACKEND_ARRAY_CONTRACTS = {
             "energy_basis_mode",
             "fourier_order",
             "chi_convention",
+            "rotation_convention",
             "virtual_z_pad_to",
             "virtual_3d_pad_to",
             "virtual_z_method",
@@ -449,6 +450,12 @@ def normalize_backend_options(
         if chi not in ("centered", "legacy_igor"):
             raise BackendOptionError("chi_convention must be 'centered' or 'legacy_igor'.")
         normalized_options["chi_convention"] = chi
+    if "rotation_convention" in spec["supported_backend_options"]:
+        default_rotation = "legacy_pixel" if normalized_options["fourier_order"] == "legacy_igor" else "reciprocal"
+        rotation = options.get("rotation_convention", default_rotation)
+        if rotation not in ("reciprocal", "legacy_pixel"):
+            raise BackendOptionError("rotation_convention must be 'reciprocal' or 'legacy_pixel'.")
+        normalized_options["rotation_convention"] = rotation
     if "energy_basis_mode" in options:
         mode = options["energy_basis_mode"]
         if mode not in (None, "auto", "compact_c2c", "compact_r2c", "direct_r2c"):

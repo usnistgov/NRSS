@@ -52,10 +52,11 @@ class ProjectionDemand:
     output: PixelRectangle
 
     @classmethod
-    def plan(cls, runtime, morphology, logical_shape, cartesian, reduction):
+    def plan(cls, runtime, morphology, cp, logical_shape, cartesian, reduction):
         angles = runtime._angle_family_plan(morphology).angles
         if len(angles) == 1 and not angles[0].is_identity_rotation:
-            # A single off-axis angle still uses the incumbent ndimage path.
+            # ndimage evaluates global output indices so q selection matches
+            # the full fallback projection bit for bit.
             return None
         if cartesian is None:
             if not reduction.source_q_count:
@@ -71,13 +72,9 @@ class ProjectionDemand:
         height, width = output.shape
         corners = np.asarray(((y, x), (y + height - 1, x),
                               (y, x + width - 1), (y + height - 1, x + width - 1)))
-        for angle in angles:
+        for angle, (matrix, offset) in zip(angles, runtime._rotation_affines(morphology, cp, logical_shape)):
             if angle.is_identity_rotation:
                 continue
-            forward = runtime._rotation_forward_matrix_xy(
-                width=logical_shape[1], height=logical_shape[0], angle_radians=angle.angle_radians,
-            )
-            matrix, offset = runtime._affine_inverse_yx_from_forward_xy(forward)
             samples = corners @ matrix.T + offset
             sources.append(_sample_rectangle(samples.min(axis=0), samples.max(axis=0), logical_shape))
         lower = tuple(min(region.origin[i] for region in sources) for i in range(2))
