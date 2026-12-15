@@ -86,6 +86,7 @@ class FourierRayPlan:
     components: tuple[int, ...]
     angle_policy: str
     requested_angles: tuple[float, float, float]
+    beam_plane: bool = False
 
     @classmethod
     def build(cls, morphology, runtime, fft_shape):
@@ -152,6 +153,10 @@ class FourierRayPlan:
 
     def endpoints(self, energies, xp, *, support_counts=None):
         """Union the participating bins using one byte per logical FFT point."""
+        if self.beam_plane:
+            qy, qx = map(xp.asarray, self.detector.axes())
+            k = 2 * math.pi / (HC_EV_NM / max(energies))
+            return xp.flatnonzero(qy[:, None]**2 + qx[None, :]**2 <= k*k)
         sentinel = math.prod(self.fft_shape)
         selected = xp.zeros(sentinel + 1, dtype=xp.bool_)
         for energy in dict.fromkeys(energies):

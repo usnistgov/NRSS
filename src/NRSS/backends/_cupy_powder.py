@@ -7,6 +7,7 @@ import numpy as np
 
 from .._detector_geometry import DetectorGeometry, HC_EV_NM
 from ._cupy_direct_reduction import calibrated_reduction
+from ._cupy_powder_ring import fused_ring_harmonics, quadrature_directions
 from ._cupy_q_window import RadialQWindow
 from ._cupy_rays import FourierRayPlan
 from ._cupy_reduction import plan_detector_reduction, remap_polar_chunk
@@ -91,6 +92,7 @@ class PowderPlan:
     nodes: int
     partial: bool
     q_max: float | None
+    directions: tuple
 
     @classmethod
     def build(cls, runtime, morphology, cp, shape, energies, layout, padding_attrs):
@@ -102,8 +104,13 @@ class PowderPlan:
         output = FourierRayPlan.build(morphology, runtime, shape)
         beam = output.detector.beam
         source = DetectorGeometry.build(beam, shape, output.voxel_nm)
+        compact = (
+            shape[0] == 1 and beam.k_in == (0., 0., 1.) and beam.u == (1., 0., 0.)
+            and output.interpolation != "linear_amplitude"
+        )
         endpoint_plan = replace(
-            output, detector=source, q_max=None, components=tuple(range(6)),
+            output, detector=source, q_max=None,
+            components=tuple(range(5 if compact else 6)), beam_plane=compact,
         )
         detector = output.detector
         axis_aligned = detector.kind == "reciprocal" and np.allclose(
@@ -134,11 +141,18 @@ class PowderPlan:
         nodes = morphology.backend_options.get(
             "powder_azimuth_samples", max(64, math.ceil(4 * math.pi * farthest_radius / min(source.step_xy))),
         )
-        return cls(endpoint_plan, detector, plan, radial_window, angles, nodes, bool(morphology.RotMask), output.q_max)
+        state = morphology._backend_runtime_state
+        cache_key = ("powder_ring_directions",)
+        signature = (cp.cuda.runtime.getDevice(), nodes)
+        cached = state.get(cache_key)
+        if cached is None or cached[0] != signature:
+            cached = state[cache_key] = (signature, quadrature_directions(nodes, cp))
+        return cls(endpoint_plan, detector, plan, radial_window, angles, nodes,
+                   bool(morphology.RotMask), output.q_max, cached[1])
 
     def _harmonics(self, cp, planes, radius):
         source = self.endpoint_plan.detector
-        return ring_harmonics(planes, radius, source.step_xy, source.center_px, self.nodes, self.partial, cp)
+        return fused_ring_harmonics(cp, planes, radius, source.step_xy, source.center_px, self.directions, self.partial)
 
     def _integrated(self, cp, planes, k):
         plan = self.reduction_plan
@@ -194,7 +208,16 @@ class PowderPlan:
     def project(self, runtime, morphology, cp, basis, index, energy, result_index, recorder):
         if recorder.execution is not None:
             recorder.execution.record_tile("powder_2d", (energy,))
-        planes = recorder.measure("D", lambda: self.endpoint_plan.response_planes(basis, index, energy, cp))
+        if self.endpoint_plan.beam_plane:
+            from ._cupy_energy_basis import project_energy_fused
+
+            planes = recorder.measure(
+                "D", lambda: project_energy_fused(
+                    runtime, morphology, cp, basis, index, energy, None, recorder, on_shell_plane=True,
+                ),
+            )
+        else:
+            planes = recorder.measure("D", lambda: self.endpoint_plan.response_planes(basis, index, energy, cp))
         k = 2 * np.pi * energy / HC_EV_NM
         with recorder.range("reduction"):
             if self.reduction_plan is None:

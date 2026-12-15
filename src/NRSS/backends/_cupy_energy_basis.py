@@ -135,6 +135,11 @@ extern "C" __global__ void compact_tensor_projection(
     const float a = qx[ix], b = qy[iy];
     const float d = wave_number * wave_number;
     const int lower = nz == 1 ? 0 : z0[column];
+#ifdef NRSS_ON_SHELL_PLANE
+    const float outgoing_z = sqrtf(fmaxf(0.0f, d - a*a - b*b));
+#else
+    const float outgoing_z = wave_number + qz[lower];
+#endif
 #ifdef NRSS_SPAN_LOOKUP
     const long long lo = offsets[global_column] + lower - first[global_column];
 #else
@@ -143,9 +148,9 @@ extern "C" __global__ void compact_tensor_projection(
     const bool cross = channels == 3;
     Coefficients low = components == 3
         ? project_endpoint<3>(lo, values, weights, endpoints, fields,
-                              a, b, wave_number + qz[lower], d, scale, cross)
+                              a, b, outgoing_z, d, scale, cross)
         : project_endpoint<5>(lo, values, weights, endpoints, fields,
-                              a, b, wave_number + qz[lower], d, scale, cross);
+                              a, b, outgoing_z, d, scale, cross);
     if (nz > 1) {
         const int upper = z1[column];
 #ifdef NRSS_SPAN_LOOKUP
@@ -601,10 +606,13 @@ def projection_channels(panels, angles):
     return panels[0], panels[1], panels[2] if angles.needs_proj_xy else None
 
 
-def project_energy_fused(runtime, morphology, cp, basis, energy_index, energy, angles, recorder, pixel_region=None):
+def project_energy_fused(
+    runtime, morphology, cp, basis, energy_index, energy, angles, recorder, pixel_region=None,
+    *, on_shell_plane=False,
+):
     """Mix and project a detector pixel directly from its cached Fourier samples."""
     packed = basis.column_spans is not None
-    key = (packed, pixel_region is not None)
+    key = (packed, pixel_region is not None, on_shell_plane)
     kernel = _COMPACT_TENSOR_PROJECTION_KERNELS.get(key)
     if kernel is None:
         options = []
@@ -612,6 +620,8 @@ def project_energy_fused(runtime, morphology, cp, basis, energy_index, energy, a
             options.append("-DNRSS_SPAN_LOOKUP")
         if pixel_region is not None:
             options.append("-DNRSS_PIXEL_RECTANGLE")
+        if on_shell_plane:
+            options.append("-DNRSS_ON_SHELL_PLANE")
         kernel = cp.RawKernel(
             _COMPACT_TENSOR_PROJECTION_SOURCE, "compact_tensor_projection",
             options=tuple(options),
@@ -621,17 +631,26 @@ def project_energy_fused(runtime, morphology, cp, basis, energy_index, energy, a
     detector = runtime._detector_geometry(morphology, cp, shape_override=shape_override)
     region_options = {} if pixel_region is None else {"pixel_region": pixel_region}
     try:
-        geometry = recorder.measure(
-            "zpad_projection_geometry",
-            lambda: runtime._detector_projection_geometry(
-                morphology, energy, cp, detector, shape_override=shape_override, **region_options,
-            ),
-        )
+        if on_shell_plane:
+            from ._cupy_detector import _DetectorProjectionGeometry
+            from .._detector_geometry import HC_EV_NM
+
+            assert detector.z_count == 1 and pixel_region is None
+            k_exact = 2 * math.pi / (HC_EV_NM / energy)
+            r2 = detector.qy_exact[:, None]**2 + detector.qx_exact[None, :]**2
+            geometry = _DetectorProjectionGeometry(r2 <= k_exact*k_exact, None, None, None)
+        else:
+            geometry = recorder.measure(
+                "zpad_projection_geometry",
+                lambda: runtime._detector_projection_geometry(
+                    morphology, energy, cp, detector, shape_override=shape_override, **region_options,
+                ),
+            )
         logical_shape = (detector.y_count, detector.x_count)
         panel_shape = logical_shape if pixel_region is None else pixel_region.shape
         region_args = () if pixel_region is None else (*pixel_region.kernel_args, np.int64(math.prod(logical_shape)))
         plane_size = math.prod(panel_shape)
-        channels = int(angles.needs_proj_x) + int(angles.needs_proj_y) + int(angles.needs_proj_xy)
+        channels = 3 if on_shell_plane else int(angles.needs_proj_x) + int(angles.needs_proj_y) + int(angles.needs_proj_xy)
         panels = cp.empty((channels, *panel_shape), dtype=cp.float32)
         no_array = np.uintp(0)
         k = np.float32(2.0 * math.pi / (1239.84197 / energy))
@@ -653,6 +672,6 @@ def project_energy_fused(runtime, morphology, cp, basis, energy_index, energy, a
                     *region_args,
                 ),
             )
-        return projection_channels(panels, angles)
+        return panels if on_shell_plane else projection_channels(panels, angles)
     finally:
         runtime._discard_detector_projection_geometry(morphology, energy, shape_override=shape_override)

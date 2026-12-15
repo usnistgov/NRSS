@@ -6,6 +6,7 @@ from scipy.ndimage import map_coordinates
 
 from NRSS import SFieldMode
 from NRSS.backends._cupy_powder import ring_harmonics
+from NRSS.backends._cupy_powder_ring import fused_ring_harmonics, quadrature_directions
 from NRSS.morphology import Material, Morphology
 
 
@@ -92,3 +93,23 @@ def test_powder_rejects_a_second_rotation_ensemble():
     morphology.EAngleRotation = [0., 15., 165.]
     with pytest.raises(ValueError, match="requires a single incident field"):
         morphology.run(stdout=False, stderr=False)
+
+
+@pytest.mark.physics_validation
+@pytest.mark.gpu
+@pytest.mark.parametrize("partial", [False, True])
+def test_fused_rings_match_masked_interpolant(partial):
+    import cupy as cp
+
+    generator = np.random.default_rng(121)
+    planes = generator.normal(size=(3, 32, 51)).astype(np.float32)
+    planes[:, 1:7, 15:28] = np.nan
+    radii = np.linspace(0, 1.2, 63)
+    spacing = (0.046, 0.058)
+    center = (17.25, 16.)
+    count = 2037
+    expect = ring_harmonics(planes, radii, spacing, center, count, partial, np)
+    actual = fused_ring_harmonics(
+        cp, cp.asarray(planes), cp.asarray(radii), spacing, center, quadrature_directions(count, cp), partial,
+    )
+    np.testing.assert_allclose(cp.asnumpy(actual), expect, rtol=2e-13, atol=2e-15)
