@@ -2,6 +2,7 @@ import h5py
 # import pathlib
 import warnings
 from . import __version__
+from ._beam import use_ray_geometry
 from ._morphology_hdf5 import (
     Q_GROUP, SCHEMA_VERSION, json_record, optical_table, optical_table_id,
     read_metadata, read_optics, read_q,
@@ -423,6 +424,9 @@ class Morphology:
         self._resident_mode = _validate_resident_mode(resident_mode, self._backend)
         backend_options = {} if backend_options is None else dict(backend_options)
         self._requested_backend_options = dict(backend_options)
+        for key in ("k_in", "polarization", "detector"):
+            if key in backend_options:
+                self._requested_backend_options[key] = copy.deepcopy(backend_options[key])
         self._requested_legacy_config = {}
         if self._legacy_backend and "dtype" in backend_options:
             normalize_backend_options("cyrsoxs", {"dtype": backend_options.pop("dtype")})
@@ -806,7 +810,10 @@ class Morphology:
 
     @property
     def backend_options(self):
-        return dict(self._backend_options)
+        options = dict(self._backend_options)
+        if "detector" in options:
+            options["detector"] = dict(options["detector"])
+        return options
 
     @property
     def mixed_precision_mode(self):
@@ -1198,9 +1205,15 @@ class Morphology:
             "shape_ZYX": self.NumZYX,
             "voxel_pitch_nm": self.PhysSize,
             "solver": "compact_r2c",
-            "beam": {"k_in": [0, 0, 1], "field_frame": "laboratory"},
-            "detector": {"coordinate_system": "signed_reciprocal_grid", "q_units": "nm^-1"},
-            "averaging": {"degrees": self.EAngleRotation, "rule": "inclusive_equal_weights"},
+            "beam": {"k_in": self._backend_options.get("k_in", [0, 0, 1]), "field_frame": "laboratory"},
+            "detector": {
+                "coordinate_system": self._backend_options.get("detector", {}).get("kind", "signed_reciprocal_grid"),
+                "q_units": "nm^-1",
+            },
+            "averaging": {
+                "degrees": self.EAngleRotation,
+                "rule": "single_ray_field" if use_ray_geometry(self._backend_options) else "inclusive_equal_weights",
+            },
             "materials": materials,
         }
         if include_config:

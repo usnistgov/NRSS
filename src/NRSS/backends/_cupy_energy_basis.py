@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 
-_TENSOR_AXES = ((0, 0), (0, 1), (0, 2), (1, 1), (1, 2))  # xx, xy, xz, yy, yz
+_TENSOR_AXES = ((0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2))  # xx, xy, xz, yy, yz, zz
 XYZ_PRUNE_ZERO_FIELDS_KEY = "_private_xyz_prune_zero_fields"
 _COMPACT_TENSOR_PROJECTION_KERNELS = {}
 _WINDOWED_BASIS_KERNELS = None
@@ -299,7 +299,7 @@ def _basis_row_count(material, components):
 
 
 def _basis_coefficients(runtime, materials, energies, components):
-    diagonal_rows = [row for row, component in enumerate(components) if component in (0, 3)]
+    diagonal_rows = [row for row, component in enumerate(components) if component in (0, 3, 5)]
     counts = [_basis_row_count(material, components) for material in materials]
     coefficients = np.zeros((len(energies), len(components), sum(counts)), dtype=np.complex64)
     start = 0
@@ -338,7 +338,9 @@ def _nonzero_basis_rows(runtime, cp, materials, counts, coefficients):
         if not omitted[1:].any():
             continue
         if material.q_components is not None:
-            checks.extend(cp.all(cp.isfinite(arr)) for arr in material.q_components.values())
+            for field in material.q_components.values():
+                arrays = field if isinstance(field, tuple) else (field,)
+                checks.extend(cp.all(cp.isfinite(arr)) for arr in arrays)
             if material.fraction_basis:
                 checks.append(cp.all((material.f_A >= 0) & (material.f_A <= 1)))
         elif runtime._has_precomputed_runtime_reusables(material):
@@ -358,9 +360,14 @@ def _nonzero_basis_rows(runtime, cp, materials, counts, coefficients):
 
 def build_energy_basis(
     runtime, morphology, cp, materials, energies, window, mode, execution, *,
-    shape_override=None, recorder=None, xyz_plan=None, pixel_region=None,
+    shape_override=None, recorder=None, xyz_plan=None, pixel_region=None, ray_plan=None,
 ):
-    detector = runtime._detector_geometry(morphology, cp, shape_override=shape_override)
+    if ray_plan is None:
+        detector = runtime._detector_geometry(morphology, cp, shape_override=shape_override)
+        components = runtime._angle_family_plan(morphology).required_nt_components
+    else:
+        detector = None
+        components = ray_plan.components
     shape = tuple(morphology.NumZYX)
     order = morphology.backend_options["fourier_order"]
     virtual = None
@@ -368,8 +375,6 @@ def build_energy_basis(
     logical_window = window
     column_spans = endpoint_plan = None
     region_options = {} if pixel_region is None else {"pixel_region": pixel_region}
-    angle_family = runtime._angle_family_plan(morphology)
-    components = angle_family.required_nt_components
     coefficients, counts = _basis_coefficients(runtime, materials, energies, components)
     xyz = shape_override is not None and "virtual_3d_pad_to" in morphology.backend_options
     if xyz and morphology._backend_runtime_state.get(
@@ -386,8 +391,13 @@ def build_energy_basis(
         field_count = coefficients.shape[2]
         zero_fields_skipped = None
         destinations = np.arange(field_count, dtype=np.intp)
+    if ray_plan is not None:
+        indices = ray_plan.endpoints(energies, cp)
+        endpoint_plan = {"layout": "tiled_ray_union", "planner_arrays_bytes": math.prod(ray_plan.fft_shape) + 1}
+
     if shape_override is None:
-        indices = _detector_endpoint_union(runtime, morphology, cp, energies, detector, **region_options)
+        if ray_plan is None:
+            indices = _detector_endpoint_union(runtime, morphology, cp, energies, detector, **region_options)
         if pixel_region is not None:
             endpoint_plan = {"layout": "bitmap", "planner_arrays_bytes": pixel_region.size * detector.z_count}
         native, reflect = _native_indices(runtime, cp, shape, indices, True, order)
@@ -397,7 +407,9 @@ def build_energy_basis(
         with recorder.range("zpad_plan"):
             options = morphology.backend_options
             stencil = dc_indices(shape_override)
-            if xyz:
+            if ray_plan is not None:
+                indices = cp.union1d(indices, cp.asarray(stencil))
+            elif xyz:
                 from ._cupy_xyz_endpoints import XYZ_ENDPOINT_PLAN_KEY, xyz_endpoints
 
                 indices, column_spans, endpoint_plan = xyz_endpoints(
@@ -425,7 +437,7 @@ def build_energy_basis(
                 from ._cupy_virtual_xyz import XYZ_FACTORED_XY_KEY, VirtualXYZEvaluator, full_detector_kx
 
                 virtual_mode = "3d"
-                factored = morphology._backend_runtime_state.get(
+                factored = ray_plan is None and morphology._backend_runtime_state.get(
                     XYZ_FACTORED_XY_KEY, xyz_plan.factored_xy if xyz_plan is not None else False,
                 )
                 transform_kx = None
@@ -479,7 +491,13 @@ def build_energy_basis(
 
     def capture_weighted(row, vfrac, field):
         if row >= 0:
-            cp.multiply(vfrac, field, out=buffer)
+            if isinstance(field, tuple):
+                # Traceless Q supplies zz directly in the shared work field.
+                cp.add(*field, out=buffer)
+                cp.negative(buffer, out=buffer)
+                cp.multiply(vfrac, buffer, out=buffer)
+            else:
+                cp.multiply(vfrac, field, out=buffer)
             if fused_window:
                 window_scalar(buffer, *window, buffer)
             capture(row)

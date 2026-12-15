@@ -111,6 +111,11 @@ _BACKEND_ARRAY_CONTRACTS = {
             "fourier_order",
             "chi_convention",
             "rotation_convention",
+            "k_in",
+            "polarization",
+            "polarization_angle_deg",
+            "detector",
+            "interpolation",
             "virtual_z_pad_to",
             "virtual_3d_pad_to",
             "virtual_z_method",
@@ -627,6 +632,33 @@ def normalize_backend_options(
         normalized_options["total_chi_wedge_deg"] = normalize_total_chi_wedge_deg(
             options.get("total_chi_wedge_deg", spec.get("default_total_chi_wedge_deg", 90.0))
         )
+
+    geometry_keys = {"k_in", "polarization", "polarization_angle_deg", "detector", "interpolation"}
+    if geometry_keys.intersection(options):
+        from .._beam import BeamFrame, DEFAULT_DIRECTION, unit_vector
+        from .._detector_geometry import normalize_detector
+
+        try:
+            if "k_in" in options or "polarization" in options:
+                beam = BeamFrame.build(options.get("k_in", DEFAULT_DIRECTION), options.get("polarization"))
+                if "k_in" in options:
+                    normalized_options["k_in"] = beam.k_in
+                if "polarization" in options:
+                    normalized_options["polarization"] = unit_vector(options["polarization"], "polarization")
+            if "polarization_angle_deg" in options:
+                angle = float(options["polarization_angle_deg"])
+                if not np.isfinite(angle):
+                    raise ValueError("polarization_angle_deg must be finite.")
+                normalized_options["polarization_angle_deg"] = angle
+            if "detector" in options:
+                normalized_options["detector"] = normalize_detector(options["detector"])
+            if "interpolation" in options:
+                method = options["interpolation"]
+                if method not in ("nearest", "linear_intensity", "linear_amplitude"):
+                    raise ValueError("interpolation must be 'nearest', 'linear_intensity' or 'linear_amplitude'.")
+                normalized_options["interpolation"] = method
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise BackendOptionError(str(exc)) from exc
 
     return normalized_options
 

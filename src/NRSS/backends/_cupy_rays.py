@@ -1,0 +1,197 @@
+"""Gather compact Fourier tiles for calibrated rays and contract the optical tensor."""
+
+from dataclasses import dataclass
+from itertools import product
+import math
+import warnings
+
+import numpy as np
+
+from .._beam import BeamFrame, DEFAULT_DIRECTION
+from .._detector_geometry import DetectorGeometry, HC_EV_NM
+from ._cupy_energy_basis import _TENSOR_AXES, mix_endpoint_tensor
+
+
+_TILE_PIXELS = 16384
+_OUTSIDE_RAY = 1
+_OUTSIDE_FFT = 2
+_OUTSIDE_Q_MAX = 3
+
+
+@dataclass
+class _RayTile:
+    span: slice
+    out: object
+    solid_angle: object
+    reason: object
+    lower: object
+    upper: object
+    fraction: object
+
+    def corners(self, fft_shape, xp, method):
+        if method == "nearest":
+            coords = xp.where(self.fraction < 0.5, self.lower, self.upper)
+            yield coords, xp.ones(self.reason.shape, dtype=xp.float32)
+            return
+        bounds = (self.lower, self.upper)
+        weights = (1-self.fraction, self.fraction)
+        for corner in product(*[(0,) if n == 1 else (0, 1) for n in fft_shape]):
+            coords = xp.stack([bounds[corner[i]][:, i] for i in range(3)], axis=1)
+            w = weights[corner[0]][:, 0] * weights[corner[1]][:, 1] * weights[corner[2]][:, 2]
+            yield coords, w.astype(xp.float32)
+
+
+def _indices(coords, shape):
+    return (coords[:, 0] * shape[1] + coords[:, 1]) * shape[2] + coords[:, 2]
+
+
+def _polarized_field(tensor, components, electric, xp):
+    """Contract symmetric tensor coefficients with the incident field."""
+    polarized = xp.zeros((3, tensor.shape[-1]), dtype=tensor.dtype)
+    for value, i in zip(tensor, components):
+        a, b = _TENSOR_AXES[i]
+        polarized[a] += electric[b] * value
+        if a != b:
+            polarized[b] += electric[a] * value
+    return polarized
+
+
+def _intensity(field, outgoing, xp):
+    longitudinal = (outgoing * field).sum(axis=0)
+    transverse = field - outgoing * longitudinal
+    return (transverse.real**2 + transverse.imag**2).sum(axis=0)
+
+
+@dataclass
+class FourierRayPlan:
+    detector: DetectorGeometry
+    fft_shape: tuple[int, int, int]
+    voxel_nm: float
+    interpolation: str
+    fourier_order: str
+    q_max: float | None
+    components: tuple[int, ...]
+    angle_policy: str
+    requested_angles: tuple[float, float, float]
+
+    @classmethod
+    def build(cls, morphology, runtime, fft_shape):
+        options = morphology._backend_options
+        angles = runtime._angles_radians(morphology)
+        # Legacy E-angle averages rotate a sampled detector in-place. A panel
+        # on actual 3D rays uses a single transverse field in the lab instead.
+        policy = "single"
+        if len(angles) > 1:
+            policy = "single_after_legacy_angle_suppression"
+            if not morphology._backend_runtime_state.get("_private_ray_angle_warned"):
+                warnings.warn(
+                    "A calibrated or oblique ray geometry uses one incident polarization. "
+                    "The legacy multi-angle EAngleRotation average was suppressed. "
+                    "Set polarization or polarization_angle_deg to select its field.",
+                    UserWarning, stacklevel=4,
+                )
+                morphology._backend_runtime_state["_private_ray_angle_warned"] = True
+
+        default_angle = math.degrees(angles[0]) if len(angles) == 1 else 0.0
+        beam = BeamFrame.build(
+            options.get("k_in", DEFAULT_DIRECTION), options.get("polarization"),
+            options.get("polarization_angle_deg", default_angle),
+        )
+        detector = DetectorGeometry.build(beam, fft_shape, float(morphology.PhysSize), options.get("detector"))
+        components = tuple(i for i, (a, b) in enumerate(_TENSOR_AXES)
+                           if beam.electric_field[a] or beam.electric_field[b])
+        return cls(detector, fft_shape, float(morphology.PhysSize), options.get("interpolation", "linear_intensity"),
+                   options["fourier_order"], options.get("q_max"), components, policy,
+                   tuple(map(float, morphology.EAngleRotation)))
+
+    def tiles(self, energy, xp):
+        shape = self.fft_shape
+        center = xp.asarray([n//2 for n in shape])
+        end = xp.asarray(shape) - 1
+        step = 2 * np.pi / (xp.asarray(shape) * self.voxel_nm)
+        for start in range(0, math.prod(self.detector.shape), _TILE_PIXELS):
+            stop = min(start + _TILE_PIXELS, math.prod(self.detector.shape))
+            q, outgoing, valid, omega = self.detector.rays(energy, xp.arange(start, stop), xp)
+            logical = q[:, ::-1] / step + center
+            # A singleton spatial axis represents a thin sheet. Its transform
+            # has no resolved variation with that q component.
+            for axis, size in enumerate(shape):
+                if size == 1:
+                    logical[:, axis] = 0
+            # Snap only roundoff at exact lattice points and at support edges.
+            nearest = xp.rint(logical)
+            logical = xp.where(xp.abs(logical - nearest) < 2e-10, nearest, logical)
+            in_fft = xp.all((logical >= 0) & (logical <= end), axis=1)
+            within_limit = True if self.q_max is None else (q*q).sum(axis=1) <= self.q_max**2
+            reason = xp.where(~valid, _OUTSIDE_RAY, xp.where(~in_fft, _OUTSIDE_FFT,
+                              xp.where(within_limit, 0, _OUTSIDE_Q_MAX))).astype(xp.uint8)
+            safe = xp.where((reason == 0)[:, None], logical, 0)
+            lower = xp.floor(safe).astype(xp.int64)
+            upper = xp.minimum(lower + 1, end)
+            yield _RayTile(slice(start, stop), outgoing.T.astype(xp.float32), omega,
+                           reason, lower, upper, safe-lower)
+
+    def endpoints(self, energies, xp):
+        """Union the participating bins using one byte per logical FFT point."""
+        sentinel = math.prod(self.fft_shape)
+        selected = xp.zeros(sentinel + 1, dtype=xp.bool_)
+        for energy in dict.fromkeys(energies):
+            for tile in self.tiles(energy, xp):
+                live = tile.reason == 0
+                for coords, weight in tile.corners(self.fft_shape, xp, self.interpolation):
+                    endpoint = _indices(coords, self.fft_shape)
+                    selected[xp.where(live & (weight != 0), endpoint, sentinel)] = True
+        return xp.flatnonzero(selected[:-1])
+
+    def _center_phase(self, coords, xp):
+        # Rephase to the voxel-center origin before interpolating amplitudes.
+        # Uncorrected index-zero FFT phases can cancel adjacent endpoints.
+        shift = xp.asarray([(n-1)/(2*n) for n in self.fft_shape])
+        midpoint = xp.asarray([n//2 for n in self.fft_shape])
+        sign = 1 if self.fourier_order == "physical" else -1
+        return xp.exp(sign * 2j * np.pi * ((coords-midpoint) @ shift)).astype(xp.complex64)
+
+    def project(self, basis, energy_index, energy, xp):
+        count = math.prod(self.detector.shape)
+        result = xp.full(count, xp.nan, dtype=xp.float32)
+        coverage = xp.zeros(4, dtype=xp.int64)
+        k = 2 * math.pi / (HC_EV_NM / energy)
+        scale = np.float32((k*k/(4*np.pi))**2)
+        electric = np.asarray(self.detector.beam.electric_field, dtype=np.float32)
+        reasons = xp.arange(4, dtype=xp.uint8)
+        for tile in self.tiles(energy, xp):
+            coverage += (reasons[:, None] == tile.reason).sum(axis=1)
+            if basis.indices.size == 0:
+                continue
+            live = tile.reason == 0
+            amplitude_mode = self.interpolation == "linear_amplitude"
+            accum = xp.zeros((3, live.size), dtype=xp.complex64) if amplitude_mode else xp.zeros(
+                live.size, dtype=xp.float32,
+            )
+            for coords, weight in tile.corners(self.fft_shape, xp, self.interpolation):
+                values = xp.where(live & (weight != 0), _indices(coords, self.fft_shape), basis.indices[0])
+                tensor = mix_endpoint_tensor(xp, basis, energy_index, values)
+                field = _polarized_field(tensor, self.components, electric, xp)
+                if amplitude_mode:
+                    accum += field * (weight * self._center_phase(coords, xp))
+                else:
+                    accum += weight * _intensity(field, tile.out, xp)
+            intensity = _intensity(accum, tile.out, xp) if amplitude_mode else accum
+            if self.detector.pixel_counts:
+                intensity *= tile.solid_angle.astype(xp.float32)
+            result[tile.span] = xp.where(live, intensity * scale, xp.nan)
+        return result.reshape(self.detector.shape), coverage
+
+    def metadata(self):
+        return {
+            "beam": self.detector.beam.metadata(),
+            "detector": self.detector.metadata(),
+            "angle_policy": self.angle_policy,
+            "requested_angles_deg": self.requested_angles,
+            "angle_range_order": ("StartAngle", "IncrementAngle", "EndAngle"),
+            "interpolation": self.interpolation,
+            "projector": "on_shell_transverse",
+            "tensor_components": ["xx xy xz yy yz zz".split()[i] for i in self.components],
+            "q_max_nm_inv": self.q_max,
+            "thin_axes_ZYX": [axis for axis, n in zip("ZYX", self.fft_shape) if n == 1],
+        }

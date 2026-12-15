@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 import xarray as xr
 
+from .._morphology_hdf5 import json_record
 from . import _cupy_detector, _cupy_materials, _cupy_reduction
 from ._cupy_detector import _DETECTOR_GRID_CONVENTION
 from ._cupy_reduction import _ReducedResultPlan
@@ -329,6 +330,7 @@ class CupyScatteringResult:
     num_zyx: tuple[int, int, int]
     padding_attrs: dict[str, Any] | None = None
     detector_slices: tuple[slice, slice] | None = None
+    calibrated_detector: Any | None = None
 
     def to_backend_array(self):
         return self.data
@@ -337,6 +339,22 @@ class CupyScatteringResult:
         scattering_data = _materialize_backend_array(self.data)
         ny, nx = self.num_zyx[1:]
         d = self.phys_size
+        if self.calibrated_detector is not None:
+            detector = self.calibrated_detector
+            ay, ax = detector.axes()
+            if detector.kind == "physical":
+                ny, nx = detector.shape
+                dims = ("energy", "detector_y", "detector_x")
+                coords = {"detector_y": np.arange(ny), "detector_x": np.arange(nx),
+                          "v_mm": ("detector_y", ay), "u_mm": ("detector_x", ax)}
+            else:
+                dims = ("energy", "qy", "qx")
+                coords = {"qy": ay, "qx": ax}
+            return xr.DataArray(
+                scattering_data, dims=dims, coords={**coords, "energy": list(self.energies)},
+                attrs={"phys_size_nm": float(d), "z_dim": int(self.num_zyx[0]),
+                       "detector_grid_convention": f"{detector.kind}_rays_v1", **(self.padding_attrs or {})},
+            )
         qy = 2 * np.pi * np.fft.fftshift(np.fft.fftfreq(ny, d=d))
         qx = 2 * np.pi * np.fft.fftshift(np.fft.fftfreq(nx, d=d))
         if self.detector_slices is not None:
@@ -842,9 +860,11 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
 
     def _assemble_result(
         self, morphology, result_data, energies, reduction_plan=None, shape_override=None, padding_attrs=None,
-        detector_window=None,
+        detector_window=None, ray_metadata=None, ray_detector=None,
     ):
         provenance = morphology._backend_provenance()
+        if ray_metadata is not None:
+            provenance["ray_geometry"] = json_record(ray_metadata)
         if reduction_plan is None:
             result = CupyScatteringResult(
                 data=result_data,
@@ -856,6 +876,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
                     **({} if detector_window is None else detector_window.attrs),
                 },
                 detector_slices=None if detector_window is None else detector_window.slices,
+                calibrated_detector=ray_detector,
             )
         elif reduction_plan.result_layout == "integrated":
             result = CupyIntegratedResult(

@@ -7,6 +7,8 @@ import math
 
 import numpy as np
 
+from .._beam import use_ray_geometry
+
 
 XYZ_ENERGY_TILE_KEY = "_private_xyz_energy_tile"
 
@@ -27,7 +29,7 @@ def _try_basis(build_basis, energies, cp):
 
 
 def _project_smaller_basis_tiles(
-    runtime, morphology, cp, ndimage, recorder, energies, build_basis, projection_demand, shape,
+    cp, energies, build_basis, project_energy, shape,
 ):
     start = 0
     width = max(1, len(energies) // 2)
@@ -48,9 +50,7 @@ def _project_smaller_basis_tiles(
             width = max(1, width // 2)
             continue
         for index, energy in enumerate(tile):
-            yield runtime._run_energy_from_basis(
-                morphology, basis, "compact_r2c", index, energy, cp, ndimage, recorder, projection_demand,
-            )
+            yield project_energy(basis, index, energy)
         del basis
         start += len(tile)
 
@@ -83,14 +83,28 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
     active_chunk_buffer_index = 0
     active_chunk_start = 0
     active_chunk_fill = 0
-    runtime_materials = recorder.measure("A2", lambda: runtime._runtime_material_views(morphology, cp))
     window = None
     energy_basis = None
     tiled_energies = None
     basis_mode = "compact_r2c"
     virtual_shape = runtime._virtual_padding_shape(morphology)
     padding_attrs = runtime._virtual_padding_metadata(morphology, virtual_shape)
-    if q_max is not None:
+    ray_plan = None
+    ray_counts = []
+    if use_ray_geometry(morphology._backend_options):
+        from ._cupy_rays import FourierRayPlan
+
+        ray_plan = FourierRayPlan.build(morphology, runtime, virtual_shape or tuple(morphology.NumZYX))
+        if reduced_result and (
+            ray_plan.detector.kind != "reciprocal"
+            or not np.allclose(ray_plan.detector.normal, ray_plan.detector.beam.k_in, rtol=0, atol=1e-10)
+        ):
+            raise ValueError("This detector frame requires result_layout='detector'.")
+    material_options = {} if ray_plan is None else {"required_components": ray_plan.components}
+    runtime_materials = recorder.measure(
+        "A2", lambda: runtime._runtime_material_views(morphology, cp, **material_options),
+    )
+    if q_max is not None and ray_plan is None:
         logical_shape = runtime._shape_tuple(morphology, virtual_shape)
         if result_layout == "detector":
             from ._cupy_q_window import CartesianQWindow
@@ -121,7 +135,9 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
     if projection_demand is not None and projection_demand.source.shape != projection_demand.logical_shape:
         virtual_options["pixel_region"] = projection_demand.source
     xyz_plan = None
-    if virtual_shape is not None and "virtual_3d_pad_to" in morphology.backend_options:
+    if ray_plan is not None:
+        virtual_options["ray_plan"] = ray_plan
+    if ray_plan is None and virtual_shape is not None and "virtual_3d_pad_to" in morphology.backend_options:
         from ._cupy_xyz_policy import xyz_performance_plan
 
         xyz_plan = xyz_performance_plan(
@@ -129,6 +145,19 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             energies, result_layout, result_residency, chunk_size,
         )
         virtual_options["xyz_plan"] = xyz_plan
+    if ray_plan is None:
+        def project_energy(basis, index, energy):
+            return runtime._run_energy_from_basis(
+                morphology, basis, basis_mode, index, energy, cp, ndimage, recorder, projection_demand,
+            )
+    else:
+        def project_energy(basis, index, energy):
+            if recorder.execution is not None:
+                recorder.execution.record_tile("compact_r2c_rays", (energy,))
+            projection, counts = recorder.measure("D", lambda: ray_plan.project(basis, index, energy, cp))
+            ray_counts.append(counts)
+            return projection
+
     result_data = None
     try:
         window = recorder.measure(
@@ -162,8 +191,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         if energy_basis is None:
             _reclaim_workspace(cp)
             tiled_energies = _project_smaller_basis_tiles(
-                runtime, morphology, cp, ndimage, recorder, energies, build_basis,
-                projection_demand, runtime._shape_tuple(morphology, virtual_shape),
+                cp, energies, build_basis, project_energy, runtime._shape_tuple(morphology, virtual_shape),
             )
         else:
             runtime_materials = None
@@ -173,7 +201,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         tile_request = morphology._backend_runtime_state.get(
             XYZ_ENERGY_TILE_KEY, xyz_plan.energy_tile if xyz_plan is not None else None,
         )
-        if energy_basis is not None and tile_request is not None:
+        if ray_plan is None and energy_basis is not None and tile_request is not None:
             from ._cupy_energy_tiles import make_xyz_energy_projector
 
             projector = make_xyz_energy_projector(
@@ -202,10 +230,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
                     if tiled_energies is not None:
                         projection = next(tiled_energies)
                     else:
-                        projection = runtime._run_energy_from_basis(
-                            morphology, energy_basis, basis_mode, energy_index, energy, cp, ndimage, recorder,
-                            projection_demand,
-                        )
+                        projection = project_energy(energy_basis, energy_index, energy)
                 if detector_window is not None:
                     projection = detector_window.select(projection, energy, cp, cropped=projection_demand is not None)
                 if reduction_plan is None and reduced_result:
@@ -408,7 +433,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         if window is not None:
             del window
         del runtime_materials, energy_basis
-    if q_max is not None and recorder.execution is not None:
+    if q_max is not None and ray_plan is None and recorder.execution is not None:
         report = {
             "q_max": q_max,
             "returned_cells": result_data.size,
@@ -429,6 +454,14 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         recorder.execution.q_window = report
     if radial_window is not None:
         reduction_plan = radial_window.public_plan(reduction_plan, result_data.shape)
+    ray_options = {}
+    if ray_plan is not None:
+        ray_plan_attributes = ray_plan.metadata()
+        ray_plan_attributes["support_counts"] = {
+            "columns": ["valid", "outside_ray", "outside_fft", "outside_q_max"],
+            "by_energy": cp.asnumpy(cp.stack(ray_counts)).tolist(),
+        }
+        ray_options = {"ray_metadata": ray_plan_attributes, "ray_detector": ray_plan.detector}
     result = recorder.measure(
         "F",
         lambda: runtime._assemble_result(
@@ -439,6 +472,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             shape_override=virtual_shape,
             padding_attrs=padding_attrs,
             detector_window=detector_window,
+            **ray_options,
         ),
     )
     output = result.to_xarray() if return_xarray else result

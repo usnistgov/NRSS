@@ -110,7 +110,7 @@ def build_precomputed_runtime_fields_gpu(runtime, *, vfrac, s, theta, psi, cp) -
     }
 
 
-def _stage_q(runtime, morphology, material_id, material, staging_reports):
+def _stage_q(runtime, morphology, material_id, material, staging_reports, required_components):
     def stage(field, name):
         return runtime._stage_runtime_field(
             field, field_name=name, material_id=material_id,
@@ -129,10 +129,10 @@ def _stage_q(runtime, morphology, material_id, material, staging_reports):
     )
     components = {}
     if birefringent:
-        components = {
-            index: stage(fields[names[index]], names[index])
-            for index in runtime._angle_family_plan(morphology).required_nt_components
-        }
+        requested = tuple(i for i in required_components if i < len(names))
+        staging = tuple(dict.fromkeys((*requested, 0, 3))) if 5 in required_components else requested
+        packed = {i: stage(fields[names[i]], names[i]) for i in staging}
+        components = {i: (packed[0], packed[3]) if i == 5 else packed[i] for i in required_components}
     f = q.f_A if birefringent and q.optical_convention == "population" else None
     if "f_A" in fields and f is not None:
         f = stage(f, "f_A")
@@ -148,14 +148,18 @@ def _stage_q(runtime, morphology, material_id, material, staging_reports):
     )
 
 
-def runtime_material_views(runtime, morphology, cp):
+def runtime_material_views(runtime, morphology, cp, required_components=None):
     runtime_contract = morphology._runtime_compute_contract
     staging_reports = []
     runtime_materials = []
     use_host_reusables = runtime._uses_host_reusable_precompute(morphology)
     for material_id, material in morphology.materials.items():
         if material.Q is not None:
-            runtime_materials.append(_stage_q(runtime, morphology, material_id, material, staging_reports))
+            if required_components is None:
+                required_components = runtime._angle_family_plan(morphology).required_nt_components
+            runtime_materials.append(_stage_q(
+                runtime, morphology, material_id, material, staging_reports, required_components,
+            ))
             continue
         is_full_isotropic = morphology._material_is_explicit_isotropic(material) or (
             runtime._material_is_runtime_zero_field(morphology, material, cp)
