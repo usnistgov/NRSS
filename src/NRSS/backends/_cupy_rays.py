@@ -77,11 +77,12 @@ class FourierRayPlan:
     @classmethod
     def build(cls, morphology, runtime, fft_shape):
         options = morphology._backend_options
-        angles = runtime._angles_radians(morphology)
+        angles = tuple(map(float, morphology.EAngleRotation))
+        angle_count = runtime._num_angles(morphology)
         # Legacy E-angle averages rotate a sampled detector in-place. A panel
         # on actual 3D rays uses a single transverse field in the lab instead.
         policy = "single"
-        if len(angles) > 1:
+        if angle_count > 1:
             policy = "single_after_legacy_angle_suppression"
             if not morphology._backend_runtime_state.get("_private_ray_angle_warned"):
                 warnings.warn(
@@ -92,7 +93,7 @@ class FourierRayPlan:
                 )
                 morphology._backend_runtime_state["_private_ray_angle_warned"] = True
 
-        default_angle = math.degrees(angles[0]) if len(angles) == 1 else 0.0
+        default_angle = angles[0] if angle_count == 1 else 0.0
         beam = BeamFrame.build(
             options.get("k_in", DEFAULT_DIRECTION), options.get("polarization"),
             options.get("polarization_angle_deg", default_angle),
@@ -102,7 +103,7 @@ class FourierRayPlan:
                            if beam.electric_field[a] or beam.electric_field[b])
         return cls(detector, fft_shape, float(morphology.PhysSize), options.get("interpolation", "linear_intensity"),
                    options["fourier_order"], options.get("q_max"), components, policy,
-                   tuple(map(float, morphology.EAngleRotation)))
+                   angles)
 
     def tiles(self, energy, xp):
         shape = self.fft_shape
@@ -124,7 +125,7 @@ class FourierRayPlan:
             in_fft = xp.all((logical >= 0) & (logical <= end), axis=1)
             reason = xp.where(valid, xp.where(in_fft, 0, _OUTSIDE_FFT), _OUTSIDE_RAY)
             if self.q_max is not None:
-                outside_q = (q*q).sum(axis=1) > self.q_max**2
+                outside_q = xp.linalg.norm(q, axis=1) > self.q_max
                 reason = xp.where((reason == 0) & outside_q, _OUTSIDE_Q_MAX, reason)
             reason = reason.astype(xp.uint8)
             safe = xp.where((reason == 0)[:, None], logical, 0)

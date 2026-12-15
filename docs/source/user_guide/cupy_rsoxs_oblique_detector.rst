@@ -27,7 +27,7 @@ The coordinate names ``qx`` and ``qy`` index the panel's u and v directions,
 which the geometry metadata gives in laboratory XYZ.
 
 An example physical panel with a positive 6° arm angle about laboratory Y
-and a fractional beam center is configured as follows.
+and a fractional reference pixel is configured as follows.
 
 .. code-block:: python
 
@@ -76,3 +76,7 @@ per-pixel solid angle evaluated at the center of each pixel. Pixel
 integration and instrument response require additional modeling.
 Calibrated physical and non-beam-aligned reciprocal panels use
 ``result_layout="detector"``.
+
+For a beam-aligned reciprocal panel the azimuth increases from u toward v.
+Sector reductions center on the effective incident field within that plane
+and record the angle relative to u in ``sector_polarization_offset_deg``.

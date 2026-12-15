@@ -100,6 +100,12 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             or not np.allclose(ray_plan.detector.normal, ray_plan.detector.beam.k_in, rtol=0, atol=1e-10)
         ):
             raise ValueError("This detector frame requires result_layout='detector'.")
+        if reduced_result:
+            detector = ray_plan.detector
+            e = detector.beam.electric_field
+            offset = math.degrees(math.atan2(np.dot(e, detector.v), np.dot(e, detector.u)))
+            padding_attrs = {**(padding_attrs or {}), "detector_grid_convention": "reciprocal_rays_v1",
+                             "sector_polarization_offset_deg": offset}
     material_options = {} if ray_plan is None else {"required_components": ray_plan.components}
     runtime_materials = recorder.measure(
         "A2", lambda: runtime._runtime_material_views(morphology, cp, **material_options),
@@ -131,7 +137,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         projection_demand = ProjectionDemand.plan(
             runtime, morphology, cp, logical_shape[1:], detector_window, reduction_plan,
         )
-    virtual_options = {"shape_override": virtual_shape, "recorder": recorder} if padding_attrs else {}
+    virtual_options = {"shape_override": virtual_shape, "recorder": recorder} if virtual_shape else {}
     if projection_demand is not None and projection_demand.source.shape != projection_demand.logical_shape:
         virtual_options["pixel_region"] = projection_demand.source
     xyz_plan = None

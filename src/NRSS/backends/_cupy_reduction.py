@@ -154,6 +154,8 @@ def plan_detector_reduction(
                     "stored in the q_abs coordinate."
                 )
 
+    offset = attrs["sector_polarization_offset_deg"]
+    sector_angles = chi - offset if offset else chi
     device_all_chi_weights = None
     device_sector_weights = None
     channel_names: tuple[str, ...] = ()
@@ -169,7 +171,7 @@ def plan_detector_reduction(
         attrs["total_chi_wedge_deg"] = total_chi_wedge_deg
         result_shape = (len(energies), len(channel_names), q.size)
         device_sector_weights = cp.asarray(
-            runtime._sector_mean_weights(chi, total_chi_wedge_deg),
+            runtime._sector_mean_weights(sector_angles, total_chi_wedge_deg),
             dtype=cp.float64,
         )
     elif result_layout == "i_a":
@@ -179,7 +181,7 @@ def plan_detector_reduction(
         result_shape = (len(energies), len(channel_names), q.size)
         device_all_chi_weights = cp.asarray(np.ones(chi.size, dtype=np.float64))
         device_sector_weights = cp.asarray(
-            runtime._sector_mean_weights(chi, total_chi_wedge_deg),
+            runtime._sector_mean_weights(sector_angles, total_chi_wedge_deg),
             dtype=cp.float64,
         )
     else:
