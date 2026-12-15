@@ -125,8 +125,8 @@ def _run(materials, spacing, options, angles=(0, 0, 0)):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("q_field", (False, True))
-def test_rank_one_field_rotation_and_susceptibility(q_field):
-    shape = (9, 13, 17)
+@pytest.mark.parametrize("shape", ((9, 13, 17), (1, 33, 35)))
+def test_rank_one_field_rotation_and_susceptibility(q_field, shape):
     pitch = (3., 4.)
     C = np.array([24., 18., 85.])
     settings = dict(kind="physical", shape_yx=(2, 3), center_mm=C, pitch_mm=pitch, pointing="fixed",
@@ -147,10 +147,13 @@ def test_rank_one_field_rotation_and_susceptibility(q_field):
             k = 2*np.pi*np.asarray(ENERGIES)/1239.84197
             peak = ((k*k/(4*np.pi))**2 * abs(chi)**2)[:, None, None]
             expected = peak * (director @ e)**2 * (1 - (outgoing @ director)**2)
+            assert np.isfinite(panel.values).all()
+            geometry = json.loads(panel.attrs["ray_geometry"])
+            assert geometry["thin_axes_ZYX"] == (["Z"] if shape[0] == 1 else [])
             np.testing.assert_allclose(panel.values/peak, expected/peak, rtol=5e-5, atol=2e-8)
             if np.array_equal(director, Z):
                 z_peak.append(np.max(panel.values))
-                channels = json.loads(panel.attrs["ray_geometry"])["tensor_components"]
+                channels = geometry["tensor_components"]
                 assert ("zz" in channels) == bool(degrees and np.array_equal(axis, Y))
     assert z_peak[0] < 1e-14 < min(z_peak[1:])
 
@@ -181,3 +184,47 @@ def test_matched_physical_pixel_cutoff_and_single_field():
     assert np.isnan(masked).all()
     far = _run(materials, spacing, {**options, "detector": {**detector, "center_mm": -100*u + s}})
     assert np.isnan(far.values).all()
+
+
+@pytest.mark.parametrize("energy", (284.8, 310.))
+def test_grating_order_and_detector_coordinate(energy):
+    """Resolve grating orders in the sample frame, including loss of support."""
+    shape, spacing = (32, 80, 200), 1.
+    k = 2*np.pi*energy/1239.84197
+    ny, nx = shape[1:]
+    for tilt in (-45., -30., 0., 30., 45.):
+        a = np.deg2rad(tilt)
+        beam = BeamFrame.build((np.sin(a), 0., np.cos(a)))
+
+        def panel(kind, pointing, **opts):
+            settings = normalize_detector(dict(kind=kind, pointing=pointing, **opts))
+            return DetectorGeometry.build(beam, shape, spacing, settings)
+
+        fixed = panel("reciprocal", "fixed")
+        following = panel("reciprocal", "following")
+        for order in (-3, -1, 1, 3):
+            g = order*2*np.pi/40.
+            pixel = np.array([(ny//2)*nx + nx//2 + 5*order])
+            u_q, _, u_ok, _ = following.rays(energy, pixel, np)
+            w = np.sqrt(k*k-g*g)-k
+            expected_u = [g*np.cos(a)+w*np.sin(a), 0., -g*np.sin(a)+w*np.cos(a)]
+            assert u_ok[0]
+            np.testing.assert_allclose(u_q[0], expected_u, rtol=0, atol=2e-12)
+
+            q, _, ok, _ = fixed.rays(energy, pixel, np)
+            x_out = np.sin(a)+g/k
+            assert ok[0] == (abs(x_out) <= 1.)
+            if not ok[0]:
+                continue
+            beta = np.arcsin(x_out)
+            expected = [g, 0., k*(np.cos(beta)-np.cos(a))]
+            np.testing.assert_allclose(q[0], expected, rtol=0, atol=2e-12)
+            arm = panel("physical", "following", shape_yx=(1, 1), pitch_mm=.1,
+                        distance_mm=150., arm_axis_lab=Y, arm_angle_deg=np.rad2deg(beta-a))
+            hit, _, supported, _ = arm.rays(energy, np.array([0]), np)
+            assert supported[0]
+            np.testing.assert_allclose(hit[0], expected, rtol=0, atol=2e-12)
+            if tilt == 30. and order == 1:
+                centers = 40.*np.arange(-2, 3)
+                np.testing.assert_allclose(abs(np.exp(-1j*hit[0, 0]*centers).sum())**2, 25.)
+                assert abs(np.exp(-1j*u_q[0, 0]*centers).sum())**2 < 2.
