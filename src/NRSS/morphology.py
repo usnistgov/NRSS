@@ -218,48 +218,14 @@ class Morphology:
     input_mapping : dict
         A dictionary to handle specific configuration input types
 
-    numMaterial : int
-        Number of materials present in the morphology
-
     materials : dict
         A dictionary of Material objects
-
-    PhysSize : float
-        The physical size of each cubic voxel's three dimensions
 
     NumZYX : tuple or list
         Number of voxels in the Z, Y, and X directions (NumZ, NumY, NumX)
 
-    config : dict
-        A dictionary of configuration parameters for CyRSoXS
-
     create_cy_object : bool
-        Boolean value that decides if the CyRSoXS objects are created upon instantiation
-
-    simulated : bool
-        Boolean value that tracks whether or not the simulation has been run
-
-    Methods
-    -------
-    load_morph_hdf5(hdf5_file, create_cy_object=True)
-        Class method that creates a Morphology object from a morphology HDF5 file
-
-    create_inputData()
-        Creates a CyRSoXS InputData object and populates it with parameters from self.config
-
-    create_optical_constants()
-        Creates a CyRSoXS RefractiveIndex object and populates it with optical constants from the materials dict
-
-    create_voxel_data()
-        Creates a CyRSoXS VoxelData object and populates it with the voxel information from the materials dict
-
-    run(stdout=True,stderr=True, return_xarray=True, print_vec_info=False)
-        Creates a CyRSoXS ScatteringPattern object if not already created, and submits all CyRSoXS objects to 
-        run the simulation
-
-    scattering_to_xarray(return_xarray=True,print_vec_info=False)
-        Returns the native scattering result as xarray for
-        further analysis
+        Prepare backend runtime objects on construction when true.
     '''
 
     config_default = {'CaseType': 0, 'Energies': [270.0], 'EAngleRotation': [0.0, 1.0, 0.0],
@@ -805,6 +771,7 @@ class Morphology:
 
     @property
     def simulated(self):
+        """Whether the morphology currently has a completed simulation."""
         return self._simulated
 
     @property
@@ -869,6 +836,7 @@ class Morphology:
 
     @property
     def PhysSize(self):
+        """Edge length of each cubic voxel in nanometers."""
         return self._PhysSize
 
     @PhysSize.setter
@@ -880,6 +848,7 @@ class Morphology:
 
     @property
     def numMaterial(self):
+        """Number of materials in the morphology."""
         return self._numMaterial
 
     def _refresh_backend_info(self):
@@ -1048,6 +1017,7 @@ class Morphology:
 
     @property
     def config(self):
+        """Effective simulation configuration as a dictionary."""
         return {key: self.__dict__['_'+key] for key in self.config_default}
 
     @config.setter
@@ -1124,6 +1094,7 @@ class Morphology:
         return self._backend_runtime.prepare(self)
 
     def create_inputData(self):
+        """Recreate the deprecated inputData view of the current configuration."""
         warn_redirect("method", "'create_inputData'", "morph.inputData")
         self.inputData = _LegacyInputDataProxy(self)
         if self.NumZYX is None and self.materials:
@@ -1134,6 +1105,7 @@ class Morphology:
         warn_redirect("method", "'config_to_inputData'", "morph.config")
 
     def create_update_cy(self):
+        """Prepare the runtime through a deprecated alias for ``prepare()``."""
         warn_redirect("method", "'create_update_cy'", "morph.prepare()")
         self.prepare()
 
@@ -1171,8 +1143,8 @@ class Morphology:
         for i in range(1, self._numMaterial+1):
             write_opts(self.materials[i].opt_constants, i, path)
 
-    # submit to CyRSoXS
     def run(self, stdout=True, stderr=True, return_xarray=True, print_vec_info=False, validate=False):
+        """Run the simulation and return its configured result as xarray by default."""
         return self._backend_runtime.run(
             self,
             stdout=stdout,
@@ -1183,6 +1155,7 @@ class Morphology:
         )
 
     def scattering_to_xarray(self, return_xarray=True, print_vec_info=False):
+        """Convert the most recent simulation result to xarray."""
         if self._backend_result is None:
             warnings.warn("You haven't run your simulation yet", stacklevel=2)
             return None
@@ -1357,7 +1330,7 @@ class Morphology:
 
 class OpticalConstants:
     '''
-    Object to hold dielectric optical constants in a format compatible with CyRSoXS
+    Optical constants for each energy in the NRSS material format.
 
     Attributes
     ----------
@@ -1368,15 +1341,6 @@ class OpticalConstants:
         Dictionary of optical constants, where each energy is a key in the dict
     name : str
         String identifying the element or material for these optical constants
-
-    Methods
-    -------
-    calc_constants(energies, reference_data, name='unkown')
-        Interpolates optical constant data to the list of energies provided
-    load_matfile(matfile, name='unknown')
-        Creates an OpticalConstants object from a previously written MaterialX.txt file
-    create_vacuum(energies)
-        Convenience function to populate zeros for all optical constants
 
     '''
 
@@ -1392,6 +1356,7 @@ class OpticalConstants:
 
     @classmethod
     def calc_constants(cls, energies, reference_data, name='unknown'):
+        """Interpolate the reference optical constants onto the requested energies."""
         deltabeta = dict()
         for energy in energies:
             dPara = np.interp(energy, reference_data['Energy'], reference_data['DeltaPara'])
@@ -1403,10 +1368,12 @@ class OpticalConstants:
 
     @classmethod
     def load_matfile(cls, matfile, name='unknown'):
+        """Load optical constants from a MaterialX.txt file."""
         energies, deltabeta = read_material(matfile)
         return cls(energies, deltabeta, name=name)
 
     def create_vacuum(self, energies):
+        """Set delta and beta to zero at each requested energy."""
         deltabeta = dict()
         for energy in energies:
             deltabeta[energy] = [0.0, 0.0, 0.0, 0.0]

@@ -1,6 +1,9 @@
 # NIST RSoXS Simulation Suite
 Python and C++/CUDA codebase for simulating Resonant Soft X-ray Scattering
 
+The [compact Born migration guide](docs/source/user_guide/compact_born_migration.rst)
+covers the locked uv environment, historical conventions, and executable examples.
+
 Legal
 =====
 

@@ -27,7 +27,7 @@ The compact CuPy solver accepts historical NRSS backend and execution
 path names as deprecated aliases.
 
 NRSS Tutorials
-__________
+______________
 
 Several tutorials are available in the `tutorials <https://github.com/usnistgov/NRSS/tree/main/tutorials>`_ 
 folder. Most of these tutorials include Jupyter notebooks with explanatory prose, example code, and code use strategies.
@@ -44,12 +44,12 @@ Both notebooks additionally include calculation code to predict binary contrast 
 indices in real materials.
 
 Tutorial Series Overview
-^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^
 
 NRSS provides several tutorial series to help you get started with different aspects of the software:
 
 3D Polymer Adsorption
---------------------
+---------------------
 A series of tutorials demonstrating NRSS modeling and simulation capabilities:
 
 1. `Basic Model Setup <https://github.com/usnistgov/NRSS/blob/main/src/NRSS_tutorials/3D_polymer_adsorption/01_polymer_adsorption_model.ipynb>`_: Introduction to setting up NRSS simulations, including environment configuration, defining model parameters, and working with optical constants for materials like polystyrene (PS) and silicon dioxide (SiO2).
@@ -66,7 +66,7 @@ A series of tutorials demonstrating NRSS modeling and simulation capabilities:
 
 
 Multi-Walled Carbon Nanotubes (MWCNTs)
-------------------------------------
+--------------------------------------
 This series focuses on applying NRSS to study the structure and properties of multi-walled carbon nanotubes using various experimental techniques and modeling approaches.
 
 1. `Historical RSoXS Analysis <https://github.com/usnistgov/NRSS/blob/aa8191587cfef8d5b45b88b5569d936139d28118/src/NRSS_tutorials/MWCNTs/nb1_rsoxs.ipynb>`_: A detailed walkthrough of resonant soft X-ray scattering data processing for MWCNT samples. Learn how to import, process, and analyze RSoXS data, including background subtraction, normalization, and initial interpretation.
@@ -76,7 +76,7 @@ This series focuses on applying NRSS to study the structure and properties of mu
 3. `NRSS Modeling <https://github.com/usnistgov/NRSS/blob/main/src/NRSS_tutorials/MWCNTs/nb3_nrss.ipynb>`_: Demonstrates how to build and apply NRSS models to MWCNT systems. Learn to combine RSoXS and NEXAFS data with NRSS modeling to extract detailed structural information about MWCNT organization and properties.
 
 KKcalc Integration
-----------------
+------------------
 These tutorials show how to determine optical constants from experimental data using the Kramers-Kronig calculator (KKcalc) and integrate them into NRSS simulations.
 
 1. `PS-PMMA Analysis <https://github.com/usnistgov/NRSS/blob/main/src/NRSS_tutorials/kkcalc_for_NRSS/kkcalc_ps_pmma_xr.ipynb>`_: A step-by-step guide to determining scalar complex refractive indices from NEXAFS data of PS and PMMA. Learn the complete workflow from raw data processing to final optical constant determination, including data validation and error analysis.
@@ -85,15 +85,16 @@ These tutorials show how to determine optical constants from experimental data u
 
 
 Core-Shell Radial Disk in the NRSS
-^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 The `Core-Shell Morphology tutorial <https://github.com/usnistgov/NRSS/blob/main/src/NRSS_tutorials/pybind/MorphologyClass.ipynb>`_
 builds a radial disk, simulates it in Python, and reduces its scattering with NRSS.
 The `archived command-line tutorial <https://github.com/usnistgov/NRSS/blob/aa8191587cfef8d5b45b88b5569d936139d28118/src/NRSS_tutorials/coreshell_disk/CoreShell.ipynb>`_
 documents historical reproduction.
 
 Polymer Grafted Nanoparticles (PGNs)
-^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 * `Polymer Grafted Nanoparticles <https://github.com/usnistgov/NRSS/blob/main/src/NRSS_tutorials/polymer_grafted_nanoparticles/parametric_pgn_model.ipynb>`_
+
 This tutorial demonstrates how to simulate resonant soft X-ray scattering from polymer-grafted nanoparticles using a parametric model. 
 The model is based on published work examining polystyrene-grafted gold nanoparticles, and allows exploration of orientation decay 
 away from particle surfaces. The tutorial includes both morphology generation and NRSS simulation, with a focus on the carbon K-edge 

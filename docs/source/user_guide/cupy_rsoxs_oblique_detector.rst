@@ -1,5 +1,5 @@
 Oblique incidence and calibrated detectors
-=========================================
+==========================================
 
 NRSS uses right-handed laboratory XYZ coordinates with morphology arrays
 stored in ZYX order. The sample-to-detector beam direction at normal
