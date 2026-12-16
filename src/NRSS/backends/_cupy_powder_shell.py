@@ -14,6 +14,9 @@ from ._cupy_energy_basis import _TENSOR_AXES
 
 _SHELL_TILE = 4
 _DIRECTION_TILE = 4096
+_GRAM_BLOCK_MAX_DIRECTIONS = 4608
+_GRAM_BLOCK_MAX_SHELLS = 16
+_GRAM_BLOCK_SCRATCH_BUDGET = 256 * 2**20
 SHELL_METHOD_KEY = "_private_powder_3d_method"
 
 
@@ -135,13 +138,14 @@ class ShellPowderPlan:
     def components(self):
         return self.rays.components
 
-    def _blocks(self, cp):
+    def _blocks(self, cp, block_shape=None):
         n, t, b, weights = self.frame
-        for start in range(0, self.radii.size, _SHELL_TILE):
-            shells = slice(start, min(start + _SHELL_TILE, self.radii.size))
+        shell_count, direction_count = block_shape or (_SHELL_TILE, _DIRECTION_TILE)
+        for start in range(0, self.radii.size, shell_count):
+            shells = slice(start, min(start + shell_count, self.radii.size))
             radii = self.radii[shells]
-            for origin in range(0, len(n), _DIRECTION_TILE):
-                span = slice(origin, origin + _DIRECTION_TILE)
+            for origin in range(0, len(n), direction_count):
+                span = slice(origin, origin + direction_count)
                 points = (radii[:, None, None] * n[span]).reshape(-1, 3)
                 tile = self.rays.tile_for_rays(points, points, cp.ones(points.shape[0], dtype=cp.bool_), None, cp)
                 yield shells, tile, n[span], t[span], b[span], weights[span]
@@ -181,13 +185,41 @@ class ShellPowderPlan:
     def _scaled(self, cp, result, covered, k):
         return cp.where(covered & (self.radii <= 2*k), result * (k*k/(4*np.pi))**2, cp.nan)
 
+    def _gram_block_shape(self, cp, rank):
+        normal = (_SHELL_TILE, _DIRECTION_TILE)
+        nodes = len(self.frame[0])
+        if nodes < _DIRECTION_TILE or self.radii.size <= _SHELL_TILE:
+            return normal
+        directions = min(nodes, _GRAM_BLOCK_MAX_DIRECTIONS)
+        free, _ = cp.cuda.runtime.memGetInfo()
+        budget = min(_GRAM_BLOCK_SCRATCH_BUDGET, free // 4)
+        # Reserve space for both sampled and mapped tensors, frame matrices,
+        # geometry and per-corner intermediates. Budget temporary storage per
+        # point. CuPy and cuBLAS can allocate additional workspace.
+        bytes_per_point = 768 * (rank + 1) + 256
+        shells = min(_GRAM_BLOCK_MAX_SHELLS, budget // (directions * bytes_per_point))
+        return (shells, directions) if shells > _SHELL_TILE else normal
+
     def _assemble_grams(self, cp, basis, mapping):
+        normal = (_SHELL_TILE, _DIRECTION_TILE)
+        block_shape = self._gram_block_shape(cp, mapping.shape[1])
+        if block_shape != normal:
+            try:
+                return self._assemble_gram_blocks(cp, basis, mapping, block_shape)
+            except cp.cuda.memory.OutOfMemoryError:
+                pass
+            # The failed frame has released its scratch arrays by this point.
+            cp.cuda.get_current_stream().synchronize()
+            cp.get_default_memory_pool().free_all_blocks()
+        return self._assemble_gram_blocks(cp, basis, mapping, normal)
+
+    def _assemble_gram_blocks(self, cp, basis, mapping, block_shape):
         rank = mapping.shape[1]
         mapping = cp.asarray(mapping.reshape(6*rank, -1), dtype=cp.complex128)
         grams = cp.zeros((4, self.radii.size, rank, rank), dtype=cp.complex128)
         covered = cp.ones(self.radii.size, dtype=cp.bool_)
         amplitude = self.rays.interpolation == "linear_amplitude"
-        for shells, tile, n, t, b, directions in self._blocks(cp):
+        for shells, tile, n, t, b, directions in self._blocks(cp, block_shape):
             points = tile.reason.size
             if amplitude:
                 sampled = cp.zeros((6*rank, points), dtype=cp.complex128)
