@@ -118,7 +118,13 @@ class PowderOutput:
                     runtime, morphology, detector, energies, cp, layout, padding_attrs, shape,
                 )
             if output.q_max is not None:
-                radial_window = RadialQWindow.plan(plan, output.q_max, cp)
+                # Direct 3D shells use the shared q grid itself as their source.
+                # Keep the native interpolation bounds on the actual plan for
+                # per-energy support, but exclude them from the prefix length.
+                window_grid = plan
+                if sphere and plan.device_q_common is not None:
+                    window_grid = replace(plan, device_q_bounds=None)
+                radial_window = RadialQWindow.plan(window_grid, output.q_max, cp)
                 plan = replace(plan, source_q_count=radial_window.source_q_count)
         return cls(detector, plan, radial_window, angles, output.q_max)
 
