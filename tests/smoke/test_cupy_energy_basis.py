@@ -31,7 +31,10 @@ def test_energy_basis_defaults_respect_explicit_backend_options(options, mode):
     ids=["single_energy_single_slice", "energy_scan"],
 )
 @pytest.mark.parametrize("allocation_failure", [None, "recoverable", "exhausted"])
-def test_energy_basis_automatic_dispatch(nrss_path, energy_count, shape, allocation_failure, monkeypatch):
+@pytest.mark.parametrize("exact_closure", [True, False], ids=["exact_pair", "imperfect_pair"])
+def test_energy_basis_automatic_dispatch(
+    nrss_path, energy_count, shape, allocation_failure, exact_closure, monkeypatch,
+):
     """Compact basis dispatch retries allocations without changing the numerical route."""
     cp = pytest.importorskip("cupy")
     from NRSS.backends import _cupy_energy_basis
@@ -52,13 +55,20 @@ def test_energy_basis_automatic_dispatch(nrss_path, energy_count, shape, allocat
     phase = np.zeros(shape, dtype=np.float32)
     inclusion = tuple(slice(n // 4, max(1, n // 2)) for n in shape)
     phase[inclusion] = np.float32(1)
+    complement = 1 - phase
+    if not exact_closure:
+        phase.flat[0] = np.float32(0.75)
+        complement.flat[0] = np.nextafter(np.float32(0.25), np.float32(1))
+        # Float32 addition rounds this pair to one. The stored pair has a signed defect.
+        assert np.all(phase + complement == 1)
+        assert np.float64(phase.flat[0]) + complement.flat[0] > 1
     materials = {
         1: Material(
             1, Vfrac=phase, S=SFieldMode.ISOTROPIC, energies=energies,
             opt_constants={e: [0.001 + (e - 280) * 1e-5, 0.0001] * 2 for e in energies},
         ),
         2: Material(
-            2, Vfrac=1 - phase, S=SFieldMode.ISOTROPIC, energies=energies,
+            2, Vfrac=complement, S=SFieldMode.ISOTROPIC, energies=energies,
             opt_constants={e: [0.0] * 4 for e in energies},
         ),
     }
@@ -82,6 +92,8 @@ def test_energy_basis_automatic_dispatch(nrss_path, energy_count, shape, allocat
         report = morphology.backend_timings["execution"]
         assert report["routes"] == ["compact_r2c"]
         assert report["fallback_reasons"] == []
+        transforms_per_basis = 1 if exact_closure else 2
+        assert report["fft_count"] == transforms_per_basis * report["basis_builds"]
         if allocation_failure == "recoverable":
             assert attempts == ([1, 1] if energy_count == 1 else [4, 4, 2, 2])
             assert report["basis_builds"] == (1 if energy_count == 1 else 2)
@@ -90,7 +102,6 @@ def test_energy_basis_automatic_dispatch(nrss_path, energy_count, shape, allocat
             expected = morphology.run(stdout=False, stderr=False, return_xarray=False)
             np.testing.assert_array_equal(retry_result, expected.to_backend_array())
         else:
-            assert report["fft_count"] == 2
             assert report["basis_builds"] == 1
     finally:
         morphology.release_runtime()

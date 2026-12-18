@@ -395,7 +395,20 @@ def build_energy_basis(
     logical_window = window
     column_spans = endpoint_plan = None
     region_options = {} if pixel_region is None else {"pixel_region": pixel_region}
-    coefficients, counts = _basis_coefficients(runtime, materials, energies, components)
+    pair = None
+    if (len(materials) == 2 and order == "physical" and window is None
+            and shape_override is None and xyz_plan is None and not dc_phase_aligned
+            and hasattr(cp, "RawKernel") and getattr(morphology, "WindowingType", None) == 0
+            and morphology.backend_options.get("interpolation") != "linear_amplitude"):
+        from ._cupy_scalar_pair import plan_scalar_pair
+
+        pair = plan_scalar_pair(cp, materials, energies, components, shape)
+    if pair is None:
+        coefficients, counts = _basis_coefficients(runtime, materials, energies, components)
+    else:
+        # Constants disappear at every nonzero mode. The existing DC stencil
+        # uses only those modes. This identity does not extend to a taper or pad.
+        coefficients, counts = pair.coefficients, ()
     xyz = shape_override is not None and "virtual_3d_pad_to" in morphology.backend_options
     if xyz and morphology._backend_runtime_state.get(
         XYZ_PRUNE_ZERO_FIELDS_KEY, xyz_plan.prune_zero_fields if xyz_plan is not None else False,
@@ -528,6 +541,11 @@ def build_energy_basis(
                 cp.multiply(vfrac, field, out=buffer)
             if fused_window:
                 window_scalar(buffer, *window, buffer)
+            capture(row)
+
+    if pair is not None:
+        for row in range(field_count):
+            pair.fill(cp, materials, row, buffer)
             capture(row)
 
     start = 0
