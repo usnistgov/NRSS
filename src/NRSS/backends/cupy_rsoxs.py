@@ -41,7 +41,7 @@ def _measured_polar_term(cp):
         if (wy == 0.0 || wx == 0.0) {
             weighted = 0.0;
         } else {
-            weighted = measured ? (static_cast<double>(intensity) * wy) * wx : NAN;
+            weighted = measured ? (static_cast<double>(intensity) * wy) * wx : __longlong_as_double(0x7ff8000000000000LL);
         }
         """,
         "nrss_measured_polar_term",
