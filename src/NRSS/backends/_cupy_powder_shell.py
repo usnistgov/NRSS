@@ -198,10 +198,11 @@ class ShellPowderPlan:
 
     def _gram_block_shape(self, cp, rank):
         normal = (_SHELL_TILE, _DIRECTION_TILE)
-        nodes = len(self.frame[0]) // (2 if self.gram_antipodes else 1)
+        nodes = len(self.frame[0])
         if nodes < _DIRECTION_TILE or self.radii.size <= _SHELL_TILE:
             return normal
-        directions = min(nodes, _GRAM_BLOCK_MAX_DIRECTIONS)
+        maximum_directions = nodes // 2 if self.gram_antipodes else nodes
+        directions = min(maximum_directions, _GRAM_BLOCK_MAX_DIRECTIONS)
         free, _ = cp.cuda.runtime.memGetInfo()
         budget = min(_GRAM_BLOCK_SCRATCH_BUDGET, free // 4)
         # Reserve space for both sampled and mapped tensors, frame matrices,
