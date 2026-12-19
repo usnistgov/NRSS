@@ -9,7 +9,7 @@ import numpy as np
 import xarray as xr
 
 from ._beam import BeamFrame
-from ._detector_geometry import DetectorGeometry, _numbers
+from ._detector_geometry import DetectorGeometry, _numbers, snap_pixel_coordinates
 from .backends._cupy_direct_reduction import calibrated_coordinates, calibrated_grid, regular_coordinates
 from .backends._cupy_forward import FORWARD_ORIGIN_ATTR, FORWARD_ORIGIN_SUPPRESSED, pixel_origin
 from .backends._cupy_reduction import (
@@ -78,6 +78,7 @@ def integrate_detector(
     else:
         angles = None
         attrs = {}
+    attrs["fourier_order"] = scattering.attrs.get("fourier_order", "physical")
     attrs["sector_polarization_offset_deg"] = _sector_offset(scattering, detector, calibrated)
     omit_forward = scattering.attrs.get(FORWARD_ORIGIN_ATTR) == FORWARD_ORIGIN_SUPPRESSED
     origin = detector.forward_pixel() if calibrated else pixel_origin(qy, qx)
@@ -104,12 +105,15 @@ def integrate_detector(
         values = remap_polar_chunk(runtime, polar, 0, plan, np)
     elif detector is not None:
         coords = regular_coordinates(plan, np)
+        legacy_boundary = attrs["fourier_order"] == "legacy_igor"
+        if not legacy_boundary:
+            coords = tuple(snap_pixel_coordinates(axis, np) for axis in coords)
         supported = np.ones_like(coords[0], dtype=bool)
         if plan.omit_forward:
             supported[:, 0] = False
         polar = np.stack([
             _sample_calibrated(image, coords, supported, origin=origin if plan.omit_forward else None,
-                               legacy_boundary=True, skip_zero=plan.omit_forward)
+                               legacy_boundary=legacy_boundary, skip_zero=not legacy_boundary or plan.omit_forward)
             for image in scattering.values
         ])
         values = remap_polar_chunk(runtime, polar, 0, plan, np)

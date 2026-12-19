@@ -41,7 +41,11 @@ extern "C" __global__ void xyz_energy_tile(
     const int iy = column / nx, ix = column % nx;
     const long long global_column = column, plane_stride = plane;
 #endif
+#ifdef NRSS_LEGACY_BORDER
     const bool in_border = border[global_column];
+#else
+    const bool in_border = true;
+#endif
     const float r2 = radius[global_column];
     const float a = qx[ix], b = qy[iy];
     const int mid = nz / 2;
@@ -119,7 +123,7 @@ extern "C" __global__ void xyz_energy_tile(
 class EnergyTileProjector:
     def __init__(
         self, cp, basis, detector, angles, parameters, width, share, scale, pixel_region=None,
-        *, legacy_projection=False,
+        *, legacy_projection=False, legacy_border=False,
     ):
         self._cp = cp
         self._basis = basis
@@ -140,7 +144,9 @@ class EnergyTileProjector:
             self._addressing = (basis.column_spans.first, basis.column_spans.offsets)
         else:
             self._addressing = (basis.indices,)
-        key = (fields, len(basis.components), packed, share, pixel_region is not None, legacy_projection)
+        self._border = detector.border_valid if legacy_border else detector.x_idx
+        key = (fields, len(basis.components), packed, share, pixel_region is not None,
+               legacy_projection, legacy_border)
         kernel = _TILE_KERNELS.get(key)
         if kernel is None:
             options = [f"-DNRSS_TILE_FIELDS={fields}", f"-DNRSS_TILE_COMPONENTS={len(basis.components)}"]
@@ -150,6 +156,8 @@ class EnergyTileProjector:
                 options.append("-DNRSS_SHARE_LOADS")
             if legacy_projection:
                 options.append("-DNRSS_LEGACY_ENDPOINT_PROJECTOR")
+            if legacy_border:
+                options.append("-DNRSS_LEGACY_BORDER")
             if pixel_region is not None:
                 options.append("-DNRSS_PIXEL_RECTANGLE")
             kernel = cp.RawKernel(_COMPACT_TENSOR_PROJECTION_SOURCE + _TILE_SOURCE,
@@ -167,7 +175,7 @@ class EnergyTileProjector:
             self._kernel(
                 ((plane + threads - 1) // threads,), (threads,),
                 (
-                    detector.border_valid, detector.radius_sq, detector.qx, detector.qy, detector.qz,
+                    self._border, detector.radius_sq, detector.qx, detector.qy, detector.qz,
                     self._parameters[start:stop], np.float32(detector.dz), *self._addressing,
                     basis.values, basis.coefficients[start:stop], panels,
                     np.int64(basis.indices.size), np.int64(plane),
@@ -227,4 +235,5 @@ def make_xyz_energy_projector(runtime, morphology, cp, basis, energies, request,
     return EnergyTileProjector(
         cp, basis, detector, angles, parameters, width, share, runtime._one_by_four_pi, pixel_region,
         legacy_projection=morphology.backend_options["projection_convention"] == "legacy_endpoint",
+        legacy_border=morphology.backend_options["fourier_order"] == "legacy_igor",
     )

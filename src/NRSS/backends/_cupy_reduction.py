@@ -56,7 +56,8 @@ def reduced_result_plan(
         phys_size_nm=float(morphology.PhysSize),
         q_grid_mode=runtime._result_q_grid_mode(morphology),
         total_chi_wedge_deg=runtime._total_chi_wedge_deg(morphology),
-        attrs=padding_attrs, chi_convention=morphology.backend_options["chi_convention"],
+        attrs={"fourier_order": morphology.backend_options["fourier_order"], **(padding_attrs or {})},
+        chi_convention=morphology.backend_options["chi_convention"],
         omit_forward=omit_forward,
     )
 
@@ -298,6 +299,7 @@ def integrate_projection_chunk(
             xp=cp,
             chi_samples_deg=reduction_plan.chi_samples_deg,
             projection_demand=reduction_plan.projection_demand,
+            legacy_boundary=reduction_plan.attrs.get("fourier_order") == "legacy_igor",
             **({"omit_saved_origin": True} if cp is np and reduction_plan.omit_forward else {}),
         )
         if reduction_plan.omit_forward:

@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from .._detector_geometry import HC_EV_NM
+from .._detector_geometry import HC_EV_NM, snap_pixel_coordinates
 from ._cupy_q_window import PixelRectangle
 from ._cupy_reduction import plan_detector_reduction, remap_polar_chunk
 
@@ -35,10 +35,10 @@ def _stencil_kernels(cp):
             "nrss_polar_tile_addresses",
         )
         _KERNELS["scatter"] = cp.ElementwiseKernel(
-            "raw float32 panel, int32 address, int32 slot",
+            "raw float32 panel, int32 address, int32 slot, bool legacy_boundary, float32 missing",
             "raw float32 corners",
             """
-            corners[slot] = address >= 0 ? panel[address] : panel[~address] * 0.0f;
+            corners[slot] = address >= 0 ? panel[address] : (legacy_boundary ? panel[~address] * 0.0f : missing);
             """,
             "nrss_scatter_polar_corner",
         )
@@ -133,7 +133,7 @@ class PolarStencils:
             omitted = cp.where(present, 2 * ry + rx, -1).astype(cp.int8)
         return cls(y - row, x - col, supported, addresses, slots, tuple(rectangles), omitted)
 
-    def sample(self, cp, project, *, skip_zero=False):
+    def sample(self, cp, project, *, skip_zero=False, legacy_boundary=False):
         size = self.row_weight.size
         if not size:
             return cp.empty(self.row_weight.shape, dtype=cp.float64)
@@ -142,7 +142,7 @@ class PolarStencils:
         for rectangle, span in self.rectangles:
             panel = project(rectangle)
             kernels["scatter"](
-                panel, self.addresses[span], self.slots[span], corners,
+                panel, self.addresses[span], self.slots[span], np.bool_(legacy_boundary), np.float32(np.nan), corners,
             )
         return kernels["interpolate"](
             corners, self.row_weight, self.col_weight, np.int64(size), self.supported,
@@ -217,6 +217,8 @@ def ray_stencils(plan, detector, cp, angles=None, energy=None):
     origin = detector.forward_pixel() if plan.omit_forward else None
     if angles is None:
         coordinates = regular_coordinates(plan, cp)
+        if plan.attrs.get("fourier_order") != "legacy_igor":
+            coordinates = tuple(snap_pixel_coordinates(axis, cp) for axis in coordinates)
         supported = cp.arange(coordinates[0].shape[1])[None, :] != 0 if plan.omit_forward else True
         return PolarStencils.build(detector.shape, coordinates, cp, supported=supported, origin=origin)
     coordinates, supported = calibrated_coordinates(plan, detector, cp, angles, energy)
@@ -244,8 +246,7 @@ def calibrated_coordinates(plan, detector, cp, angles, energy):
         (detector.u, detector.v), detector.step_xy, detector.center_px, detector.shape[::-1],
     ):
         pixel = offsets @ cp.asarray(axis) / step + center
-        rounded = cp.rint(pixel)
-        pixel = cp.where(cp.abs(pixel - rounded) < 2e-10, rounded, pixel)
+        pixel = snap_pixel_coordinates(pixel, cp)
         supported &= (pixel >= 0) & (pixel <= length - 1)
         coords.append(cp.clip(pixel, 0, length - 1))
     if plan.omit_forward:

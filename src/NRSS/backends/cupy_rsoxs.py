@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 import xarray as xr
 
+from .._detector_geometry import snap_pixel_coordinates
 from .._morphology_hdf5 import json_record
 from . import _cupy_detector, _cupy_materials, _cupy_reduction
 from ._cupy_detector import _DETECTOR_GRID_CONVENTION
@@ -683,7 +684,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
     @staticmethod
     def _warp_polar_batched_xp(
         values, *, center, radius, radial_step_pixels, xp, chi_samples_deg=None, projection_demand=None,
-        omit_saved_origin=False,
+        omit_saved_origin=False, legacy_boundary=False,
     ):
         values = xp.asarray(values)
         n_rows, n_cols = values.shape[1:] if projection_demand is None else projection_demand.logical_shape
@@ -701,6 +702,10 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         row_coords = (radial * step_row)[None, :] * xp.sin(theta)[:, None] + center_row
         col_coords = (radial * step_col)[None, :] * xp.cos(theta)[:, None] + center_col
 
+        if not legacy_boundary:
+            row_coords = snap_pixel_coordinates(row_coords, xp)
+            col_coords = snap_pixel_coordinates(col_coords, xp)
+
         row0 = xp.floor(row_coords).astype(xp.int64)
         col0 = xp.floor(col_coords).astype(xp.int64)
         row1 = row0 + 1
@@ -709,7 +714,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         row_weight = row_coords - row0
         col_weight = col_coords - col0
 
-        def sample(row_idx, col_idx):
+        def sample(row_idx, col_idx, wy, wx):
             valid = (row_idx >= 0) & (row_idx < n_rows) & (col_idx >= 0) & (col_idx < n_cols)
             row_clip = xp.clip(row_idx, 0, n_rows - 1)
             col_clip = xp.clip(col_idx, 0, n_cols - 1)
@@ -717,21 +722,25 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
                 row_clip -= projection_demand.output.origin[0]
                 col_clip -= projection_demand.output.origin[1]
             sampled = values[:, row_clip, col_clip]
-            if omit_saved_origin:
-                valid &= (row_idx != center_row) | (col_idx != center_col)
-                return xp.where(valid, sampled, 0.)
-            return sampled * valid[None, :, :]
-
-        top_left = sample(row0, col0)
-        top_right = sample(row0, col1)
-        bottom_left = sample(row1, col0)
-        bottom_right = sample(row1, col1)
+            if legacy_boundary:
+                if omit_saved_origin:
+                    valid &= (row_idx != center_row) | (col_idx != center_col)
+                    sampled = xp.where(valid, sampled, 0.)
+                else:
+                    sampled = sampled * valid[None, :, :]
+            else:
+                sampled = xp.where(valid, sampled, xp.nan)
+                zero_weight = (wy == 0.) | (wx == 0.)
+                if omit_saved_origin:
+                    zero_weight |= (row_idx == center_row) & (col_idx == center_col)
+                sampled = xp.where(zero_weight, 0., sampled)
+            return sampled * wy[None, :, :] * wx[None, :, :]
 
         return (
-            top_left * (1.0 - row_weight)[None, :, :] * (1.0 - col_weight)[None, :, :]
-            + top_right * (1.0 - row_weight)[None, :, :] * col_weight[None, :, :]
-            + bottom_left * row_weight[None, :, :] * (1.0 - col_weight)[None, :, :]
-            + bottom_right * row_weight[None, :, :] * col_weight[None, :, :]
+            sample(row0, col0, 1. - row_weight, 1. - col_weight)
+            + sample(row0, col1, 1. - row_weight, col_weight)
+            + sample(row1, col0, row_weight, 1. - col_weight)
+            + sample(row1, col1, row_weight, col_weight)
         )
 
     def _energy_progress_bar_enabled(

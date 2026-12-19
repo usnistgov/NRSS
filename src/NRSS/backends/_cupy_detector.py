@@ -140,16 +140,18 @@ def detector_projection_geometry(
 
     k, radius_limit_sq = runtime._detector_projection_parameters(energy, detector_geometry)
     mid = detector_geometry.z_count // 2
+    legacy = getattr(morphology, "backend_options", {}).get("fourier_order") == "legacy_igor"
     if pixel_region is None:
         radius_sq = detector_geometry.radius_sq
-        border = detector_geometry.border_valid
     else:
         sy, sx = pixel_region.slices
         # Round the physical radius once, exactly as on the full grid.
         qx, qy = detector_geometry.qx_exact[sx], detector_geometry.qy_exact[sy]
         radius_sq = (qx[None, :] ** 2 + qy[:, None] ** 2).astype(cp.float32)
-        border = (detector_geometry.x_idx[:, sx] != x - 1) & (detector_geometry.y_idx[sy] != y - 1)
-    valid = (radius_sq <= radius_limit_sq) & border
+    valid = radius_sq <= radius_limit_sq
+    if legacy:
+        border = detector_geometry.border_valid
+        valid &= border if pixel_region is None else border[pixel_region.slices]
 
     if detector_geometry.z_count == 1:
         projection_geometry = _DetectorProjectionGeometry(

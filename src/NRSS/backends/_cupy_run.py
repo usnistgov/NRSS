@@ -231,9 +231,10 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
                     {"energy_ev": energy, "projection": detector.kind, **trace}
                 )
             with recorder.range("D"):
+                legacy_boundary = aligned_ray and ray_plan.fourier_order == "legacy_igor"
                 polar = stencils.sample(cp, lambda rectangle: ray_plan.project_rectangle(
                     basis, index, energy, cp, rectangle,
-                ), skip_zero=not aligned_ray or ray_plan.omit_forward)
+                ), skip_zero=not legacy_boundary or ray_plan.omit_forward, legacy_boundary=legacy_boundary)
             ray_counts.append(ray_support_counts[energy])
             with recorder.range("reduction"):
                 return _cupy_direct_reduction.finalize(

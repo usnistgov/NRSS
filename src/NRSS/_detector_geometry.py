@@ -14,6 +14,12 @@ HC_EV_NM = 1239.84197
 LAB_FRAME = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
 
 
+def snap_pixel_coordinates(coords, xp):
+    """Snap coordinate roundoff within the calibrated 2e-10 pixel tolerance."""
+    integer = xp.rint(coords)
+    return xp.where(xp.abs(coords - integer) < 2e-10, integer, coords)
+
+
 def _numbers(value, length, name):
     try:
         fields = tuple(map(float, value))

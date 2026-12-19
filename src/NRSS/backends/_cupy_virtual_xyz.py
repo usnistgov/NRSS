@@ -72,10 +72,11 @@ def full_detector_kx(runtime, cp, energies, detector, logical_shape, stencil, or
     """Find the X FFT support without materializing its endpoint union."""
     _, ny, nx = logical_shape
     radius_limit = max(runtime._detector_projection_parameters(energy, detector)[1] for energy in energies)
-    # Use the row nearest zero that is inside the high border. For a
-    # singleton Y, the only row is invalid and the DC stencil still applies.
-    row = max(0, min(ny // 2, ny - 2))
-    valid = detector.border_valid[row] & (detector.radius_sq[row] <= radius_limit)
+    if order == "legacy_igor":
+        row = max(0, min(ny // 2, ny - 2))
+        valid = detector.border_valid[row] & (detector.radius_sq[row] <= radius_limit)
+    else:
+        valid = detector.radius_sq[ny // 2] <= radius_limit
     columns = cp.concatenate((cp.flatnonzero(valid), cp.asarray(stencil % nx)))
     x = runtime._fourier_axis_orders(logical_shape, cp, order)[2][columns]
     return cp.minimum(x, (-x) % nx)

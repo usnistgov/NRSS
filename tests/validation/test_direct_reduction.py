@@ -39,8 +39,9 @@ def _calibrated_pixels(geometry, angles, chi, k):
     return np.clip(y, 0, ny - 1), np.clip(x, 0, nx - 1), supported
 
 
-def _bilinear(image, y, x, *, calibrated=False, origin=None):
+def _bilinear(image, y, x, *, origin=None):
     ny, nx = image.shape
+    y, x = (np.where(np.abs(a - np.rint(a)) < 2e-10, np.rint(a), a) for a in (y, x))
     row, col = np.floor(y).astype(int), np.floor(x).astype(int)
     fy, fx = y - row, x - col
     value = np.zeros_like(y)
@@ -50,7 +51,7 @@ def _bilinear(image, y, x, *, calibrated=False, origin=None):
         for dx, wx in enumerate((1 - fx, fx)):
             iy, ix = row + dy, col + dx
             inside = (iy >= 0) & (ix >= 0) & (iy < ny) & (ix < nx)
-            samples = image[iy.clip(0, ny - 1), ix.clip(0, nx - 1)] * inside
+            samples = np.where(inside, image[iy.clip(0, ny - 1), ix.clip(0, nx - 1)], np.nan)
             weighted = samples * wy * wx
             if origin is not None:
                 weight = wy * wx
@@ -59,7 +60,7 @@ def _bilinear(image, y, x, *, calibrated=False, origin=None):
                 remaining += np.where(excluded, 0., weight)
                 value += np.where(excluded | (weight == 0.), 0., weighted)
             else:
-                value += np.where((wy == 0) | (wx == 0), 0., weighted) if calibrated else weighted
+                value += np.where((wy == 0) | (wx == 0), 0., weighted)
     if origin is not None:
         denominator = np.where(touched, remaining, 1.)
         value = np.divide(value, denominator, out=np.full_like(value, np.nan), where=denominator > 0.)
@@ -87,7 +88,7 @@ def _materialized_reference(detector, attrs, grid_mode, cutoff, width=WEDGE):
                 if forward_supported.item() and fy.is_integer() and fx.is_integer():
                     origin = (int(fy), int(fx))
                 supported &= angle[None, :] != 0.
-            plane.append(np.where(supported, _bilinear(image, y, x, calibrated=True, origin=origin), np.nan))
+            plane.append(np.where(supported, _bilinear(image, y, x, origin=origin), np.nan))
         plane = np.asarray(plane)
         u, v = (np.asarray(geometry["beam"][key]) for key in ("u_lab", "v_lab"))
         electric = np.asarray(geometry["beam"]["electric_field_lab"])
