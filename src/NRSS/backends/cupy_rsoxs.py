@@ -894,16 +894,30 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         self, morphology, result_data, energies, reduction_plan=None, shape_override=None, padding_attrs=None,
         detector_window=None, ray_metadata=None, ray_detector=None,
     ):
-        provenance = morphology._backend_provenance()
+        geometry = reduction_plan.attrs if reduction_plan is not None else (padding_attrs or {})
+        shape = self._shape_tuple(morphology, shape_override)
+        forward = geometry.get("forward_origin", (ray_metadata or {}).get("forward_origin"))
+        calibrated = ray_detector is not None and not ray_detector.beam_aligned
+        reference = "beam_u_toward_v" if calibrated else "detector_qx_toward_qy"
+        offset = 0. if ray_detector is None else ray_detector.sector_offset(calibrated=calibrated)
+        result_geometry = {
+            "radial_semantics": geometry.get(
+                "radial_semantics", "q_perp" if shape[0] == 1 and ray_detector is None else "q_abs",
+            ),
+            "chi_reference": geometry.get("chi_reference", reference),
+            "sector_polarization_offset_deg": geometry.get("sector_polarization_offset_deg", offset),
+            "q_max_nm_inv": morphology.backend_options.get("q_max"),
+            "origin_policy": forward or (ray_metadata or {}).get("forward_fourier_sample", "retained"),
+        }
+        provenance = morphology._backend_provenance(ray_metadata=ray_metadata, result_geometry=result_geometry)
         if ray_metadata is not None:
             provenance["ray_geometry"] = json_record(ray_metadata)
-            provenance["projection_convention"] = "physical"
         if reduction_plan is None:
             result = CupyScatteringResult(
                 data=result_data,
                 energies=energies,
                 phys_size=float(morphology.PhysSize),
-                num_zyx=self._shape_tuple(morphology, shape_override),
+                num_zyx=shape,
                 padding_attrs={
                     **provenance, **(padding_attrs or {}),
                     **({} if detector_window is None else detector_window.attrs),

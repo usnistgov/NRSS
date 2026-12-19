@@ -295,12 +295,18 @@ def test_saved_ray_detector_preserves_effective_sectors(options, tmp_path):
 
     from NRSS.reduction import anisotropy, integrate_detector
 
-    opts = {**options, "polarization_angle_deg": 37.}
+    opts = {**options, "polarization_angle_deg": 37., "projection_convention": "legacy_endpoint"}
     detector = _morphology((3, 27, 35), (0., 1., 0.), (285.,), **opts)
     try:
         panel = detector.run(stdout=False, stderr=False)
     finally:
         detector.release_runtime()
+    requested = json.loads(panel.attrs["backend_options_requested"])
+    effective = json.loads(panel.attrs["backend_options_effective"])
+    info = json.loads(panel.attrs["nrss_metadata"])
+    assert requested["projection_convention"] == "legacy_endpoint"
+    assert effective["projection_convention"] == info["conventions"]["projection_convention"] == "physical"
+    assert info["averaging"]["rule"] == "single"
     path = tmp_path / "detector.nc"
     panel.to_netcdf(path, engine="scipy")
     with xr.open_dataarray(path, engine="scipy") as saved:

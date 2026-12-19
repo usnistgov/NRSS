@@ -1204,21 +1204,34 @@ class Morphology:
             )
         return metadata
 
-    def _backend_provenance(self):
+    def _backend_provenance(self, *, ray_metadata=None, result_geometry=None):
         tables = {i: optical_table(mat.opt_constants) for i, mat in self.materials.items()}
+        record = self._morphology_metadata(tables)
+        options = {**self._backend_options, "energy_basis_mode": self._energy_basis_mode}
+        if ray_metadata is not None:
+            options["projection_convention"] = "physical"
+            record["beam"].update(ray_metadata["beam"])
+            record["detector"].update(coordinate_system=ray_metadata["detector"]["kind"])
+            record["averaging"].update(rule=ray_metadata["angle_policy"])
+            if "powder_axis" in ray_metadata:
+                record["averaging"]["axis"] = ray_metadata["powder_axis"]
+        if result_geometry is not None:
+            record["detector"].update(result_geometry)
+        record["conventions"] = {
+            name: options[name] for name in
+            ("fourier_order", "chi_convention", "rotation_convention", "projection_convention")
+        }
         return {
-            "nrss_metadata": json_record(self._morphology_metadata(tables)),
+            "nrss_metadata": json_record(record),
             "backend": self.backend,
             "fourier_order": self._backend_options["fourier_order"],
             "chi_convention": self._backend_options["chi_convention"],
             "rotation_convention": self._backend_options["rotation_convention"],
-            "projection_convention": self._backend_options["projection_convention"],
+            "projection_convention": options["projection_convention"],
             "backend_requested": self._requested_backend or "default",
             "legacy_config_requested": json.dumps(self._requested_legacy_config, sort_keys=True),
             "backend_options_requested": json.dumps(self._requested_backend_options, default=str, sort_keys=True),
-            "backend_options_effective": json.dumps(
-                {**self._backend_options, "energy_basis_mode": self._energy_basis_mode}, default=str, sort_keys=True,
-            ),
+            "backend_options_effective": json.dumps(options, default=str, sort_keys=True),
         }
 
     def check_materials(self, quiet=True):
