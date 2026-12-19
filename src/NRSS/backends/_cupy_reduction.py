@@ -234,7 +234,7 @@ def axis_center_from_q_axis(axis: np.ndarray) -> float:
 def detector_corrected_q_batch(q_perp_axis: np.ndarray, energies: np.ndarray) -> np.ndarray:
     q_perp_axis = np.asarray(q_perp_axis, dtype=np.float64)[None, :]
     energy_ev = np.asarray(energies, dtype=np.float64).reshape(-1, 1)
-    wavelength_nm = 1239.84197 / energy_ev
+    wavelength_nm = HC_EV_NM / energy_ev
     k = 2.0 * np.pi / wavelength_nm
     val = k * k - q_perp_axis * q_perp_axis
     valid = val >= 0.0

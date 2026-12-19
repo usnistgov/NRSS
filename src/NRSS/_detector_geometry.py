@@ -195,6 +195,27 @@ class DetectorGeometry:
         e = self.beam.electric_field
         return math.degrees(math.atan2(np.dot(e, v), np.dot(e, u)))
 
+    def inverse_intersection(self, outgoing, q, xp, *, solid_angle=False):
+        """Return detector-frame coordinates, physical facing, and optional solid angle."""
+        normal = xp.asarray(self.normal)
+        facing = outgoing @ normal
+        omega = None
+        if self.kind == "physical":
+            center = xp.asarray(self.center_mm)
+            distance = (center @ normal) / xp.where(facing > 0, facing, 1)
+            offset = distance[..., None] * outgoing - center
+            supported = facing > 0
+            if solid_angle:
+                omega = math.prod(self.step_xy) * facing / distance**2
+        else:
+            offset = q
+            supported = facing >= 0
+        pixels = tuple(
+            offset @ xp.asarray(axis) / step + origin
+            for axis, step, origin in zip((self.u, self.v), self.step_xy, self.center_px)
+        )
+        return pixels, supported, omega
+
     def forward_pixel(self):
         """Return the pixel hit by the incident direction, when one exists."""
         x, y = self.center_px

@@ -9,6 +9,8 @@ from typing import Any
 
 import numpy as np
 
+from .._detector_geometry import HC_EV_NM
+
 
 _DETECTOR_GRID_CONVENTION = "fft_bins_v1"
 
@@ -108,7 +110,7 @@ def detector_geometry(runtime, morphology, cp, shape_override=None):
 
 
 def detector_projection_parameters(energy, detector_geometry):
-    k = 2.0 * math.pi / (1239.84197 / float(energy))
+    k = 2.0 * math.pi / (HC_EV_NM / float(energy))
     mid = detector_geometry.z_count // 2
     depth = min(k, mid * detector_geometry.dz) if mid else k
     # The forward Ewald branch is limited by the first axial bin.

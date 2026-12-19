@@ -233,19 +233,10 @@ def calibrated_coordinates(plan, detector, cp, angles, energy):
     beam = cp.asarray(detector.beam.k_in)
     azimuth = cp.cos(chi) * cp.asarray(detector.beam.u) + cp.sin(chi) * cp.asarray(detector.beam.v)
     outgoing = cp.cos(theta) * beam + cp.sin(theta) * azimuth
-    facing = outgoing @ cp.asarray(detector.normal)
-    if detector.kind == "physical":
-        center = cp.asarray(detector.center_mm)
-        distance = (center @ cp.asarray(detector.normal)) / cp.where(facing > 0, facing, 1)
-        offsets = distance[..., None] * outgoing - center
-    else:
-        offsets = (2 * math.pi * energy / HC_EV_NM) * (outgoing - beam)
+    q = None if detector.kind == "physical" else (2 * math.pi * energy / HC_EV_NM) * (outgoing - beam)
+    pixels, supported, _ = detector.inverse_intersection(outgoing, q, cp)
     coords = []
-    supported = facing > 0 if detector.kind == "physical" else facing >= 0
-    for axis, step, center, length in zip(
-        (detector.u, detector.v), detector.step_xy, detector.center_px, detector.shape[::-1],
-    ):
-        pixel = offsets @ cp.asarray(axis) / step + center
+    for pixel, length in zip(pixels, detector.shape[::-1]):
         pixel = snap_pixel_coordinates(pixel, cp)
         supported &= (pixel >= 0) & (pixel <= length - 1)
         coords.append(cp.clip(pixel, 0, length - 1))

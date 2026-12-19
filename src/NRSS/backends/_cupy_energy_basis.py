@@ -6,6 +6,8 @@ from typing import Any
 
 import numpy as np
 
+from .._detector_geometry import HC_EV_NM
+
 from ._optical_coefficients import q_coefficients
 
 
@@ -651,7 +653,6 @@ def project_energy_fused(
     try:
         if on_shell_plane:
             from ._cupy_detector import _DetectorProjectionGeometry
-            from .._detector_geometry import HC_EV_NM
 
             assert detector.z_count == 1 and pixel_region is None
             k_exact = 2 * math.pi / (HC_EV_NM / energy)
@@ -674,7 +675,7 @@ def project_energy_fused(
         channels = 3 if on_shell_plane else int(angles.needs_proj_x) + int(angles.needs_proj_y) + int(angles.needs_proj_xy)
         panels = cp.empty((channels, *panel_shape), dtype=cp.float32)
         no_array = np.uintp(0)
-        k = np.float32(2.0 * math.pi / (1239.84197 / energy))
+        k = np.float32(2.0 * math.pi / (HC_EV_NM / energy))
         threads = 128
         addressing = (basis.column_spans.first, basis.column_spans.offsets) if packed else (basis.indices,)
         with recorder.range("zpad_projection_kernel"):

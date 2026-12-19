@@ -6,6 +6,8 @@ from typing import Any
 
 import numpy as np
 
+from .._detector_geometry import HC_EV_NM
+
 _CARTESIAN_WINDOW_KERNEL = None
 
 
@@ -93,7 +95,7 @@ class ProjectionDemand:
 def _detector_mask(radius, energy, z_dim, cutoff):
     if z_dim == 1:
         return radius <= cutoff
-    wave_number = 2.0 * np.pi / (1239.84197 / energy)
+    wave_number = 2.0 * np.pi / (HC_EV_NM / energy)
     r_squared = radius * radius
     discriminant = wave_number * wave_number - r_squared
     valid = discriminant >= 0.0
@@ -161,7 +163,7 @@ class CartesianQWindow:
                 "nrss_cartesian_q_window",
                 options=("--fmad=false",),
             )
-        wave_number = np.float64(2.0 * np.pi / (1239.84197 / energy))
+        wave_number = np.float64(2.0 * np.pi / (HC_EV_NM / energy))
         return _CARTESIAN_WINDOW_KERNEL(
             self.transverse, projection if cropped else projection[self.slices],
             wave_number, np.float64(self.cutoff), np.bool_(self.logical_shape[0] == 1), np.float64(np.nan),

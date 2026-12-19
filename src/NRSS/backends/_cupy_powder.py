@@ -64,21 +64,8 @@ def _evaluate_harmonics(harmonics, chi, xp):
 
 
 def _coordinates_for_panel(detector, outgoing, q, xp):
-    facing = outgoing @ xp.asarray(detector.normal)
-    if detector.kind == "physical":
-        center = xp.asarray(detector.center_mm)
-        distance = (center @ xp.asarray(detector.normal)) / xp.where(facing > 0, facing, 1)
-        offsets = outgoing * distance[..., None] - center
-        support = facing > 0
-        omega = math.prod(detector.step_xy) * facing / distance**2
-    else:
-        offsets = q
-        support = facing >= 0
-        omega = None
-    for axis, step, center, count in zip(
-        (detector.u, detector.v), detector.step_xy, detector.center_px, detector.shape[::-1],
-    ):
-        pixel = offsets @ xp.asarray(axis) / step + center
+    pixels, support, omega = detector.inverse_intersection(outgoing, q, xp, solid_angle=True)
+    for pixel, count in zip(pixels, detector.shape[::-1]):
         support &= (pixel >= -2e-10) & (pixel <= count - 1 + 2e-10)
     return support, omega
 
