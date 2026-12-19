@@ -195,8 +195,6 @@ def test_direct_layouts_against_detector(
     energies = (285.,) if shape[0] == 1 else (303., 285., 340.)
     detector = _morphology(shape, angles, energies, **options)
     detector.RotMask = mask
-    if options:
-        detector._backend_options["q_max"] = cutoff
     try:
         materialized = detector.run(stdout=False, stderr=False)
     finally:
@@ -330,3 +328,25 @@ def test_saved_ray_detector_preserves_effective_sectors(options, tmp_path):
             np.testing.assert_allclose((p - s) / (p + s), anisotropy(polar), atol=4e-6, rtol=0.)
             expected = _materialized_reference(panel, direct.attrs, "intersection", None, 90.)[1][2]
             np.testing.assert_allclose(np.stack([p, s], axis=1), expected, rtol=2e-6, atol=2e-14)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize(("side", "cutoff", "rings"), ((65, 0.8, 2), (97, 0.72, 1)))
+def test_ray_q_cutoff_retains_terminal_donors(side, cutoff, rings):
+    products = []
+    for limit in (None, cutoff):
+        model = _morphology(
+            (side,) * 3, (0., 1., 0.), (285.,), detector={"kind": "reciprocal"},
+            result_layout="integrated", q_max=limit,
+        )
+        model.PhysSize = 1.5
+        try:
+            products.append(model.run(stdout=False, stderr=False))
+        finally:
+            model.release_runtime()
+    full, capped = products
+    expected = full.isel(q=np.flatnonzero(np.isfinite(full.q) & (full.q <= cutoff)))
+    np.testing.assert_array_equal(capped.q, expected.q)
+    np.testing.assert_array_equal(np.isfinite(capped), np.isfinite(expected))
+    np.testing.assert_allclose(capped, expected, rtol=2e-6, atol=0.)
+    assert np.isfinite(capped.values[..., -rings:]).all()

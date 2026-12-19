@@ -98,8 +98,6 @@ class ShellPowderPlan:
             "powder_shell_step_nm_inv", np.pi / (2 * max(ray_plan.fft_shape) * ray_plan.voxel_nm),
         )
         limit = min(max_radius, 4 * np.pi * max(energies) / HC_EV_NM)
-        if output.q_max is not None:
-            limit = min(limit, output.q_max)
         plan = output.reduction_plan
         if plan is not None and (plan.q_abs is None or plan.device_q_common is not None):
             q = plan.q[:plan.source_q_count]
@@ -112,7 +110,12 @@ class ShellPowderPlan:
         else:
             nodes = np.linspace(0, limit, math.ceil(limit / step) + 1, dtype=np.float64)
             endpoints = [4*np.pi*energy/HC_EV_NM for energy in energies if 4*np.pi*energy/HC_EV_NM < limit]
-            radii = cp.asarray(np.unique(np.r_[nodes, endpoints]))
+            nodes = np.unique(np.r_[nodes, endpoints])
+            if plan is None and output.q_max is not None:
+                # Detector images need the first knot at or above the output cap.
+                bracket = np.searchsorted(nodes, output.q_max)
+                nodes = nodes[:bracket + 1]
+            radii = cp.asarray(nodes)
             direct_q = None
         state = morphology._backend_runtime_state
         key = ("powder_sphere_frame",)

@@ -340,3 +340,26 @@ def test_3d_automatic_reuse_handles_complementary_materials_near_match(monkeypat
     np.testing.assert_array_equal(np.isfinite(actual.I), np.isfinite(reference.I))
     np.testing.assert_allclose(actual.I, reference.I, rtol=5e-5, atol=1e-34)
     np.testing.assert_allclose(actual.A, reference.A, atol=1e-4)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize(("powder", "shape"), (("2d", (1, 33, 49)), ("3d", (13, 17, 19))))
+def test_powder_image_q_cutoff_selects_from_uncapped_image(powder, shape):
+    products = []
+    for limit in (None, .72):
+        model = _point_morphology("detector", powder=powder, shape=shape, q_max=limit)
+        try:
+            products.append(model.run(stdout=False, stderr=False))
+        finally:
+            model.release_runtime()
+    full, capped = products
+    np.testing.assert_array_equal(capped.qx, full.qx)
+    np.testing.assert_array_equal(capped.qy, full.qy)
+    r = np.hypot(full.qx.values[None], full.qy.values[:, None])
+    k = 2 * np.pi / (1239.84197 / full.energy.values[:, None, None])
+    qz = -r**2 / (k + np.sqrt(np.maximum(k*k - r*r, 0.)))
+    keep = np.hypot(r, qz) <= .72
+    expected = np.where(keep, full.values, np.nan)
+    assert np.any(np.isfinite(expected))
+    np.testing.assert_array_equal(np.isfinite(capped), np.isfinite(expected))
+    np.testing.assert_allclose(capped, expected, rtol=3e-6, atol=0.)

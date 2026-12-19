@@ -254,10 +254,14 @@ class BeamPowderPlan:
         detector = self.output.detector
         source = self.endpoint_plan.detector
         max_y, max_x = ((max(abs(axis[0]), abs(axis[-1]))) for axis in source.axes())
-        q_limit = k if self.output.q_max is None else self.output.q_max
-        last = min(k, math.hypot(max_y, max_x), q_limit)
+        last = min(k, math.hypot(max_y, max_x))
         pitch = min(source.step_xy) / 4
-        radii = cp.linspace(0, last, math.ceil(last / pitch) + 1)
+        intervals = math.ceil(last / pitch)
+        radii = cp.linspace(0, last, intervals + 1)
+        if self.output.q_max is not None and self.output.q_max < last:
+            # Here the sampled transverse radius cannot exceed the |q| cap.
+            bracket = math.ceil(self.output.q_max * intervals / last)
+            radii = radii[:bracket + 2]
         harmonics = self._harmonics(cp, planes, radii)
         size = math.prod(detector.shape)
         result = cp.empty(size, dtype=cp.float32)

@@ -106,6 +106,9 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         from ._cupy_rays import FourierRayPlan
 
         ray_plan = FourierRayPlan.build(morphology, runtime, virtual_shape or tuple(morphology.NumZYX))
+        if reduced_result:
+            # The radial window selects outputs. Donor pixels can lie outside it.
+            ray_plan.q_max = None
         detector = ray_plan.detector
         aligned_ray = detector.beam_aligned
         ray_plan.omit_forward = (
@@ -452,7 +455,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
     if powder_plan is not None:
         ray_options = {"ray_metadata": powder_plan.metadata(), "ray_detector": powder_plan.output.detector}
     elif ray_plan is not None:
-        ray_plan_attributes = ray_plan.metadata()
+        ray_plan_attributes = {**ray_plan.metadata(), "q_max_nm_inv": q_max}
         ray_plan_attributes["support_counts"] = {
             "columns": list(ray_plan.support_columns),
             "by_energy": cp.asnumpy(cp.stack(ray_counts)).tolist(),
