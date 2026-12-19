@@ -56,7 +56,7 @@ def reduced_result_plan(
         phys_size_nm=float(morphology.PhysSize),
         q_grid_mode=runtime._result_q_grid_mode(morphology),
         total_chi_wedge_deg=runtime._total_chi_wedge_deg(morphology),
-        attrs={"fourier_order": morphology.backend_options["fourier_order"], **(padding_attrs or {})},
+        attrs={"fourier_order": morphology.backend_options.get("fourier_order", "physical"), **(padding_attrs or {})},
         chi_convention=morphology.backend_options["chi_convention"],
         omit_forward=omit_forward,
     )

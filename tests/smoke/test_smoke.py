@@ -868,6 +868,7 @@ def _expected_cupy_backend_options(
     return {
         "execution_path": execution_path,
         "fourier_order": "physical",
+        "projection_convention": "physical",
         "chi_convention": "centered",
         "rotation_convention": "reciprocal",
         "mixed_precision_mode": mixed_precision_mode,
