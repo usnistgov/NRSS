@@ -1212,6 +1212,7 @@ class Morphology:
             "fourier_order": self._backend_options["fourier_order"],
             "chi_convention": self._backend_options["chi_convention"],
             "rotation_convention": self._backend_options["rotation_convention"],
+            "projection_convention": self._backend_options["projection_convention"],
             "backend_requested": self._requested_backend or "default",
             "legacy_config_requested": json.dumps(self._requested_legacy_config, sort_keys=True),
             "backend_options_requested": json.dumps(self._requested_backend_options, default=str, sort_keys=True),

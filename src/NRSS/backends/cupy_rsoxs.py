@@ -875,6 +875,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         provenance = morphology._backend_provenance()
         if ray_metadata is not None:
             provenance["ray_geometry"] = json_record(ray_metadata)
+            provenance["projection_convention"] = "physical"
         if reduction_plan is None:
             result = CupyScatteringResult(
                 data=result_data,

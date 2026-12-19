@@ -111,6 +111,7 @@ _BACKEND_ARRAY_CONTRACTS = {
             "fourier_order",
             "chi_convention",
             "rotation_convention",
+            "projection_convention",
             "k_in",
             "polarization",
             "polarization_angle_deg",
@@ -467,6 +468,14 @@ def normalize_backend_options(
         if rotation not in ("reciprocal", "legacy_pixel"):
             raise BackendOptionError("rotation_convention must be 'reciprocal' or 'legacy_pixel'.")
         normalized_options["rotation_convention"] = rotation
+    if "projection_convention" in spec["supported_backend_options"]:
+        default_projection = (
+            "legacy_endpoint" if normalized_options["fourier_order"] == "legacy_igor" else "physical"
+        )
+        projection = options.get("projection_convention", default_projection)
+        if projection not in ("physical", "legacy_endpoint"):
+            raise BackendOptionError("projection_convention must be 'physical' or 'legacy_endpoint'.")
+        normalized_options["projection_convention"] = projection
     if "energy_basis_mode" in options:
         mode = options["energy_basis_mode"]
         if mode not in (None, "auto", "compact_c2c", "compact_r2c", "direct_r2c"):

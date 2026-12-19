@@ -100,8 +100,13 @@ extern "C" __global__ void xyz_energy_tile(
         previous_lo = lo;
         previous_hi = hi;
 #endif
-        const Coefficients low = project_tensor<components>(tensor_lo, a, b, k + qz[lower], d, scale, cross);
-        const Coefficients high = project_tensor<components>(tensor_hi, a, b, k + qz[upper], d, scale, cross);
+#ifdef NRSS_LEGACY_ENDPOINT_PROJECTOR
+        const float lower_z = k + qz[lower], upper_z = k + qz[upper];
+#else
+        const float lower_z = root, upper_z = root;
+#endif
+        const Coefficients low = project_tensor<components>(tensor_lo, a, b, lower_z, d, scale, cross);
+        const Coefficients high = project_tensor<components>(tensor_hi, a, b, upper_z, d, scale, cross);
         const float f = offset - bin, keep = 1.0f - f;
         pixel[0] = keep * low.xx + f * high.xx;
         if (channels > 1) pixel[plane] = keep * low.yy + f * high.yy;
@@ -112,7 +117,10 @@ extern "C" __global__ void xyz_energy_tile(
 
 
 class EnergyTileProjector:
-    def __init__(self, cp, basis, detector, angles, parameters, width, share, scale, pixel_region=None):
+    def __init__(
+        self, cp, basis, detector, angles, parameters, width, share, scale, pixel_region=None,
+        *, legacy_projection=False,
+    ):
         self._cp = cp
         self._basis = basis
         self._detector = detector
@@ -132,7 +140,7 @@ class EnergyTileProjector:
             self._addressing = (basis.column_spans.first, basis.column_spans.offsets)
         else:
             self._addressing = (basis.indices,)
-        key = (fields, len(basis.components), packed, share, pixel_region is not None)
+        key = (fields, len(basis.components), packed, share, pixel_region is not None, legacy_projection)
         kernel = _TILE_KERNELS.get(key)
         if kernel is None:
             options = [f"-DNRSS_TILE_FIELDS={fields}", f"-DNRSS_TILE_COMPONENTS={len(basis.components)}"]
@@ -140,6 +148,8 @@ class EnergyTileProjector:
                 options.append("-DNRSS_TILE_SPANS")
             if share:
                 options.append("-DNRSS_SHARE_LOADS")
+            if legacy_projection:
+                options.append("-DNRSS_LEGACY_ENDPOINT_PROJECTOR")
             if pixel_region is not None:
                 options.append("-DNRSS_PIXEL_RECTANGLE")
             kernel = cp.RawKernel(_COMPACT_TENSOR_PROJECTION_SOURCE + _TILE_SOURCE,
@@ -216,4 +226,5 @@ def make_xyz_energy_projector(runtime, morphology, cp, basis, energies, request,
         )
     return EnergyTileProjector(
         cp, basis, detector, angles, parameters, width, share, runtime._one_by_four_pi, pixel_region,
+        legacy_projection=morphology.backend_options["projection_convention"] == "legacy_endpoint",
     )

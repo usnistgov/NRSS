@@ -137,10 +137,10 @@ extern "C" __global__ void compact_tensor_projection(
     const float a = qx[ix], b = qy[iy];
     const float d = wave_number * wave_number;
     const int lower = nz == 1 ? 0 : z0[column];
-#ifdef NRSS_ON_SHELL_PLANE
-    const float outgoing_z = sqrtf(fmaxf(0.0f, d - a*a - b*b));
-#else
+#ifdef NRSS_LEGACY_ENDPOINT_PROJECTOR
     const float outgoing_z = wave_number + qz[lower];
+#else
+    const float outgoing_z = sqrtf(fmaxf(0.0f, d - a*a - b*b));
 #endif
 #ifdef NRSS_SPAN_LOOKUP
     const long long lo = offsets[global_column] + lower - first[global_column];
@@ -160,11 +160,16 @@ extern "C" __global__ void compact_tensor_projection(
 #else
         const long long hi = index_of(indices, endpoints, upper * plane_stride + global_column);
 #endif
+#ifdef NRSS_LEGACY_ENDPOINT_PROJECTOR
+        const float upper_z = wave_number + qz[upper];
+#else
+        const float upper_z = outgoing_z;
+#endif
         const Coefficients high = components == 3
             ? project_endpoint<3>(hi, values, weights, endpoints, fields,
-                                  a, b, wave_number + qz[upper], d, scale, cross)
+                                  a, b, upper_z, d, scale, cross)
             : project_endpoint<5>(hi, values, weights, endpoints, fields,
-                                  a, b, wave_number + qz[upper], d, scale, cross);
+                                  a, b, upper_z, d, scale, cross);
         const float weight = fraction[column], keep = 1.0f - weight;
         low.xx = keep * low.xx + weight * high.xx;
         low.yy = keep * low.yy + weight * high.yy;
@@ -622,7 +627,10 @@ def project_energy_fused(
 ):
     """Mix and project a detector pixel directly from its cached Fourier samples."""
     packed = basis.column_spans is not None
-    key = (packed, pixel_region is not None, on_shell_plane)
+    legacy_projection = (
+        not on_shell_plane and morphology.backend_options["projection_convention"] == "legacy_endpoint"
+    )
+    key = (packed, pixel_region is not None, legacy_projection)
     kernel = _COMPACT_TENSOR_PROJECTION_KERNELS.get(key)
     if kernel is None:
         options = []
@@ -630,8 +638,8 @@ def project_energy_fused(
             options.append("-DNRSS_SPAN_LOOKUP")
         if pixel_region is not None:
             options.append("-DNRSS_PIXEL_RECTANGLE")
-        if on_shell_plane:
-            options.append("-DNRSS_ON_SHELL_PLANE")
+        if legacy_projection:
+            options.append("-DNRSS_LEGACY_ENDPOINT_PROJECTOR")
         kernel = cp.RawKernel(
             _COMPACT_TENSOR_PROJECTION_SOURCE, "compact_tensor_projection",
             options=tuple(options),
