@@ -181,13 +181,6 @@
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-external" href="https://pages.nist.gov/PyHyperScattering/en/main/index.html">
-    PyHyperScattering
-  </a>
-</li>
-
   </ul>
 </nav></div>
       
@@ -314,13 +307,6 @@
 <li class="nav-item ">
   <a class="nav-link nav-external" href="https://www.nist.gov/programs-projects/resonant-soft-x-ray-scattering-rsoxs">
     NIST RSoXS project
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-external" href="https://pages.nist.gov/PyHyperScattering/en/main/index.html">
-    PyHyperScattering
   </a>
 </li>
 
@@ -541,6 +527,11 @@
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="NRSS.writer.to_host">
+<span class="sig-prename descclassname"><span class="pre">NRSS.writer.</span></span><span class="sig-name descname"><span class="pre">to_host</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">arr</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#NRSS.writer.to_host" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="NRSS.writer.writeList">
 <span class="sig-prename descclassname"><span class="pre">NRSS.writer.</span></span><span class="sig-name descname"><span class="pre">writeList</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">value</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">file</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#NRSS.writer.writeList" title="Link to this definition">#</a></dt>
 <dd><p>Function to write list to file</p>
@@ -595,8 +586,13 @@ True - Replaces NaNs with values averaged over valid EAngleRotations</p></li>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="NRSS.writer.write_extensions">
+<span class="sig-prename descclassname"><span class="pre">NRSS.writer.</span></span><span class="sig-name descname"><span class="pre">write_extensions</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">f</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">q_materials</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">metadata</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">optics</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#NRSS.writer.write_extensions" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="NRSS.writer.write_hdf5">
-<span class="sig-prename descclassname"><span class="pre">NRSS.writer.</span></span><span class="sig-name descname"><span class="pre">write_hdf5</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">material_list</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">PhysSize</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">fname</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">MorphologyType</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ordering</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'ZYX'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">author</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'NIST'</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#NRSS.writer.write_hdf5" title="Link to this definition">#</a></dt>
+<span class="sig-prename descclassname"><span class="pre">NRSS.writer.</span></span><span class="sig-name descname"><span class="pre">write_hdf5</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">material_list</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">PhysSize</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">fname</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">MorphologyType</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ordering</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'ZYX'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">author</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'NIST'</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">q_materials</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">metadata</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">optics</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#NRSS.writer.write_hdf5" title="Link to this definition">#</a></dt>
 <dd><p>Writes Euler or Vector Morphology format into CyRSoXS-compatible HDF5 file and returns the hdf5 filename</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
@@ -713,8 +709,10 @@ Vector Ex. [[Mat_1_alignment, Mat_1_unaligned],[Mat_2_alignment, Mat_2_unaligned
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.writer.find_nearest"><code class="docutils literal notranslate"><span class="pre">find_nearest()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.writer.get_interpolated_value"><code class="docutils literal notranslate"><span class="pre">get_interpolated_value()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.writer.removeDuplicates"><code class="docutils literal notranslate"><span class="pre">removeDuplicates()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.writer.to_host"><code class="docutils literal notranslate"><span class="pre">to_host()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.writer.writeList"><code class="docutils literal notranslate"><span class="pre">writeList()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.writer.write_config"><code class="docutils literal notranslate"><span class="pre">write_config()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.writer.write_extensions"><code class="docutils literal notranslate"><span class="pre">write_extensions()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.writer.write_hdf5"><code class="docutils literal notranslate"><span class="pre">write_hdf5()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.writer.write_materials"><code class="docutils literal notranslate"><span class="pre">write_materials()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.writer.write_opts"><code class="docutils literal notranslate"><span class="pre">write_opts()</span></code></a></li>

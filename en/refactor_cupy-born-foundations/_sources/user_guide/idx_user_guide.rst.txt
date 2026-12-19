@@ -4,12 +4,12 @@ User Guide
 ===========
 
 NRSS Model Usage
----------------
+----------------
 
 The NRSS (Neutron and Resonant Soft X-ray Scattering) model is a powerful tool for simulating and analyzing scattering data. This guide covers the key aspects of using NRSS effectively.
 
 Core Components
-^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^
 
 1. Morphology Definition
    - Use the ``Morphology`` class to define your system structure
@@ -46,7 +46,7 @@ Common Workflows
    - Extraction of structural parameters
 
 Advanced Features
-^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^
 
 1. Custom Model Development
    - Creating specialized geometric models
@@ -59,7 +59,7 @@ Advanced Features
    - Parameter sweep result visualization
 
 Best Practices
-^^^^^^^^^^^^^
+^^^^^^^^^^^^^^
 
 1. Model Selection
    - Choose appropriate geometric models
@@ -81,6 +81,9 @@ For detailed examples and implementations, refer to the tutorial notebooks in th
 .. toctree::
    :maxdepth: 2
 
-   pyhyper
+   compact_born_migration
+   detector_reduction
    cupy_rsoxs_result_q_grids
+   cupy_rsoxs_oblique_detector
+   powder_and_ensembles
    cupy_rsoxs_memory

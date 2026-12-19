@@ -181,13 +181,6 @@
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-external" href="https://pages.nist.gov/PyHyperScattering/en/main/index.html">
-    PyHyperScattering
-  </a>
-</li>
-
   </ul>
 </nav></div>
       
@@ -317,13 +310,6 @@
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-external" href="https://pages.nist.gov/PyHyperScattering/en/main/index.html">
-    PyHyperScattering
-  </a>
-</li>
-
   </ul>
 </nav></div>
           
@@ -448,196 +434,17 @@
 </section>
 <section id="installation-on-linux">
 <h2>Installation on Linux<a class="headerlink" href="#installation-on-linux" title="Link to this heading">#</a></h2>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>This installation guide uses the Anaconda Python distribution. Any Python
-installation <code class="docutils literal notranslate"><span class="pre">version</span> <span class="pre">&gt;=3.6</span></code> should work, you will just need to point CMake to your
-specific installation. git, conda, and pip are also used, and it is assumed you have
-working installations of all three.</p>
-</div>
-<section id="conda-installation">
-<h3>Conda Installation<a class="headerlink" href="#conda-installation" title="Link to this heading">#</a></h3>
-<p>Clone NRSS from the github repository:</p>
+<p>Install <a class="reference external" href="https://docs.astral.sh/uv/">uv</a> and a compatible NVIDIA driver
+and CUDA 13 toolkit. Clone the project and create the environment.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/usnistgov/NRSS.git
+<span class="nb">cd</span><span class="w"> </span>NRSS
+uv<span class="w"> </span>sync<span class="w"> </span>--locked<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.12
+uv<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>tests/smoke<span class="w"> </span>-m<span class="w"> </span><span class="s2">&quot;not gpu&quot;</span>
 </pre></div>
 </div>
-<p>Use the <code class="docutils literal notranslate"><span class="pre">environment.yml</span></code> file to create a new virtual environment, and activate it:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment.yml
-conda<span class="w"> </span>activate<span class="w"> </span>nrss
-</pre></div>
-</div>
-<p>The environment installs the maintained CuPy runtime.</p>
-<p>Now we can pip install NRSS, which will install the remaining Python package
-dependencies for the maintained runtime:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pip<span class="w"> </span>install<span class="w"> </span>.
-</pre></div>
-</div>
-</section>
-<section id="legacy-cyrsoxs-compatibility">
-<h3>Legacy CyRSoXS compatibility<a class="headerlink" href="#legacy-cyrsoxs-compatibility" title="Link to this heading">#</a></h3>
-<p>CyRSoXS is a deprecated, unsupported NRSS backend retained for historical
-comparisons. Install the optional Conda package for a legacy workflow.</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>conda<span class="w"> </span>install<span class="w"> </span>-n<span class="w"> </span>nrss<span class="w"> </span>-c<span class="w"> </span>conda-forge<span class="w"> </span>cyrsoxs
-</pre></div>
-</div>
-<p>The conda-forge distribution of CyRSoXS includes the executable and Python shared library.
-You can use the CyRSoXS executable from the shell:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>CyRSoXS<span class="w"> </span>&lt;Morphology<span class="w"> </span>HDF5&gt;
-</pre></div>
-</div>
-<p>or import CyRSoXS to a python script or jupyter notebook:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">CyRSoXS</span>
-</pre></div>
-</div>
-<p>After importing, you should see the following output:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">CyRSoXS</span>
-<span class="go">============================================================================</span>
-<span class="go">Size of Real               : 4</span>
-<span class="go">Maximum Number Of Material : 32</span>
-<span class="go"> __________________________________________________________________________________________________</span>
-<span class="go">|                                 Thanks for using Cy-RSoXS                                        |</span>
-<span class="go">|--------------------------------------------------------------------------------------------------|</span>
-<span class="go">|  Copyright          : Iowa State University                                                      |</span>
-<span class="go">|  License            : NIST                                                                       |</span>
-<span class="go">|  Acknowledgement    : ONR MURI                                                                   |</span>
-<span class="go">|                                                                                                  |</span>
-<span class="go">|  Developed at Iowa State University in collaboration with NIST                                   |</span>
-<span class="go">|                                                                                                  |</span>
-<span class="go">|  Please cite the following publication :                                                         |</span>
-<span class="go">|  Comments/Questions :                                                                            |</span>
-<span class="go">|          1. Dr. Baskar GanapathySubramanian (baskarg@iastate.edu)                                |</span>
-<span class="go">|          2. Dr. Adarsh Krishnamurthy        (adarsh@iastate.edu)                                 |</span>
-<span class="go">|          3. Dr. Dean DeLongchamp            (dean.delongchamp@nist.gov)                          |</span>
-<span class="go">--------------------------------------------------------------------------------------------------</span>
-<span class="go">Version   :  &lt;version_number&gt;</span>
-<span class="go">Git patch :  &lt;git_patch_number&gt;</span>
-</pre></div>
-</div>
-</section>
-<section id="building-cyrsoxs-from-source">
-<h3>Building CyRSoXS from source<a class="headerlink" href="#building-cyrsoxs-from-source" title="Link to this heading">#</a></h3>
-<p><strong>NOTE:</strong> These installation instructions use Conda to install the required dependencies.
-If you prefer to manually install and manage these dependencies, please see the
-installation instructions at <a class="github reference external" href="https://github.com/usnistgov/cyrsoxs/blob/main/docs/INSTALL.md">usnistgov/cyrsoxs</a></p>
-<p><strong>Dependencies</strong></p>
-<p><em>Required Dependencies</em></p>
-<ul class="simple">
-<li><p>A C++ compiler with C++14 support is required.</p></li>
-<li><p>gcc &gt;= 7 (CUDA specific versions might have GCC requirements )</p></li>
-<li><p>Cuda Toolkit (&gt;=9)</p></li>
-<li><p>HDF5</p></li>
-<li><p>OpenMP</p></li>
-<li><p>libconfig</p></li>
-<li><p>Python &gt;= 3.6 (only for building with Pybind)</p></li>
-</ul>
-<p><em>Optional Dependencies</em></p>
-<ul class="simple">
-<li><p>Doxygen</p></li>
-<li><p>Docker</p></li>
-</ul>
-<p>Clone CyRSoXS from the github repository:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/usnistgov/cyrsoxs.git
-</pre></div>
-</div>
-<p>Use the <code class="docutils literal notranslate"><span class="pre">environment-build.yml</span></code> file to create a new virtual environment, and activate it:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-build.yml
-conda<span class="w"> </span>activate<span class="w"> </span>cyrsoxs-build
-</pre></div>
-</div>
-<p><strong>Building CyRSoXS without Pybind</strong></p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span><span class="nv">$CyRSoXS_DIR</span>
-mkdir<span class="w"> </span>build<span class="p">;</span>
-<span class="nb">cd</span><span class="w"> </span>build<span class="p">;</span>
-cmake<span class="w"> </span>..<span class="w"> </span>-DCMAKE_BUILD_TYPE<span class="o">=</span>Release
-make
-</pre></div>
-</div>
-<p>Create a <code class="docutils literal notranslate"><span class="pre">bin</span></code> directory and move the CyRSoXS executable inside:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>mkdir<span class="w"> </span>bin
-mv<span class="w"> </span>CyRSoXS<span class="w"> </span>bin/
-</pre></div>
-</div>
-<p>Add CyRSoXS to your PATH:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span>bin
-<span class="nb">echo</span><span class="w"> </span><span class="s2">&quot;export PATH=</span><span class="nv">$PATH</span><span class="s2">:`pwd`&quot;</span><span class="w"> </span>&gt;&gt;<span class="w"> </span>~/.bashrc
-<span class="nb">source</span><span class="w"> </span>~/.bashrc
-</pre></div>
-</div>
-<p>At this point you should have a working CyRSoXS installation. If you also want to import CyRSoXS as a Python library, you need to compile with Pybind.</p>
-<p><strong>Building CyRSoXS with Pybind</strong></p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span><span class="nv">$CyRSoXS_DIR</span>
-mkdir<span class="w"> </span>build_pybind<span class="p">;</span>
-<span class="nb">cd</span><span class="w"> </span>build_pybind<span class="p">;</span>
-cmake<span class="w"> </span>..<span class="w"> </span>-DCMAKE_BUILD_TYPE<span class="o">=</span>Release<span class="w"> </span>-DPYBIND<span class="o">=</span>Yes<span class="w"> </span>-DUSE_SUBMODULE_PYBIND<span class="o">=</span>No
-</pre></div>
-</div>
-<p>Depending on where your python installation is, you may need to point CMake to it by including the following compile flags:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>-DPYTHON_EXECUTABLE<span class="o">=[</span>path_to_anaconda<span class="o">]</span>/anaconda/bin/python
--DPYTHON_LIBRARY<span class="o">=[</span>path_to_anaconda<span class="o">]</span>/anaconda/lib/libpython3.9.so
--DPYTHON_INCLUDE<span class="o">=[</span>path_to_anaconda<span class="o">]</span>/anaconda/include/python3.9/
-</pre></div>
-</div>
-<p>If this still doesn’t work, you can edit the <code class="docutils literal notranslate"><span class="pre">CMakeLists.txt</span></code> file on line 82 to include the three <code class="docutils literal notranslate"><span class="pre">set</span></code> commands:</p>
-<div class="highlight-cmake notranslate"><div class="highlight"><pre><span></span><span class="nb">if</span><span class="w"> </span><span class="p">(</span><span class="s">PYBIND</span><span class="p">)</span>
-<span class="w">    </span><span class="nb">set</span><span class="p">(</span><span class="s">Python_EXECUTABLE</span><span class="w"> </span><span class="s">[path_to_anaconda]/anaconda/bin/python</span><span class="p">)</span>
-<span class="w">    </span><span class="nb">set</span><span class="p">(</span><span class="s">Python_INCLUDE_DIR</span><span class="w"> </span><span class="s">[path_to_anaconda]/anaconda/include/python3.9</span><span class="p">)</span>
-<span class="w">    </span><span class="nb">set</span><span class="p">(</span><span class="s">Python_LIBRARIES</span><span class="w"> </span><span class="s">[path_to_anaconda]/anaconda/lib/libpython3.9.so</span><span class="p">)</span>
-<span class="w">    </span><span class="nb">find_package</span><span class="p">(</span><span class="s">Python</span><span class="w"> </span><span class="s">COMPONENTS</span><span class="w"> </span><span class="s">Interpreter</span><span class="w"> </span><span class="s">Development</span><span class="w"> </span><span class="s">REQUIRED</span><span class="p">)</span>
-</pre></div>
-</div>
-<p>Once the CMake files have been generated run the following command:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>make
-</pre></div>
-</div>
-<p>This will generate a shared library <code class="docutils literal notranslate"><span class="pre">CyRSoXS.so</span></code> file. Create a <code class="docutils literal notranslate"><span class="pre">lib</span></code> directory and move <code class="docutils literal notranslate"><span class="pre">CyRSoXS.so</span></code> inside:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>mkdir<span class="w"> </span>lib
-mv<span class="w"> </span>CyRSoXS.so<span class="w"> </span>lib/
-</pre></div>
-</div>
-<p>Add to your PYTHONPATH:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span>lib
-<span class="nb">echo</span><span class="w"> </span><span class="s2">&quot;export PYTHONPATH=</span><span class="nv">$PYTHONPATH</span><span class="s2">:`pwd`&quot;</span><span class="w"> </span>&gt;&gt;<span class="w"> </span>~/.bashrc
-<span class="nb">source</span><span class="w"> </span>~/.bashrc
-</pre></div>
-</div>
-<p>Now you can import CyRSoXS in a python script or jupyter notebook:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">CyRSoXS</span>
-</pre></div>
-</div>
-<p>Again, you should see the following output:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">CyRSoXS</span>
-<span class="go">============================================================================</span>
-<span class="go">Size of Real               : 4</span>
-<span class="go">Maximum Number Of Material : 32</span>
-<span class="go"> __________________________________________________________________________________________________</span>
-<span class="go">|                                 Thanks for using Cy-RSoXS                                        |</span>
-<span class="go">|--------------------------------------------------------------------------------------------------|</span>
-<span class="go">|  Copyright          : Iowa State University                                                      |</span>
-<span class="go">|  License            : NIST                                                                       |</span>
-<span class="go">|  Acknowledgement    : ONR MURI                                                                   |</span>
-<span class="go">|                                                                                                  |</span>
-<span class="go">|  Developed at Iowa State University in collaboration with NIST                                   |</span>
-<span class="go">|                                                                                                  |</span>
-<span class="go">|  Please cite the following publication :                                                         |</span>
-<span class="go">|  Comments/Questions :                                                                            |</span>
-<span class="go">|          1. Dr. Baskar GanapathySubramanian (baskarg@iastate.edu)                                |</span>
-<span class="go">|          2. Dr. Adarsh Krishnamurthy        (adarsh@iastate.edu)                                 |</span>
-<span class="go">|          3. Dr. Dean DeLongchamp            (dean.delongchamp@nist.gov)                          |</span>
-<span class="go">--------------------------------------------------------------------------------------------------</span>
-<span class="go">Version   :  &lt;version_number&gt;</span>
-<span class="go">Git patch :  &lt;git_patch_number&gt;</span>
-</pre></div>
-</div>
-<p><em>Optional CMake Flags</em></p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">-DPYBIND=Yes            # Compiling with Pybind:</span>
-<span class="go">-DMAX_NUM_MATERIAL=64   # To change the maximum number of materials (default is 32)</span>
-<span class="go">-DDOUBLE_PRECISION=Yes  # Double precision mode</span>
-<span class="go">-DPROFILING=Yes         # Profiling</span>
-<span class="go">-DBUILD_DOCS=Yes        # To build documentation</span>
-<span class="go">-DCMAKE_CXX_COMPILER=icpc -DCMAKE_C_COMPILER=icc # Compiling with the Intel compiler (does not work with Pybind)</span>
-</pre></div>
-</div>
-</section>
+<p>Select a GPU with <code class="docutils literal notranslate"><span class="pre">CUDA_VISIBLE_DEVICES</span></code> before running a simulation.
+The compact CuPy solver accepts historical NRSS backend and execution
+path names as deprecated aliases.</p>
 </section>
 <section id="nrss-tutorials">
 <h2>NRSS Tutorials<a class="headerlink" href="#nrss-tutorials" title="Link to this heading">#</a></h2>
@@ -672,7 +479,7 @@ indices in real materials.</p>
 <h4>Multi-Walled Carbon Nanotubes (MWCNTs)<a class="headerlink" href="#multi-walled-carbon-nanotubes-mwcnts" title="Link to this heading">#</a></h4>
 <p>This series focuses on applying NRSS to study the structure and properties of multi-walled carbon nanotubes using various experimental techniques and modeling approaches.</p>
 <ol class="arabic simple">
-<li><p><a class="reference external" href="https://github.com/usnistgov/NRSS/blob/main/src/NRSS_tutorials/MWCNTs/nb1_rsoxs.ipynb">RSoXS Analysis</a>: A detailed walkthrough of resonant soft X-ray scattering data processing for MWCNT samples. Learn how to import, process, and analyze RSoXS data, including background subtraction, normalization, and initial interpretation.</p></li>
+<li><p><a class="reference external" href="https://github.com/usnistgov/NRSS/blob/aa8191587cfef8d5b45b88b5569d936139d28118/src/NRSS_tutorials/MWCNTs/nb1_rsoxs.ipynb">Historical RSoXS Analysis</a>: A detailed walkthrough of resonant soft X-ray scattering data processing for MWCNT samples. Learn how to import, process, and analyze RSoXS data, including background subtraction, normalization, and initial interpretation.</p></li>
 <li><p><a class="reference external" href="https://github.com/usnistgov/NRSS/blob/main/src/NRSS_tutorials/MWCNTs/nb2_nexafs.ipynb">NEXAFS Analysis</a>: Covers the analysis of Near Edge X-ray Absorption Fine Structure spectroscopy data from MWCNTs. Understand how to extract chemical and structural information from NEXAFS spectra and prepare this information for use in NRSS modeling.</p></li>
 <li><p><a class="reference external" href="https://github.com/usnistgov/NRSS/blob/main/src/NRSS_tutorials/MWCNTs/nb3_nrss.ipynb">NRSS Modeling</a>: Demonstrates how to build and apply NRSS models to MWCNT systems. Learn to combine RSoXS and NEXAFS data with NRSS modeling to extract detailed structural information about MWCNT organization and properties.</p></li>
 </ol>
@@ -688,21 +495,10 @@ indices in real materials.</p>
 </section>
 <section id="core-shell-radial-disk-in-the-nrss">
 <h3>Core-Shell Radial Disk in the NRSS<a class="headerlink" href="#core-shell-radial-disk-in-the-nrss" title="Link to this heading">#</a></h3>
-<p>This Jupyter notebook is a basic introduction to the NRSS. It has two different versions.
-The pybind version is recommended, as it demonstrates the preferred NRSS pybind workflow.</p>
-<p>Both tutorials describe a radial disk scattering object, a simple 2D structure with a radial
-orientation of the extraordinary component of a tensor uniaxial index of refraction.</p>
-<ul class="simple">
-<li><p><a class="reference external" href="https://github.com/usnistgov/NRSS/blob/main/tutorials/coreshell_disk/CoreShell.ipynb">Commandline / slurm queue version.</a></p></li>
-</ul>
-<p>This tutorial describes how to create the radial disk morphology and serialize the model to hard drive,
-submit a CyRSoXS job via slurm, and examine the simulation result.</p>
-<ul class="simple">
-<li><p><a class="reference external" href="https://github.com/usnistgov/NRSS/blob/main/tutorials/pybind/MorphologyClass.ipynb">Pybind version.</a></p></li>
-</ul>
-<p>This tutorial describes how to create the radial disk morphology, submit the simulation job within Python, and examine the simulation result.
-This tutorial relies on index of refraction information stored in the commandline / slurm queue version subdirectory,
-so it is recommended to copy both at the same time into the same parent directory.</p>
+<p>The <a class="reference external" href="https://github.com/usnistgov/NRSS/blob/main/src/NRSS_tutorials/pybind/MorphologyClass.ipynb">Core-Shell Morphology tutorial</a>
+builds a radial disk, simulates it in Python, and reduces its scattering with NRSS.
+The <a class="reference external" href="https://github.com/usnistgov/NRSS/blob/aa8191587cfef8d5b45b88b5569d936139d28118/src/NRSS_tutorials/coreshell_disk/CoreShell.ipynb">archived command-line tutorial</a>
+documents historical reproduction.</p>
 </section>
 <section id="polymer-grafted-nanoparticles-pgns">
 <h3>Polymer Grafted Nanoparticles (PGNs)<a class="headerlink" href="#polymer-grafted-nanoparticles-pgns" title="Link to this heading">#</a></h3>
@@ -765,12 +561,7 @@ energies relevant to polystyrene orientation.</p>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#hardware-requirements">Hardware Requirements</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#installation-on-linux">Installation on Linux</a><ul class="nav section-nav flex-column">
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#conda-installation">Conda Installation</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#legacy-cyrsoxs-compatibility">Legacy CyRSoXS compatibility</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#building-cyrsoxs-from-source">Building CyRSoXS from source</a></li>
-</ul>
-</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#installation-on-linux">Installation on Linux</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#nrss-tutorials">NRSS Tutorials</a><ul class="nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#kkcalc-for-nrss">kkcalc for NRSS</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#tutorial-series-overview">Tutorial Series Overview</a><ul class="nav section-nav flex-column">

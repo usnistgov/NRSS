@@ -181,13 +181,6 @@
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-external" href="https://pages.nist.gov/PyHyperScattering/en/main/index.html">
-    PyHyperScattering
-  </a>
-</li>
-
   </ul>
 </nav></div>
       
@@ -314,13 +307,6 @@
 <li class="nav-item ">
   <a class="nav-link nav-external" href="https://www.nist.gov/programs-projects/resonant-soft-x-ray-scattering-rsoxs">
     NIST RSoXS project
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-external" href="https://pages.nist.gov/PyHyperScattering/en/main/index.html">
-    PyHyperScattering
   </a>
 </li>
 
@@ -478,7 +464,7 @@
 
 <dl class="py function">
 <dt class="sig sig-object py" id="NRSS.checkH5.check_NumMat">
-<span class="sig-prename descclassname"><span class="pre">NRSS.checkH5.</span></span><span class="sig-name descname"><span class="pre">check_NumMat</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">f</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">morphology_type</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#NRSS.checkH5.check_NumMat" title="Link to this definition">#</a></dt>
+<span class="sig-prename descclassname"><span class="pre">NRSS.checkH5.</span></span><span class="sig-name descname"><span class="pre">check_NumMat</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">f</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">morphology_type</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">allow_q</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#NRSS.checkH5.check_NumMat" title="Link to this definition">#</a></dt>
 <dd><p>Checks and validates the number of materials in the HDF5 file</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
@@ -494,230 +480,6 @@
 <dd class="field-odd"><p>int</p>
 </dd>
 </dl>
-</dd></dl>
-
-<dl class="py function">
-<dt class="sig sig-object py" id="NRSS.checkH5.inset_axes">
-<span class="sig-prename descclassname"><span class="pre">NRSS.checkH5.</span></span><span class="sig-name descname"><span class="pre">inset_axes</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">parent_axes</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">width</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">height</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">loc</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'upper</span> <span class="pre">right'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">bbox_to_anchor</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">bbox_transform</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">axes_class</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">axes_kwargs</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">borderpad</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.5</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#NRSS.checkH5.inset_axes" title="Link to this definition">#</a></dt>
-<dd><p>Create an inset axes with a given width and height.</p>
-<p>Both sizes used can be specified either in inches or percentage.
-For example,:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">inset_axes</span><span class="p">(</span><span class="n">parent_axes</span><span class="p">,</span> <span class="n">width</span><span class="o">=</span><span class="s1">&#39;40%&#39;</span><span class="p">,</span> <span class="n">height</span><span class="o">=</span><span class="s1">&#39;30%&#39;</span><span class="p">,</span> <span class="n">loc</span><span class="o">=</span><span class="s1">&#39;lower left&#39;</span><span class="p">)</span>
-</pre></div>
-</div>
-<p>creates in inset axes in the lower left corner of <em>parent_axes</em> which spans
-over 30% in height and 40% in width of the <em>parent_axes</em>. Since the usage
-of <cite>.inset_axes</cite> may become slightly tricky when exceeding such standard
-cases, it is recommended to read <span class="xref std std-doc">the examples</span>.</p>
-<p class="rubric">Notes</p>
-<p>The meaning of <em>bbox_to_anchor</em> and <em>bbox_to_transform</em> is interpreted
-differently from that of legend. The value of bbox_to_anchor
-(or the return value of its get_points method; the default is
-<em>parent_axes.bbox</em>) is transformed by the bbox_transform (the default
-is Identity transform) and then interpreted as points in the pixel
-coordinate (which is dpi dependent).</p>
-<p>Thus, following three calls are identical and creates an inset axes
-with respect to the <em>parent_axes</em>:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">axins</span> <span class="o">=</span> <span class="n">inset_axes</span><span class="p">(</span><span class="n">parent_axes</span><span class="p">,</span> <span class="s2">&quot;30%&quot;</span><span class="p">,</span> <span class="s2">&quot;40%&quot;</span><span class="p">)</span>
-<span class="n">axins</span> <span class="o">=</span> <span class="n">inset_axes</span><span class="p">(</span><span class="n">parent_axes</span><span class="p">,</span> <span class="s2">&quot;30%&quot;</span><span class="p">,</span> <span class="s2">&quot;40%&quot;</span><span class="p">,</span>
-                   <span class="n">bbox_to_anchor</span><span class="o">=</span><span class="n">parent_axes</span><span class="o">.</span><span class="n">bbox</span><span class="p">)</span>
-<span class="n">axins</span> <span class="o">=</span> <span class="n">inset_axes</span><span class="p">(</span><span class="n">parent_axes</span><span class="p">,</span> <span class="s2">&quot;30%&quot;</span><span class="p">,</span> <span class="s2">&quot;40%&quot;</span><span class="p">,</span>
-                   <span class="n">bbox_to_anchor</span><span class="o">=</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span>
-                   <span class="n">bbox_transform</span><span class="o">=</span><span class="n">parent_axes</span><span class="o">.</span><span class="n">transAxes</span><span class="p">)</span>
-</pre></div>
-</div>
-<dl class="field-list simple">
-<dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><ul class="simple">
-<li><p><strong>parent_axes</strong> (<cite>matplotlib.axes.Axes</cite>) – Axes to place the inset axes.</p></li>
-<li><p><strong>width</strong> (<em>float</em><em> or </em><em>str</em>) – Size of the inset axes to create. If a float is provided, it is
-the size in inches, e.g. <em>width=1.3</em>. If a string is provided, it is
-the size in relative units, e.g. <em>width=’40%’</em>. By default, i.e. if
-neither <em>bbox_to_anchor</em> nor <em>bbox_transform</em> are specified, those
-are relative to the parent_axes. Otherwise, they are to be understood
-relative to the bounding box provided via <em>bbox_to_anchor</em>.</p></li>
-<li><p><strong>height</strong> (<em>float</em><em> or </em><em>str</em>) – Size of the inset axes to create. If a float is provided, it is
-the size in inches, e.g. <em>width=1.3</em>. If a string is provided, it is
-the size in relative units, e.g. <em>width=’40%’</em>. By default, i.e. if
-neither <em>bbox_to_anchor</em> nor <em>bbox_transform</em> are specified, those
-are relative to the parent_axes. Otherwise, they are to be understood
-relative to the bounding box provided via <em>bbox_to_anchor</em>.</p></li>
-<li><p><strong>loc</strong> (<em>str</em><em>, </em><em>default: 'upper right'</em>) – Location to place the inset axes.  Valid locations are
-‘upper left’, ‘upper center’, ‘upper right’,
-‘center left’, ‘center’, ‘center right’,
-‘lower left’, ‘lower center’, ‘lower right’.
-For backward compatibility, numeric values are accepted as well.
-See the parameter <em>loc</em> of <cite>.Legend</cite> for details.</p></li>
-<li><p><strong>bbox_to_anchor</strong> (tuple or <cite>~matplotlib.transforms.BboxBase</cite>, optional) – Bbox that the inset axes will be anchored to. If None,
-a tuple of (0, 0, 1, 1) is used if <em>bbox_transform</em> is set
-to <em>parent_axes.transAxes</em> or <em>parent_axes.figure.transFigure</em>.
-Otherwise, <em>parent_axes.bbox</em> is used. If a tuple, can be either
-[left, bottom, width, height], or [left, bottom].
-If the kwargs <em>width</em> and/or <em>height</em> are specified in relative units,
-the 2-tuple [left, bottom] cannot be used. Note that,
-unless <em>bbox_transform</em> is set, the units of the bounding box
-are interpreted in the pixel coordinate. When using <em>bbox_to_anchor</em>
-with tuple, it almost always makes sense to also specify
-a <em>bbox_transform</em>. This might often be the axes transform
-<em>parent_axes.transAxes</em>.</p></li>
-<li><p><strong>bbox_transform</strong> (<cite>~matplotlib.transforms.Transform</cite>, optional) – Transformation for the bbox that contains the inset axes.
-If None, a <cite>.transforms.IdentityTransform</cite> is used. The value
-of <em>bbox_to_anchor</em> (or the return value of its get_points method)
-is transformed by the <em>bbox_transform</em> and then interpreted
-as points in the pixel coordinate (which is dpi dependent).
-You may provide <em>bbox_to_anchor</em> in some normalized coordinate,
-and give an appropriate transform (e.g., <em>parent_axes.transAxes</em>).</p></li>
-<li><p><strong>axes_class</strong> (<cite>~matplotlib.axes.Axes</cite> type, default: <cite>.HostAxes</cite>) – The type of the newly created inset axes.</p></li>
-<li><p><strong>axes_kwargs</strong> (<em>dict</em><em>, </em><em>optional</em>) – <p>Keyword arguments to pass to the constructor of the inset axes.
-Valid arguments include:</p>
-<p>Properties:
-adjustable: {‘box’, ‘datalim’}
-agg_filter: a filter function, which takes a (m, n, 3) float array and a dpi value, and returns a (m, n, 3) array and two offsets from the bottom left corner of the image
-alpha: float or None
-anchor: (float, float) or {‘C’, ‘SW’, ‘S’, ‘SE’, ‘E’, ‘NE’, …}
-animated: bool
-aspect: {‘auto’, ‘equal’} or float
-autoscale_on: bool
-autoscalex_on: unknown
-autoscaley_on: unknown
-axes_locator: Callable[[Axes, Renderer], Bbox]
-axisbelow: bool or ‘line’
-box_aspect: float or None
-clip_box: <cite>~matplotlib.transforms.BboxBase</cite> or None
-clip_on: bool
-clip_path: Patch or (Path, Transform) or None
-facecolor or fc: <a href="#id1"><span class="problematic" id="id2">:mpltype:`color`</span></a>
-figure: <cite>~matplotlib.figure.Figure</cite> or <cite>~matplotlib.figure.SubFigure</cite>
-forward_navigation_events: bool or “auto”
-frame_on: bool
-gid: str
-in_layout: bool
-label: object
-mouseover: bool
-navigate: bool
-navigate_mode: unknown
-path_effects: list of <cite>.AbstractPathEffect</cite>
-picker: None or bool or float or callable
-position: [left, bottom, width, height] or <cite>~matplotlib.transforms.Bbox</cite>
-prop_cycle: <cite>~cycler.Cycler</cite>
-rasterization_zorder: float or None
-rasterized: bool
-sketch_params: (scale: float, length: float, randomness: float)
-snap: bool or None
-subplotspec: unknown
-title: str
-transform: <cite>~matplotlib.transforms.Transform</cite>
-url: str
-visible: bool
-xbound: (lower: float, upper: float)
-xinverted: unknown
-xlabel: str
-xlim: (left: float, right: float)
-xmargin: float greater than -0.5
-xscale: unknown
-xticklabels: unknown
-xticks: unknown
-ybound: (lower: float, upper: float)
-yinverted: unknown
-ylabel: str
-ylim: (bottom: float, top: float)
-ymargin: float greater than -0.5
-yscale: unknown
-yticklabels: unknown
-yticks: unknown
-zorder: float</p>
-</p></li>
-<li><p><strong>borderpad</strong> (<em>float</em><em> or </em><em>(</em><em>float</em><em>, </em><em>float</em><em>)</em><em>, </em><em>default: 0.5</em>) – <p>Padding between inset axes and the bbox_to_anchor.
-If a float, the same padding is used for both x and y.
-If a tuple of two floats, it specifies the (x, y) padding.
-The units are axes font size, i.e. for a default font size of 10 points
-<em>borderpad = 0.5</em> is equivalent to a padding of 5 points.</p>
-<div class="versionadded">
-<p><span class="versionmodified added">Added in version 3.11: </span>The <em>borderpad</em> parameter now accepts a tuple of (x, y) paddings.</p>
-</div>
-</p></li>
-</ul>
-</dd>
-<dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p><strong>inset_axes</strong> – Inset axes object created.</p>
-</dd>
-<dt class="field-odd">Return type<span class="colon">:</span></dt>
-<dd class="field-odd"><p><em>axes_class</em></p>
-</dd>
-</dl>
-</dd></dl>
-
-<dl class="py function">
-<dt class="sig sig-object py" id="NRSS.checkH5.rc">
-<span class="sig-prename descclassname"><span class="pre">NRSS.checkH5.</span></span><span class="sig-name descname"><span class="pre">rc</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">group</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#NRSS.checkH5.rc" title="Link to this definition">#</a></dt>
-<dd><p>Set the current <cite>.rcParams</cite>.  <em>group</em> is the grouping for the rc, e.g.,
-for <code class="docutils literal notranslate"><span class="pre">lines.linewidth</span></code> the group is <code class="docutils literal notranslate"><span class="pre">lines</span></code>, for
-<code class="docutils literal notranslate"><span class="pre">axes.facecolor</span></code>, the group is <code class="docutils literal notranslate"><span class="pre">axes</span></code>, and so on.  Group may
-also be a list or tuple of group names, e.g., (<em>xtick</em>, <em>ytick</em>).
-<em>kwargs</em> is a dictionary attribute name/value pairs, e.g.,:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">rc</span><span class="p">(</span><span class="s1">&#39;lines&#39;</span><span class="p">,</span> <span class="n">linewidth</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="s1">&#39;r&#39;</span><span class="p">)</span>
-</pre></div>
-</div>
-<p>sets the current <cite>.rcParams</cite> and is equivalent to:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">rcParams</span><span class="p">[</span><span class="s1">&#39;lines.linewidth&#39;</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>
-<span class="n">rcParams</span><span class="p">[</span><span class="s1">&#39;lines.color&#39;</span><span class="p">]</span> <span class="o">=</span> <span class="s1">&#39;r&#39;</span>
-</pre></div>
-</div>
-<p>The following aliases are available to save typing for interactive users:</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<thead>
-<tr class="row-odd"><th class="head"><p>Alias</p></th>
-<th class="head"><p>Property</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p>‘lw’</p></td>
-<td><p>‘linewidth’</p></td>
-</tr>
-<tr class="row-odd"><td><p>‘ls’</p></td>
-<td><p>‘linestyle’</p></td>
-</tr>
-<tr class="row-even"><td><p>‘c’</p></td>
-<td><p>‘color’</p></td>
-</tr>
-<tr class="row-odd"><td><p>‘fc’</p></td>
-<td><p>‘facecolor’</p></td>
-</tr>
-<tr class="row-even"><td><p>‘ec’</p></td>
-<td><p>‘edgecolor’</p></td>
-</tr>
-<tr class="row-odd"><td><p>‘mew’</p></td>
-<td><p>‘markeredgewidth’</p></td>
-</tr>
-<tr class="row-even"><td><p>‘aa’</p></td>
-<td><p>‘antialiased’</p></td>
-</tr>
-<tr class="row-odd"><td><p>‘sans’</p></td>
-<td><p>‘sans-serif’</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>Thus you could abbreviate the above call as:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">rc</span><span class="p">(</span><span class="s1">&#39;lines&#39;</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">c</span><span class="o">=</span><span class="s1">&#39;r&#39;</span><span class="p">)</span>
-</pre></div>
-</div>
-<p>Note you can use python’s kwargs dictionary facility to store
-dictionaries of default parameters.  e.g., you can customize the
-font rc as follows:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">font</span> <span class="o">=</span> <span class="p">{</span><span class="s1">&#39;family&#39;</span> <span class="p">:</span> <span class="s1">&#39;monospace&#39;</span><span class="p">,</span>
-        <span class="s1">&#39;weight&#39;</span> <span class="p">:</span> <span class="s1">&#39;bold&#39;</span><span class="p">,</span>
-        <span class="s1">&#39;size&#39;</span>   <span class="p">:</span> <span class="s1">&#39;large&#39;</span><span class="p">}</span>
-<span class="n">rc</span><span class="p">(</span><span class="s1">&#39;font&#39;</span><span class="p">,</span> <span class="o">**</span><span class="n">font</span><span class="p">)</span>  <span class="c1"># pass in the font dict as kwargs</span>
-</pre></div>
-</div>
-<p>This enables you to easily switch between several configurations.  Use
-<code class="docutils literal notranslate"><span class="pre">matplotlib.style.use('default')</span></code> or <code class="xref py py-func docutils literal notranslate"><span class="pre">rcdefaults()</span></code> to
-restore the default <cite>.rcParams</cite> after changes.</p>
-<p class="rubric">Notes</p>
-<p>Similar functionality is available by using the normal dict interface, i.e.
-<code class="docutils literal notranslate"><span class="pre">rcParams.update({&quot;lines.linewidth&quot;:</span> <span class="pre">2,</span> <span class="pre">...})</span></code> (but <code class="docutils literal notranslate"><span class="pre">rcParams.update</span></code>
-does not support abbreviations or grouping).</p>
 </dd></dl>
 
 <dl class="py function">
@@ -811,8 +573,6 @@ does not support abbreviations or grouping).</p>
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.checkH5.checkH5"><code class="docutils literal notranslate"><span class="pre">checkH5()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.checkH5.check_NumMat"><code class="docutils literal notranslate"><span class="pre">check_NumMat()</span></code></a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.checkH5.inset_axes"><code class="docutils literal notranslate"><span class="pre">inset_axes()</span></code></a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.checkH5.rc"><code class="docutils literal notranslate"><span class="pre">rc()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.checkH5.readH5_euler"><code class="docutils literal notranslate"><span class="pre">readH5_euler()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#NRSS.checkH5.readH5_vector"><code class="docutils literal notranslate"><span class="pre">readH5_vector()</span></code></a></li>
 </ul>

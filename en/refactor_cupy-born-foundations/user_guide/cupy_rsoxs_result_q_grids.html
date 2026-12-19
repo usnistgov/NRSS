@@ -49,8 +49,8 @@
     <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
-    <link rel="next" title="CuPy GPU memory and material count" href="cupy_rsoxs_memory.html" />
-    <link rel="prev" title="PyHyperScattering" href="pyhyper.html" />
+    <link rel="next" title="Oblique incidence and calibrated detectors" href="cupy_rsoxs_oblique_detector.html" />
+    <link rel="prev" title="Native detector reduction" href="detector_reduction.html" />
   
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
@@ -179,13 +179,6 @@
 <li class="nav-item ">
   <a class="nav-link nav-external" href="https://www.nist.gov/programs-projects/resonant-soft-x-ray-scattering-rsoxs">
     NIST RSoXS project
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-external" href="https://pages.nist.gov/PyHyperScattering/en/main/index.html">
-    PyHyperScattering
   </a>
 </li>
 
@@ -318,13 +311,6 @@
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-external" href="https://pages.nist.gov/PyHyperScattering/en/main/index.html">
-    PyHyperScattering
-  </a>
-</li>
-
   </ul>
 </nav></div>
           
@@ -383,8 +369,11 @@
      aria-label="Section Navigation">
   <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
   <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
-<li class="toctree-l1"><a class="reference internal" href="pyhyper.html">PyHyperScattering</a></li>
+<li class="toctree-l1"><a class="reference internal" href="compact_born_migration.html">Migrating to the compact Born solver</a></li>
+<li class="toctree-l1"><a class="reference internal" href="detector_reduction.html">Native detector reduction</a></li>
 <li class="toctree-l1 current active"><a class="current reference internal" href="#"><code class="docutils literal notranslate"><span class="pre">cupy-rsoxs</span></code> Reduced-Result q Grids</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_oblique_detector.html">Oblique incidence and calibrated detectors</a></li>
+<li class="toctree-l1"><a class="reference internal" href="powder_and_ensembles.html">Powder averaging and particle ensembles</a></li>
 <li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_memory.html">CuPy GPU memory and material count</a></li>
 </ul>
 </div>
@@ -498,7 +487,8 @@ selected result layout, with the original coordinates and support mask.</p>
 or the transverse radius for a singleton-Z reciprocal plane. NRSS returns
 the smallest common rectangle on the original <code class="docutils literal notranslate"><span class="pre">qy</span></code> and <code class="docutils literal notranslate"><span class="pre">qx</span></code> axes and
 sets cells outside each energy’s requested region to <code class="docutils literal notranslate"><span class="pre">NaN</span></code>. A zero
-cutoff retains the original DC pixel. The attributes <code class="docutils literal notranslate"><span class="pre">q_max</span></code>,
+cutoff retains the original DC pixel label. A suppressed forward sample
+has value <code class="docutils literal notranslate"><span class="pre">NaN</span></code> even when its label is retained. The attributes <code class="docutils literal notranslate"><span class="pre">q_max</span></code>,
 <code class="docutils literal notranslate"><span class="pre">q_window_offset_yx</span></code> and <code class="docutils literal notranslate"><span class="pre">q_window_logical_shape_zyx</span></code> record the
 cutoff and the crop’s location on the full logical detector.</p>
 <p>Reduced layouts select samples from their existing radial grids. Shared
@@ -571,20 +561,20 @@ with <code class="docutils literal notranslate"><span class="pre">result_layout=
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="pyhyper.html"
+       href="detector_reduction.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">PyHyperScattering</p>
+        <p class="prev-next-title">Native detector reduction</p>
       </div>
     </a>
     <a class="right-next"
-       href="cupy_rsoxs_memory.html"
+       href="cupy_rsoxs_oblique_detector.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">CuPy GPU memory and material count</p>
+        <p class="prev-next-title">Oblique incidence and calibrated detectors</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>

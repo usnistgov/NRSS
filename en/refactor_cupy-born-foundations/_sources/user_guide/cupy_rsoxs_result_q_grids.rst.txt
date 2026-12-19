@@ -58,7 +58,8 @@ Detector output uses the continuous forward-Ewald magnitude at each energy,
 or the transverse radius for a singleton-Z reciprocal plane. NRSS returns
 the smallest common rectangle on the original ``qy`` and ``qx`` axes and
 sets cells outside each energy's requested region to ``NaN``. A zero
-cutoff retains the original DC pixel. The attributes ``q_max``,
+cutoff retains the original DC pixel label. A suppressed forward sample
+has value ``NaN`` even when its label is retained. The attributes ``q_max``,
 ``q_window_offset_yx`` and ``q_window_logical_shape_zyx`` record the
 cutoff and the crop's location on the full logical detector.
 

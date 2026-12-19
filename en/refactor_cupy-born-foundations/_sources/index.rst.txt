@@ -31,11 +31,9 @@ NIST RSoXS Simulation Suite (NRSS)
       :columns: 9
       :child-align: center
 
-      The NIST RSoXS Simulation Suite (NRSS) is a collection of Python and C++/CUDA tools for 
-      creating, simulating, and analyzing Resonant Soft X-ray Scattering (RSoXS). It leverages 
-      the `CyRSoXS <https://github.com/usnistgov/cyrsoxs>`_ C++/CUDA library for GPU-accelerated 
-      simulations, and the `PyHyperScattering <https://github.com/usnistgov/PyHyperScattering>`_ 
-      library for reducing and analyzing the simulated scattering patterns. For more information 
+      The NIST RSoXS Simulation Suite (NRSS) creates and simulates resonant
+      soft X-ray scattering (RSoXS) morphologies with a CuPy GPU solver
+      and reduces detector panels with its native integrator. For more information
       on what RSoXS is and how you can possibly apply it in your own research, check out the `NIST 
       RSoXS project page <https://www.nist.gov/programs-projects/resonant-soft-x-ray-scattering-rsoxs>`_
 

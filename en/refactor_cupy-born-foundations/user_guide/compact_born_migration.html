@@ -1,0 +1,827 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Migrating to the compact Born solver &#8212; NRSS 0.1.0 documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/ntd2d.css?v=525a25f0" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="../_static/documentation_options.js?v=01f34227"></script>
+    <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/design-tabs.js?v=f930bc37"></script>
+    <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'user_guide/compact_born_migration';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Native detector reduction" href="detector_reduction.html" />
+    <link rel="prev" title="User Guide" href="idx_user_guide.html" />
+  
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+
+  <link rel="stylesheet" href="https://pages.nist.gov/nist-header-footer/css/nist-combined.css">
+  <script src="https://code.jquery.com/jquery-3.6.2.min.js" type="text/javascript" defer="defer"></script>
+  <script src="https://pages.nist.gov/nist-header-footer/js/nist-header-footer.js" type="text/javascript" defer="defer"></script>
+
+
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search the docs ..."
+         aria-label="Search the docs ..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/Logo_NRSS.svg" class="logo__image only-light" alt="NRSS 0.1.0 documentation - Home"/>
+    <img src="../_static/Logo_NRSS.svg" class="logo__image only-dark pst-js-only" alt="NRSS 0.1.0 documentation - Home"/>
+  
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    <div class="me-auto navbar-header-items__center">
+      
+        <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../getting_started/idx_getting_started.html">
+    Getting Started
+  </a>
+</li>
+
+
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="idx_user_guide.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../api/idx_api.html">
+    Software Reference
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../development/idx_development.html">
+    Development and Contributing:
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-external" href="https://www.nist.gov/programs-projects/resonant-soft-x-ray-scattering-rsoxs">
+    NIST RSoXS project
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+      
+    </div>
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+        <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/usnistgov/NRSS" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+</ul></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+      <div class="sidebar-header-items__center">
+        
+          
+          
+            <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../getting_started/idx_getting_started.html">
+    Getting Started
+  </a>
+</li>
+
+
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="idx_user_guide.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../api/idx_api.html">
+    Software Reference
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../development/idx_development.html">
+    Development and Contributing:
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-external" href="https://www.nist.gov/programs-projects/resonant-soft-x-ray-scattering-rsoxs">
+    NIST RSoXS project
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+          
+        
+      </div>
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+          <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/usnistgov/NRSS" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+</ul></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item pst-sidebar-collapse"><button id="pst-collapse-sidebar-button" aria-expanded="true" aria-controls="pst-primary-sidebar">
+  <svg class="pst-icon" role="img" aria-hidden="true" focusable="false" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+    <path fill="currentColor" d="M3 15.5C2.36232 15.5 1.74874 15.2564 1.28478 14.8189C0.820828 14.3815 0.541576 13.7832 0.504167 13.1467L0.5 13L0.5 3C0.499965 2.36232 0.743605 1.74874 1.18107 1.28478C1.61854 0.820828 2.21676 0.541576 2.85333 0.504167L3 0.5L13 0.5C13.6377 0.499965 14.2513 0.743605 14.7152 1.18107C15.1792 1.61854 15.4584 2.21676 15.4958 2.85333L15.5 3L15.5 13C15.5 13.6377 15.2564 14.2513 14.8189 14.7152C14.3815 15.1792 13.7832 15.4584 13.1467 15.4958L13 15.5L3 15.5ZM3 13.8333L10.5 13.8333L10.5 2.16667L3 2.16667C2.79589 2.16669 2.59889 2.24163 2.44636 2.37726C2.29383 2.5129 2.19638 2.69979 2.1725 2.9025L2.16667 3L2.16667 13C2.16669 13.2041 2.24163 13.4011 2.37726 13.5536C2.5129 13.7062 2.69979 13.8036 2.9025 13.8275L3 13.8333ZM6.65583 10.325L6.5775 10.2558L4.91083 8.58917C4.76735 8.44567 4.68116 8.25476 4.66843 8.05223C4.65569 7.84971 4.71729 7.6495 4.84167 7.48917L4.91083 7.41083L6.5775 5.74417C6.72747 5.59471 6.9287 5.50794 7.14032 5.50148C7.35194 5.49502 7.55809 5.56935 7.7169 5.70937C7.8757 5.8494 7.97525 6.04463 7.99533 6.25539C8.01541 6.46616 7.95451 6.67667 7.825 6.84417L7.75583 6.9225L6.67917 8L7.75583 9.0775C7.89931 9.22099 7.98551 9.41191 7.99824 9.61443C8.01097 9.81695 7.94938 10.0172 7.825 10.1775L7.75583 10.2558C7.61234 10.3993 7.42142 10.4855 7.2189 10.4982C7.01638 10.511 6.81617 10.4494 6.65583 10.325Z"/>
+  </svg>
+  <span class="pst-collapse-sidebar-label">Collapse Sidebar</span>
+  <span class="pst-expand-sidebar-label">Expand Sidebar</span>
+</button></div>
+        <div class="sidebar-primary-item">
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Section Navigation">
+  <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
+  <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
+<li class="toctree-l1 current active"><a class="current reference internal" href="#">Migrating to the compact Born solver</a></li>
+<li class="toctree-l1"><a class="reference internal" href="detector_reduction.html">Native detector reduction</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html"><code class="docutils literal notranslate"><span class="pre">cupy-rsoxs</span></code> Reduced-Result q Grids</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_oblique_detector.html">Oblique incidence and calibrated detectors</a></li>
+<li class="toctree-l1"><a class="reference internal" href="powder_and_ensembles.html">Powder averaging and particle ensembles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_memory.html">CuPy GPU memory and material count</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="idx_user_guide.html" class="nav-link">User Guide</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Migrating to the compact Born solver</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="migrating-to-the-compact-born-solver">
+<h1>Migrating to the compact Born solver<a class="headerlink" href="#migrating-to-the-compact-born-solver" title="Link to this heading">#</a></h1>
+<p>The usual in-memory workflow still returns an xarray detector array.
+Construct <code class="docutils literal notranslate"><span class="pre">Morphology</span></code> from <code class="docutils literal notranslate"><span class="pre">Material</span></code> objects and call <code class="docutils literal notranslate"><span class="pre">morph.run()</span></code>.
+The default solver uses a compact real Fourier basis across the requested
+energies. At normal incidence the default detector is reciprocal, arrays are
+in ZYX order, and vector components are in right-handed lab XYZ order.
+The ordinary default is <code class="docutils literal notranslate"><span class="pre">powder=&quot;none&quot;</span></code>. Use the native NRSS integrator
+when you want to reduce an existing detector stack.</p>
+<p>Run the examples with a compatible NVIDIA driver and CUDA 13 toolkit.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>sync<span class="w"> </span>--locked<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.12<span class="w"> </span>--group<span class="w"> </span>docs
+<span class="nv">CUDA_VISIBLE_DEVICES</span><span class="o">=</span><span class="m">0</span><span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>python<span class="w"> </span>docs/source/examples/migrate_compact_born.py
+</pre></div>
+</div>
+<p>The <a class="reference download internal" download="" href="../_downloads/59e2a6c19620d831f220930d07fcec15/migrate_compact_born.py"><code class="xref download docutils literal notranslate"><span class="pre">worked</span> <span class="pre">examples</span></code></a> build
+a small asymmetric specimen, run the public API and assert numerical
+relationships. They print runtime metadata, coordinate counts, mask counts
+and error measurements in JSON.</p>
+<p>On a managed system, pass the path of its Python 3.12 executable to
+<code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span> <span class="pre">--python</span></code> to use the system’s cryptographic providers. The Glados
+qualification used <code class="docutils literal notranslate"><span class="pre">/usr/bin/python3.12</span></code>.</p>
+<section id="fourier-and-azimuth-conventions">
+<h2>Fourier and azimuth conventions<a class="headerlink" href="#fourier-and-azimuth-conventions" title="Link to this heading">#</a></h2>
+<p>Physical Fourier order now puts positive reciprocal axes in the direction
+of increasing voxel indices. Centered chi follows the detector’s positive
+u axis toward positive v. The reciprocal rotation convention rotates
+physical coordinates, including rectangular detector grids. This can
+change a spectrum or its azimuth relative to a historical calculation.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">ordinary_and_historical</span><span class="p">():</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Run the original call, reproduce an old alias, then select its conventions.&quot;&quot;&quot;</span>
+    <span class="n">morph</span> <span class="o">=</span> <span class="n">specimen</span><span class="p">()</span>
+    <span class="n">ordinary</span> <span class="o">=</span> <span class="n">solve</span><span class="p">(</span><span class="n">morph</span><span class="p">)</span>
+    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">ordinary</span><span class="o">.</span><span class="n">energy</span><span class="p">,</span> <span class="n">ENERGIES</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">ordinary</span><span class="o">.</span><span class="n">dims</span> <span class="o">==</span> <span class="p">(</span><span class="s2">&quot;energy&quot;</span><span class="p">,</span> <span class="s2">&quot;qy&quot;</span><span class="p">,</span> <span class="s2">&quot;qx&quot;</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">coord</span><span class="p">,</span> <span class="n">n</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">((</span><span class="s2">&quot;qy&quot;</span><span class="p">,</span> <span class="s2">&quot;qx&quot;</span><span class="p">),</span> <span class="n">SHAPE</span><span class="p">[</span><span class="mi">1</span><span class="p">:]):</span>
+        <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span>
+            <span class="n">ordinary</span><span class="p">[</span><span class="n">coord</span><span class="p">],</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">fft</span><span class="o">.</span><span class="n">fftshift</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">fft</span><span class="o">.</span><span class="n">fftfreq</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">VOXEL_NM</span><span class="p">)),</span>
+        <span class="p">)</span>
+    <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="n">ordinary</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span>
+
+    <span class="n">old</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;fourier_order&quot;</span><span class="p">:</span> <span class="s2">&quot;legacy_igor&quot;</span><span class="p">,</span> <span class="s2">&quot;chi_convention&quot;</span><span class="p">:</span> <span class="s2">&quot;legacy_igor&quot;</span><span class="p">,</span>
+           <span class="s2">&quot;rotation_convention&quot;</span><span class="p">:</span> <span class="s2">&quot;legacy_pixel&quot;</span><span class="p">}</span>
+    <span class="k">with</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">(</span><span class="n">record</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">as</span> <span class="n">redirected</span><span class="p">:</span>
+        <span class="n">warnings</span><span class="o">.</span><span class="n">simplefilter</span><span class="p">(</span><span class="s2">&quot;always&quot;</span><span class="p">,</span> <span class="ne">FutureWarning</span><span class="p">)</span>
+        <span class="n">previous</span> <span class="o">=</span> <span class="n">solve</span><span class="p">(</span><span class="n">specimen</span><span class="p">(</span><span class="n">backend</span><span class="o">=</span><span class="s2">&quot;cyrsoxs&quot;</span><span class="p">,</span> <span class="n">options</span><span class="o">=</span><span class="n">old</span><span class="p">))</span>
+    <span class="n">explicit</span> <span class="o">=</span> <span class="n">solve</span><span class="p">(</span><span class="n">specimen</span><span class="p">(</span><span class="n">backend</span><span class="o">=</span><span class="s2">&quot;cupy-rsoxs&quot;</span><span class="p">,</span> <span class="n">options</span><span class="o">=</span><span class="n">old</span><span class="p">))</span>
+    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">previous</span><span class="p">,</span> <span class="n">explicit</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="nb">any</span><span class="p">(</span><span class="s2">&quot;backend=&#39;cyrsoxs&#39; is deprecated&quot;</span> <span class="ow">in</span> <span class="nb">str</span><span class="p">(</span><span class="n">item</span><span class="o">.</span><span class="n">message</span><span class="p">)</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">redirected</span><span class="p">)</span>
+    <span class="k">return</span> <span class="p">{</span><span class="s2">&quot;backend&quot;</span><span class="p">:</span> <span class="n">morph</span><span class="o">.</span><span class="n">backend</span><span class="p">,</span> <span class="s2">&quot;default_options&quot;</span><span class="p">:</span> <span class="n">morph</span><span class="o">.</span><span class="n">backend_options</span><span class="p">,</span>
+            <span class="s2">&quot;dimensions&quot;</span><span class="p">:</span> <span class="nb">dict</span><span class="p">(</span><span class="n">ordinary</span><span class="o">.</span><span class="n">sizes</span><span class="p">),</span> <span class="s2">&quot;historical_options&quot;</span><span class="p">:</span> <span class="n">old</span><span class="p">,</span>
+            <span class="s2">&quot;warnings&quot;</span><span class="p">:</span> <span class="p">[</span><span class="nb">str</span><span class="p">(</span><span class="n">item</span><span class="o">.</span><span class="n">message</span><span class="p">)</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">redirected</span><span class="p">]}</span>
+</pre></div>
+</div>
+<p>Preserve the three explicit historical options when replaying an archived
+convention. Deprecated backend names and execution selectors redirect to
+the installed CuPy solver and emit warnings. For old workflows that built
+separate input, optical or voxel objects, use <code class="docutils literal notranslate"><span class="pre">morph.config</span></code> and
+<code class="docutils literal notranslate"><span class="pre">morph.prepare()</span></code>. The alias and explicit historical convention replay
+above compare the same installed solver. Use the archived version and data
+if the objective is to reproduce the original historical executable.</p>
+</section>
+<section id="field-representations-and-updates">
+<h2>Field representations and updates<a class="headerlink" href="#field-representations-and-updates" title="Link to this heading">#</a></h2>
+<p>Euler input uses the ZYZ convention with <code class="docutils literal notranslate"><span class="pre">theta</span></code> and <code class="docutils literal notranslate"><span class="pre">psi</span></code> in radians.
+For a uniaxial director u and aligned fraction S, the equivalent population
+tensor is <span class="math notranslate nohighlight">\(Q=S(3uu^T-\mathbf{1})/2\)</span>, with <code class="docutils literal notranslate"><span class="pre">f_A=S</span></code>. A general Q field
+stores five components and can describe a distribution of orientations.
+It also needs a declared optical convention. Ensemble optics use the
+average squared indices. Population optics apply the fraction separately
+when computing the isotropic response. The two can differ near optical
+matching. Q and the optical convention survive an NRSS HDF5 round trip.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">orientation_and_updates</span><span class="p">():</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Match Euler to equivalent population Q, then replace S and the optical table.&quot;&quot;&quot;</span>
+    <span class="n">morph</span> <span class="o">=</span> <span class="n">specimen</span><span class="p">()</span>
+    <span class="n">initial</span> <span class="o">=</span> <span class="n">solve</span><span class="p">(</span><span class="n">morph</span><span class="p">)</span>
+    <span class="n">equivalent</span> <span class="o">=</span> <span class="n">specimen</span><span class="p">(</span><span class="n">representation</span><span class="o">=</span><span class="s2">&quot;Q&quot;</span><span class="p">)</span>
+    <span class="k">with</span> <span class="n">TemporaryDirectory</span><span class="p">()</span> <span class="k">as</span> <span class="n">temp</span><span class="p">:</span>
+        <span class="n">path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">temp</span><span class="p">)</span> <span class="o">/</span> <span class="s2">&quot;population.h5&quot;</span>
+        <span class="k">with</span> <span class="n">redirect_stdout</span><span class="p">(</span><span class="n">sys</span><span class="o">.</span><span class="n">stderr</span><span class="p">):</span>
+            <span class="n">equivalent</span><span class="o">.</span><span class="n">write_to_file</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+        <span class="n">q_model</span> <span class="o">=</span> <span class="n">Morphology</span><span class="o">.</span><span class="n">load_morph_hdf5</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+        <span class="n">got</span> <span class="o">=</span> <span class="n">solve</span><span class="p">(</span><span class="n">q_model</span><span class="p">)</span>
+    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">initial</span><span class="p">,</span> <span class="n">got</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">3e-5</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">2e-8</span><span class="p">,</span> <span class="n">equal_nan</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+    <span class="n">s</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">SHAPE</span><span class="p">,</span> <span class="mf">.8</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+    <span class="n">morph</span><span class="o">.</span><span class="n">update_S</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">s</span><span class="p">)</span>
+    <span class="n">ordered</span> <span class="o">=</span> <span class="n">solve</span><span class="p">(</span><span class="n">morph</span><span class="p">)</span>
+    <span class="n">expected</span> <span class="o">=</span> <span class="n">solve</span><span class="p">(</span><span class="n">specimen</span><span class="p">(</span><span class="n">order</span><span class="o">=</span><span class="mf">.8</span><span class="p">))</span>
+    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">ordered</span><span class="p">,</span> <span class="n">expected</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="n">ordered</span> <span class="o">-</span> <span class="n">initial</span><span class="p">))</span> <span class="o">&gt;</span> <span class="mf">.01</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="n">initial</span><span class="p">)</span>
+
+    <span class="n">table</span> <span class="o">=</span> <span class="p">{</span><span class="n">e</span><span class="p">:</span> <span class="p">[</span><span class="mf">1.15</span> <span class="o">*</span> <span class="n">row</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="o">*</span><span class="n">row</span><span class="p">[</span><span class="mi">1</span><span class="p">:]]</span> <span class="k">for</span> <span class="n">e</span><span class="p">,</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">morph</span><span class="o">.</span><span class="n">materials</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">opt_constants</span><span class="o">.</span><span class="n">items</span><span class="p">()}</span>
+    <span class="n">morph</span><span class="o">.</span><span class="n">materials</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">opt_constants</span> <span class="o">=</span> <span class="n">table</span>
+    <span class="n">changed</span> <span class="o">=</span> <span class="n">solve</span><span class="p">(</span><span class="n">morph</span><span class="p">)</span>
+    <span class="n">fresh</span> <span class="o">=</span> <span class="n">specimen</span><span class="p">(</span><span class="n">order</span><span class="o">=</span><span class="mf">.8</span><span class="p">)</span>
+    <span class="n">fresh</span><span class="o">.</span><span class="n">materials</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">opt_constants</span> <span class="o">=</span> <span class="n">table</span>
+    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">changed</span><span class="p">,</span> <span class="n">solve</span><span class="p">(</span><span class="n">fresh</span><span class="p">))</span>
+    <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="n">changed</span> <span class="o">-</span> <span class="n">ordered</span><span class="p">))</span> <span class="o">&gt;</span> <span class="mf">.01</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="n">ordered</span><span class="p">)</span>
+
+    <span class="c1"># Enable diagnostic timing only to verify one spatial basis spans the energy list.</span>
+    <span class="n">traced</span> <span class="o">=</span> <span class="n">specimen</span><span class="p">()</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">traced</span><span class="o">.</span><span class="n">_set_private_backend_timing_segments</span><span class="p">((</span><span class="s2">&quot;energy&quot;</span><span class="p">,))</span>
+        <span class="n">traced</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">stdout</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">stderr</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+        <span class="n">execution</span> <span class="o">=</span> <span class="n">traced</span><span class="o">.</span><span class="n">backend_timings</span><span class="p">[</span><span class="s2">&quot;execution&quot;</span><span class="p">]</span>
+        <span class="k">assert</span> <span class="n">execution</span><span class="p">[</span><span class="s2">&quot;routes&quot;</span><span class="p">]</span> <span class="o">==</span> <span class="p">[</span><span class="s2">&quot;compact_r2c&quot;</span><span class="p">]</span>
+        <span class="k">assert</span> <span class="n">execution</span><span class="p">[</span><span class="s2">&quot;basis_builds&quot;</span><span class="p">]</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">execution</span><span class="p">[</span><span class="s2">&quot;distinct_energies&quot;</span><span class="p">]</span> <span class="o">==</span> <span class="mi">3</span>
+    <span class="k">finally</span><span class="p">:</span>
+        <span class="n">traced</span><span class="o">.</span><span class="n">release_runtime</span><span class="p">()</span>
+    <span class="k">return</span> <span class="p">{</span><span class="s2">&quot;Q_max_abs_difference&quot;</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="n">initial</span> <span class="o">-</span> <span class="n">got</span><span class="p">))),</span>
+            <span class="s2">&quot;S_edit_max_abs_difference&quot;</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="n">ordered</span> <span class="o">-</span> <span class="n">initial</span><span class="p">))),</span>
+            <span class="s2">&quot;optical_edit_max_abs_difference&quot;</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="n">changed</span> <span class="o">-</span> <span class="n">ordered</span><span class="p">))),</span>
+            <span class="s2">&quot;execution&quot;</span><span class="p">:</span> <span class="n">execution</span><span class="p">}</span>
+</pre></div>
+</div>
+<p>A supported <code class="docutils literal notranslate"><span class="pre">update_S</span></code> replaces the Euler S field while retaining fractions
+and angles. Update a Q material with <code class="docutils literal notranslate"><span class="pre">update_Q</span></code>. Replace optical constants
+by assigning the full energy-to-constant mapping, in the order
+<code class="docutils literal notranslate"><span class="pre">[DeltaPara,</span> <span class="pre">BetaPara,</span> <span class="pre">DeltaPerp,</span> <span class="pre">BetaPerp]</span></code>. Each index is
+<span class="math notranslate nohighlight">\(n=1-\delta+i\beta\)</span>. For a single run, NRSS combines the same compact
+spatial Fourier basis with different optical coefficients as energy changes.
+After releasing runtime storage, a subsequent call rebuilds the basis.
+The examples compare S and optical edits after release with fresh
+morphologies on identical grids.</p>
+</section>
+<section id="tilted-beams-and-a-calibrated-detector">
+<h2>Tilted beams and a calibrated detector<a class="headerlink" href="#tilted-beams-and-a-calibrated-detector" title="Link to this heading">#</a></h2>
+<p>Set <code class="docutils literal notranslate"><span class="pre">k_in</span></code> in laboratory XYZ and configure the physical panel with
+<code class="docutils literal notranslate"><span class="pre">detector</span></code>. The two examples tilt the incidence about X and Y and rotate
+the panel arm independently. Use explicit transverse polarization at
+grazing incidence where the default projection is singular.
+<code class="docutils literal notranslate"><span class="pre">EAngleRotation</span></code> uses <code class="docutils literal notranslate"><span class="pre">[StartAngle,</span> <span class="pre">IncrementAngle,</span> <span class="pre">EndAngle]</span></code> in
+degrees. Calibrated ray geometry uses one incident field. An explicit
+field angle or a single-angle schedule controls it. <code class="docutils literal notranslate"><span class="pre">powder=&quot;2d&quot;</span></code> and
+<code class="docutils literal notranslate"><span class="pre">powder=&quot;3d&quot;</span></code> require a single-angle schedule.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">calibrated_panels</span><span class="p">():</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Tilt incidence about X and Y with separately calibrated detector arms.&quot;&quot;&quot;</span>
+    <span class="n">angle</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">deg2rad</span><span class="p">(</span><span class="mf">20.</span><span class="p">)</span>
+    <span class="n">records</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">axis</span><span class="p">,</span> <span class="n">incoming</span><span class="p">,</span> <span class="n">arm</span> <span class="ow">in</span> <span class="p">(</span>
+        <span class="p">(</span><span class="s2">&quot;X&quot;</span><span class="p">,</span> <span class="p">(</span><span class="mf">0.</span><span class="p">,</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">sin</span><span class="p">(</span><span class="n">angle</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">cos</span><span class="p">(</span><span class="n">angle</span><span class="p">)),</span> <span class="p">(</span><span class="mf">1.</span><span class="p">,</span> <span class="mf">0.</span><span class="p">,</span> <span class="mf">0.</span><span class="p">)),</span>
+        <span class="p">(</span><span class="s2">&quot;Y&quot;</span><span class="p">,</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sin</span><span class="p">(</span><span class="n">angle</span><span class="p">),</span> <span class="mf">0.</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">cos</span><span class="p">(</span><span class="n">angle</span><span class="p">)),</span> <span class="p">(</span><span class="mf">0.</span><span class="p">,</span> <span class="mf">1.</span><span class="p">,</span> <span class="mf">0.</span><span class="p">)),</span>
+    <span class="p">):</span>
+        <span class="n">panel</span> <span class="o">=</span> <span class="p">{</span>
+            <span class="s2">&quot;kind&quot;</span><span class="p">:</span> <span class="s2">&quot;physical&quot;</span><span class="p">,</span> <span class="s2">&quot;shape_yx&quot;</span><span class="p">:</span> <span class="p">(</span><span class="mi">25</span><span class="p">,</span> <span class="mi">29</span><span class="p">),</span> <span class="s2">&quot;pointing&quot;</span><span class="p">:</span> <span class="s2">&quot;following&quot;</span><span class="p">,</span>
+            <span class="s2">&quot;distance_mm&quot;</span><span class="p">:</span> <span class="mf">75.</span><span class="p">,</span> <span class="s2">&quot;pitch_mm&quot;</span><span class="p">:</span> <span class="p">(</span><span class="mf">.4</span><span class="p">,</span> <span class="mf">.5</span><span class="p">),</span> <span class="s2">&quot;center_px&quot;</span><span class="p">:</span> <span class="p">(</span><span class="mf">13.7</span><span class="p">,</span> <span class="mf">12.4</span><span class="p">),</span>
+            <span class="s2">&quot;arm_axis_lab&quot;</span><span class="p">:</span> <span class="n">arm</span><span class="p">,</span> <span class="s2">&quot;arm_angle_deg&quot;</span><span class="p">:</span> <span class="mf">5.</span><span class="p">,</span> <span class="s2">&quot;tilt_deg&quot;</span><span class="p">:</span> <span class="p">(</span><span class="mf">.4</span><span class="p">,</span> <span class="o">-</span><span class="mf">.3</span><span class="p">),</span>
+            <span class="s2">&quot;offset_mm&quot;</span><span class="p">:</span> <span class="p">(</span><span class="mf">.12</span><span class="p">,</span> <span class="o">-</span><span class="mf">.18</span><span class="p">,</span> <span class="mf">0.</span><span class="p">),</span>
+        <span class="p">}</span>
+        <span class="n">options</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;k_in&quot;</span><span class="p">:</span> <span class="n">incoming</span><span class="p">,</span> <span class="s2">&quot;detector&quot;</span><span class="p">:</span> <span class="n">panel</span><span class="p">,</span> <span class="s2">&quot;q_max&quot;</span><span class="p">:</span> <span class="mf">.2</span><span class="p">}</span>
+        <span class="n">result</span> <span class="o">=</span> <span class="n">solve</span><span class="p">(</span><span class="n">specimen</span><span class="p">(</span><span class="n">options</span><span class="o">=</span><span class="n">options</span><span class="p">))</span>
+        <span class="n">metadata</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">attrs</span><span class="p">[</span><span class="s2">&quot;ray_geometry&quot;</span><span class="p">])</span>
+        <span class="k">assert</span> <span class="n">result</span><span class="o">.</span><span class="n">dims</span> <span class="o">==</span> <span class="p">(</span><span class="s2">&quot;energy&quot;</span><span class="p">,</span> <span class="s2">&quot;detector_y&quot;</span><span class="p">,</span> <span class="s2">&quot;detector_x&quot;</span><span class="p">)</span>
+        <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">result</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">()</span> <span class="ow">and</span> <span class="n">result</span><span class="o">.</span><span class="n">isnull</span><span class="p">()</span><span class="o">.</span><span class="n">any</span><span class="p">()</span>
+        <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">metadata</span><span class="p">[</span><span class="s2">&quot;beam&quot;</span><span class="p">][</span><span class="s2">&quot;k_in&quot;</span><span class="p">],</span> <span class="n">incoming</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-13</span><span class="p">)</span>
+        <span class="n">records</span><span class="p">[</span><span class="n">axis</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;size&quot;</span><span class="p">:</span> <span class="nb">dict</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">sizes</span><span class="p">),</span> <span class="s2">&quot;finite&quot;</span><span class="p">:</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">result</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span>
+                         <span class="s2">&quot;masked&quot;</span><span class="p">:</span> <span class="nb">int</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">isnull</span><span class="p">()</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="s2">&quot;ray_geometry&quot;</span><span class="p">:</span> <span class="n">metadata</span><span class="p">}</span>
+    <span class="k">return</span> <span class="n">records</span>
+</pre></div>
+</div>
+<p>Physical panels return lab-calibrated pixel coordinates in
+<code class="docutils literal notranslate"><span class="pre">(energy,</span> <span class="pre">detector_y,</span> <span class="pre">detector_x)</span></code>. Inspect <code class="docutils literal notranslate"><span class="pre">ray_geometry</span></code> to recover
+the arm, panel frame, interpolation and per-energy support. The default
+physical panel intensity is per solid angle. <code class="docutils literal notranslate"><span class="pre">pixel_counts=True</span></code>
+multiplies by each pixel’s solid angle. See <a class="reference internal" href="cupy_rsoxs_oblique_detector.html"><span class="doc">Oblique incidence and calibrated detectors</span></a>
+for panel construction. The solver computes reciprocal Born scattering by
+an electric tensor in an isotropic host. Propagation through the specimen,
+multiple scattering and instrument response require separate modeling.</p>
+</section>
+<section id="sector-intensities-powder-and-particle-populations">
+<h2>Sector intensities, powder and particle populations<a class="headerlink" href="#sector-intensities-powder-and-particle-populations" title="Link to this heading">#</a></h2>
+<p>Use <code class="docutils literal notranslate"><span class="pre">result_layout=&quot;i_para_i_perp&quot;</span></code> for two sector means centered parallel
+and perpendicular to the field, with fractional weights at azimuth-bin
+edges. Keep a common physical q grid, energy list and sector definition
+when combining results. <code class="docutils literal notranslate"><span class="pre">i_a</span></code> pairs full-circle mean intensity with
+<span class="math notranslate nohighlight">\(A=(I_\parallel-I_\perp)/(I_\parallel+I_\perp)\)</span>. Full-circle I uses
+all covered chi. Sector means need not span the full circle. Compare both
+sector intensities and their support before interpreting A, especially
+when the optical contrast nearly vanishes. If both sectors are dark,
+A is undefined.</p>
+<p>The Fourier grid and Ewald geometry determine whether a ray is supported.
+<code class="docutils literal notranslate"><span class="pre">q_max</span></code> applies a physical magnitude cutoff. <code class="docutils literal notranslate"><span class="pre">result_q_grid_mode=&quot;union&quot;</span></code>
+can expose per-energy gaps as NaN, and <code class="docutils literal notranslate"><span class="pre">&quot;intersection&quot;</span></code> restricts the
+radial range across energies. <code class="docutils literal notranslate"><span class="pre">RotMask</span></code> governs how incomplete 2D powder
+rings contribute. A missing channel also invalidates a positively weighted
+particle mixture. These controls act at different steps. A finite zero
+is an intensity measurement on supported coordinates.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">direct_sectors_and_mixtures</span><span class="p">():</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Form sectors and anisotropy from matched reductions on the same physical q grid.&quot;&quot;&quot;</span>
+    <span class="n">output</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">mode</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">&quot;2d&quot;</span><span class="p">,</span> <span class="s2">&quot;3d&quot;</span><span class="p">):</span>
+        <span class="n">options</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;powder&quot;</span><span class="p">:</span> <span class="n">mode</span><span class="p">,</span> <span class="s2">&quot;result_layout&quot;</span><span class="p">:</span> <span class="s2">&quot;i_para_i_perp&quot;</span><span class="p">,</span>
+                   <span class="s2">&quot;result_q_grid_mode&quot;</span><span class="p">:</span> <span class="s2">&quot;intersection&quot;</span><span class="p">,</span> <span class="s2">&quot;q_max&quot;</span><span class="p">:</span> <span class="mf">.65</span><span class="p">,</span>
+                   <span class="s2">&quot;total_chi_wedge_deg&quot;</span><span class="p">:</span> <span class="mf">73.</span><span class="p">}</span>
+        <span class="n">particle</span> <span class="o">=</span> <span class="n">solve</span><span class="p">(</span><span class="n">specimen</span><span class="p">(</span><span class="n">options</span><span class="o">=</span><span class="n">options</span><span class="p">))</span>
+        <span class="n">ia</span> <span class="o">=</span> <span class="n">solve</span><span class="p">(</span><span class="n">specimen</span><span class="p">(</span><span class="n">options</span><span class="o">=</span><span class="p">{</span><span class="o">**</span><span class="n">options</span><span class="p">,</span> <span class="s2">&quot;result_layout&quot;</span><span class="p">:</span> <span class="s2">&quot;i_a&quot;</span><span class="p">}))</span>
+        <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">particle</span><span class="o">.</span><span class="n">q</span><span class="p">,</span> <span class="n">ia</span><span class="o">.</span><span class="n">q</span><span class="p">)</span>
+        <span class="n">p</span><span class="p">,</span> <span class="n">s</span> <span class="o">=</span> <span class="n">particle</span><span class="o">.</span><span class="n">I_para</span><span class="p">,</span> <span class="n">particle</span><span class="o">.</span><span class="n">I_perp</span>
+        <span class="n">manual_a</span> <span class="o">=</span> <span class="p">((</span><span class="n">p</span> <span class="o">-</span> <span class="n">s</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">p</span> <span class="o">+</span> <span class="n">s</span><span class="p">))</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">p</span><span class="p">)</span> <span class="o">&amp;</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">((</span><span class="n">p</span> <span class="o">+</span> <span class="n">s</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">))</span>
+        <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">ia</span><span class="o">.</span><span class="n">A</span><span class="p">,</span> <span class="n">manual_a</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">2e-7</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">equal_nan</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">ia</span><span class="o">.</span><span class="n">I</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">()</span>
+        <span class="n">record</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;dimensions&quot;</span><span class="p">:</span> <span class="nb">dict</span><span class="p">(</span><span class="n">particle</span><span class="o">.</span><span class="n">sizes</span><span class="p">),</span>
+                  <span class="s2">&quot;q_first_last_nm_inverse&quot;</span><span class="p">:</span> <span class="p">[</span><span class="nb">float</span><span class="p">(</span><span class="n">particle</span><span class="o">.</span><span class="n">q</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span> <span class="nb">float</span><span class="p">(</span><span class="n">particle</span><span class="o">.</span><span class="n">q</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])],</span>
+                  <span class="s2">&quot;finite_sector_bins&quot;</span><span class="p">:</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">p</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span>
+                  <span class="s2">&quot;ray_geometry&quot;</span><span class="p">:</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">particle</span><span class="o">.</span><span class="n">attrs</span><span class="p">[</span><span class="s2">&quot;ray_geometry&quot;</span><span class="p">])}</span>
+        <span class="k">if</span> <span class="n">mode</span> <span class="o">==</span> <span class="s2">&quot;3d&quot;</span><span class="p">:</span>
+            <span class="k">assert</span> <span class="n">record</span><span class="p">[</span><span class="s2">&quot;ray_geometry&quot;</span><span class="p">][</span><span class="s2">&quot;powder_3d_directions&quot;</span><span class="p">]</span> <span class="o">==</span> <span class="mi">512</span>
+            <span class="n">second</span> <span class="o">=</span> <span class="n">solve</span><span class="p">(</span><span class="n">specimen</span><span class="p">(</span><span class="n">x_radius_vox</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span> <span class="n">options</span><span class="o">=</span><span class="n">options</span><span class="p">))</span>
+            <span class="n">stack</span> <span class="o">=</span> <span class="n">stack_particle_sectors</span><span class="p">([</span><span class="n">particle</span><span class="p">,</span> <span class="n">second</span><span class="p">],</span> <span class="p">[</span><span class="mf">40.</span><span class="p">,</span> <span class="mf">25.</span><span class="p">],</span> <span class="n">intensity_units</span><span class="o">=</span><span class="s2">&quot;a.u.&quot;</span><span class="p">)</span>
+            <span class="n">mix</span> <span class="o">=</span> <span class="n">reweight_particle_sectors</span><span class="p">(</span><span class="n">stack</span><span class="p">,</span> <span class="p">[</span><span class="mf">3.</span><span class="p">,</span> <span class="mf">1.</span><span class="p">])</span>
+            <span class="n">expected</span> <span class="o">=</span> <span class="mf">.75</span> <span class="o">*</span> <span class="n">p</span> <span class="o">+</span> <span class="mf">.25</span> <span class="o">*</span> <span class="n">second</span><span class="o">.</span><span class="n">I_para</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">mix</span><span class="o">.</span><span class="n">I_para</span><span class="p">,</span> <span class="n">expected</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">2e-7</span><span class="p">,</span> <span class="n">equal_nan</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+            <span class="n">supported</span> <span class="o">=</span> <span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">q</span><span class="o">.</span><span class="n">values</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span> <span class="o">&amp;</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">second</span><span class="o">.</span><span class="n">I_para</span><span class="o">.</span><span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+            <span class="n">index</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="n">supported</span><span class="p">)[</span><span class="mi">0</span><span class="p">])</span>
+            <span class="n">missing</span> <span class="o">=</span> <span class="n">second</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">deep</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="n">missing</span><span class="o">.</span><span class="n">I_para</span><span class="o">.</span><span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="n">index</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+            <span class="n">stack</span> <span class="o">=</span> <span class="n">stack_particle_sectors</span><span class="p">([</span><span class="n">particle</span><span class="p">,</span> <span class="n">missing</span><span class="p">],</span> <span class="p">[</span><span class="mf">40.</span><span class="p">,</span> <span class="mf">25.</span><span class="p">],</span> <span class="n">intensity_units</span><span class="o">=</span><span class="s2">&quot;a.u.&quot;</span><span class="p">)</span>
+            <span class="n">mixed</span> <span class="o">=</span> <span class="n">reweight_particle_sectors</span><span class="p">(</span><span class="n">stack</span><span class="p">,</span> <span class="p">[</span><span class="mf">3.</span><span class="p">,</span> <span class="mf">1.</span><span class="p">])</span>
+            <span class="k">assert</span> <span class="nb">float</span><span class="p">(</span><span class="n">mixed</span><span class="o">.</span><span class="n">unsupported_number_fraction</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">])</span> <span class="o">==</span> <span class="mf">1.</span>
+            <span class="k">assert</span> <span class="nb">float</span><span class="p">(</span><span class="n">mixed</span><span class="o">.</span><span class="n">unsupported_number_fraction</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="n">index</span><span class="p">])</span> <span class="o">==</span> <span class="mf">.25</span>
+            <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">mixed</span><span class="o">.</span><span class="n">I_para</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="n">index</span><span class="p">])</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">mixed</span><span class="o">.</span><span class="n">I_perp</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="n">index</span><span class="p">])</span>
+            <span class="n">excluded</span> <span class="o">=</span> <span class="n">reweight_particle_sectors</span><span class="p">(</span><span class="n">stack</span><span class="p">,</span> <span class="p">[</span><span class="mf">1.</span><span class="p">,</span> <span class="mf">0.</span><span class="p">])</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">excluded</span><span class="o">.</span><span class="n">I_para</span><span class="p">,</span> <span class="n">p</span><span class="p">)</span>
+            <span class="n">record</span><span class="p">[</span><span class="s2">&quot;number_fractions&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="p">[</span><span class="mf">.75</span><span class="p">,</span> <span class="mf">.25</span><span class="p">]</span>
+        <span class="n">output</span><span class="p">[</span><span class="n">mode</span><span class="p">]</span> <span class="o">=</span> <span class="n">record</span>
+    <span class="k">return</span> <span class="n">output</span>
+</pre></div>
+</div>
+<p>The 2D beam powder integrates a full turn about one beam axis. The 3D
+powder covers all proper sample rotations. Its analytic contraction
+integrates the roll for each fixed q direction. The directional
+quadrature, shell spacing and voxelization still need convergence
+checks. The 3D default is Gauss–Legendre order 16 with 32 azimuths.
+For example, order 48 uses 4,608 directions. Refine order, physical shell
+spacing and voxel size independently. Three orthogonal beam averages
+cover discrete circles and may miss narrow directional features.</p>
+<p>Particle weights are number weights. Preserve per-particle intensities
+on a common scale, average each sector, then form A. Use a matching
+<code class="docutils literal notranslate"><span class="pre">i_only</span></code> result when you also need the full-circle mean. The example
+assigns an unsupported value to one particle and checks its contribution
+to the missing fraction. See <a class="reference internal" href="powder_and_ensembles.html"><span class="doc">Powder averaging and particle ensembles</span></a> and
+<a class="reference internal" href="cupy_rsoxs_result_q_grids.html"><span class="doc">cupy-rsoxs Reduced-Result q Grids</span></a> for convergence and coordinate details.</p>
+</section>
+<section id="performance-and-memory">
+<h2>Performance and memory<a class="headerlink" href="#performance-and-memory" title="Link to this heading">#</a></h2>
+<p>The measured TD31 acceleration applies to high-order 3D powder cases
+using reused shell Gram matrices on Quadro RTX 8000 GPUs. It batches
+more shells in each assembly block with the same quadrature. Eligibility
+depends on optical rank, energy count, sphere directions and memory
+headroom. Small blocks remain available for recovery. The expanded-block
+scratch estimate is bounded by the smaller of 256 MiB and one quarter of
+available memory. A whole-device peak also includes model fields, Fourier
+endpoints, transform workspaces, allocator reservations and results.</p>
+<p>Direct reductions reduce result storage when raw detector images are
+unnecessary. Restrict q to the scientific range, process poses serially
+and call <code class="docutils literal notranslate"><span class="pre">release_runtime()</span></code> between specimens whose volumes would
+otherwise coexist. Refine with the actual optics, q support and energy
+list before using an order in a capacity-limited run. See
+<a class="reference internal" href="cupy_rsoxs_memory.html"><span class="doc">CuPy GPU memory and material count</span></a> for other memory controls.</p>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="idx_user_guide.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">User Guide</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="detector_reduction.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Native detector reduction</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#fourier-and-azimuth-conventions">Fourier and azimuth conventions</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#field-representations-and-updates">Field representations and updates</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#tilted-beams-and-a-calibrated-detector">Tilted beams and a calibrated detector</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#sector-intensities-powder-and-particle-populations">Sector intensities, powder and particle populations</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#performance-and-memory">Performance and memory</a></li>
+</ul>
+  </nav></div>
+
+  <div class="sidebar-secondary-item">
+
+  <div class="tocsection sourcelink">
+    <a href="../_sources/user_guide/compact_born_migration.rst.txt">
+      <i class="fa-solid fa-file-lines"></i> Show Source
+    </a>
+  </div>
+</div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+
+  
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+
+  <p class="copyright">
+    
+      © Copyright : Official Contribution of the US Government.  Not subject to copyright in the United States.
+      <br/>
+    
+  </p>
+</div>
+      
+        <div class="footer-item">
+
+  <p class="sphinx-version">
+    Created using <a href="https://www.sphinx-doc.org/">Sphinx</a> 9.1.0.
+    <br/>
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+    <div class="footer-items__end">
+      
+        <div class="footer-item">
+<p class="theme-version">
+  <!-- # L10n: Setting the PST URL as an argument as this does not need to be localized -->
+  Built with the <a href="https://pydata-sphinx-theme.readthedocs.io/en/stable/index.html">PyData Sphinx Theme</a> 0.20.0.
+</p></div>
+      
+    </div>
+  
+</div>
+
+  </footer>
+
+  <!-- Taken from https://www.filamentgroup.com/lab/html-includes/#another-demo%3A-including-another-html-file -->
+  <iframe src="../_static/ntd2d_menu.html" onload="this.before((this.contentDocument.body||this.contentDocument).children[0]);this.remove()"></iframe>
+  </body>
+</html>

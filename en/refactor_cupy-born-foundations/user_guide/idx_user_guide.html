@@ -48,7 +48,7 @@
     <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
-    <link rel="next" title="PyHyperScattering" href="pyhyper.html" />
+    <link rel="next" title="Migrating to the compact Born solver" href="compact_born_migration.html" />
     <link rel="prev" title="Getting Started" href="../getting_started/idx_getting_started.html" />
   
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -181,13 +181,6 @@
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-external" href="https://pages.nist.gov/PyHyperScattering/en/main/index.html">
-    PyHyperScattering
-  </a>
-</li>
-
   </ul>
 </nav></div>
       
@@ -317,13 +310,6 @@
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-external" href="https://pages.nist.gov/PyHyperScattering/en/main/index.html">
-    PyHyperScattering
-  </a>
-</li>
-
   </ul>
 </nav></div>
           
@@ -382,8 +368,11 @@
      aria-label="Section Navigation">
   <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
   <div class="bd-toc-item navbar-nav"><ul class="nav bd-sidenav">
-<li class="toctree-l1"><a class="reference internal" href="pyhyper.html">PyHyperScattering</a></li>
+<li class="toctree-l1"><a class="reference internal" href="compact_born_migration.html">Migrating to the compact Born solver</a></li>
+<li class="toctree-l1"><a class="reference internal" href="detector_reduction.html">Native detector reduction</a></li>
 <li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html"><code class="docutils literal notranslate"><span class="pre">cupy-rsoxs</span></code> Reduced-Result q Grids</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_oblique_detector.html">Oblique incidence and calibrated detectors</a></li>
+<li class="toctree-l1"><a class="reference internal" href="powder_and_ensembles.html">Powder averaging and particle ensembles</a></li>
 <li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_memory.html">CuPy GPU memory and material count</a></li>
 </ul>
 </div>
@@ -514,8 +503,17 @@
 <p>For detailed examples and implementations, refer to the tutorial notebooks in the documentation.</p>
 <div class="toctree-wrapper compound">
 <ul>
-<li class="toctree-l1"><a class="reference internal" href="pyhyper.html">PyHyperScattering</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="pyhyper.html#cyrsoxs-loader">CyRSoXS Loader</a></li>
+<li class="toctree-l1"><a class="reference internal" href="compact_born_migration.html">Migrating to the compact Born solver</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="compact_born_migration.html#fourier-and-azimuth-conventions">Fourier and azimuth conventions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="compact_born_migration.html#field-representations-and-updates">Field representations and updates</a></li>
+<li class="toctree-l2"><a class="reference internal" href="compact_born_migration.html#tilted-beams-and-a-calibrated-detector">Tilted beams and a calibrated detector</a></li>
+<li class="toctree-l2"><a class="reference internal" href="compact_born_migration.html#sector-intensities-powder-and-particle-populations">Sector intensities, powder and particle populations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="compact_born_migration.html#performance-and-memory">Performance and memory</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="detector_reduction.html">Native detector reduction</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="detector_reduction.html#signed-coordinates">Signed coordinates</a></li>
+<li class="toctree-l2"><a class="reference internal" href="detector_reduction.html#diffuse-forward-sample">Diffuse forward sample</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html"><code class="docutils literal notranslate"><span class="pre">cupy-rsoxs</span></code> Reduced-Result q Grids</a><ul>
@@ -524,6 +522,12 @@
 <li class="toctree-l2"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html#coordinates-and-metadata">Coordinates and metadata</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html#q-resolution">q resolution</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html#compatibility-and-validation">Compatibility and validation</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_oblique_detector.html">Oblique incidence and calibrated detectors</a></li>
+<li class="toctree-l1"><a class="reference internal" href="powder_and_ensembles.html">Powder averaging and particle ensembles</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="powder_and_ensembles.html#number-weighted-particle-mixtures">Number-weighted particle mixtures</a></li>
+<li class="toctree-l2"><a class="reference internal" href="powder_and_ensembles.html#forward-scattering">Forward scattering</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_memory.html">CuPy GPU memory and material count</a><ul>
@@ -559,11 +563,11 @@
       </div>
     </a>
     <a class="right-next"
-       href="pyhyper.html"
+       href="compact_born_migration.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">PyHyperScattering</p>
+        <p class="prev-next-title">Migrating to the compact Born solver</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>
