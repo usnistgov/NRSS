@@ -178,6 +178,25 @@ class DetectorGeometry:
         bottom = (np.arange(ny) - self.center_px[1]) * self.step_xy[1]
         return bottom, left
 
+    def forward_pixel(self):
+        """Return the pixel hit by the incident direction, when one exists."""
+        x, y = self.center_px
+        if self.kind == "physical":
+            beam = np.asarray(self.beam.k_in)
+            normal = np.asarray(self.normal)
+            facing = beam @ normal
+            if facing <= 0.:
+                return None
+            center = np.asarray(self.center_mm)
+            offset = ((center @ normal) / facing) * beam - center
+            x += (offset @ self.u) / self.step_xy[0]
+            y += (offset @ self.v) / self.step_xy[1]
+        row, col = round(y), round(x)
+        if (abs(row - y) < 2e-10 and abs(col - x) < 2e-10
+                and 0 <= row < self.shape[0] and 0 <= col < self.shape[1]):
+            return row, col
+        return None
+
     def rays(self, energy, pixels, xp):
         """Evaluate a tile. Return signed q, unit outgoing rays, validity, and solid angle."""
         k = 2 * math.pi / (HC_EV_NM / float(energy))

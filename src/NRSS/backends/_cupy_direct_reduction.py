@@ -44,11 +44,21 @@ def _stencil_kernels(cp):
         )
         _KERNELS["interpolate"] = cp.ElementwiseKernel(
             "raw float32 corners, float64 fy, float64 fx, int64 stride, bool supported, "
-            "bool skip_zero, float64 missing",
+            "bool skip_zero, int8 omitted_corner, float64 missing",
             "float64 intensity",
             """
             if (!supported) {
                 intensity = missing;
+            } else if (omitted_corner >= 0) {
+                const double weights[] = {(1-fy)*(1-fx), (1-fy)*fx, fy*(1-fx), fy*fx};
+                double numerator = 0.0, kept = 0.0;
+                for (int corner = 0; corner < 4; ++corner) {
+                    const double value = weights[corner];
+                    if (corner == omitted_corner || value == 0.0) continue;
+                    kept += value;
+                    numerator += value * corners[i + corner * stride];
+                }
+                intensity = kept > 0.0 ? numerator / kept : missing;
             } else {
                 const double a = skip_zero && (fy == 1.0 || fx == 1.0) ? 0.0 :
                     (double)corners[i] * (1.0 - fy) * (1.0 - fx);
@@ -85,9 +95,10 @@ class PolarStencils:
     addresses: object
     slots: object
     rectangles: tuple
+    omitted_corner: object = np.int8(-1)
 
     @classmethod
-    def build(cls, shape, coords, cp, *, supported=True):
+    def build(cls, shape, coords, cp, *, supported=True, origin=None):
         y, x = coords
         if not y.size:
             return cls(y, x, supported, None, None, ())
@@ -114,7 +125,13 @@ class PolarStencils:
                 (iy * height, ix * width),
             )
             rectangles.append((rectangle, slice(bounds[tile], bounds[tile + 1])))
-        return cls(y - cp.floor(y), x - cp.floor(x), supported, addresses, slots, tuple(rectangles))
+        row, col = cp.floor(y), cp.floor(x)
+        omitted = np.int8(-1)
+        if origin is not None:
+            ry, rx = origin[0] - row, origin[1] - col
+            present = (ry >= 0) & (ry <= 1) & (rx >= 0) & (rx <= 1)
+            omitted = cp.where(present, 2 * ry + rx, -1).astype(cp.int8)
+        return cls(y - row, x - col, supported, addresses, slots, tuple(rectangles), omitted)
 
     def sample(self, cp, project, *, skip_zero=False):
         size = self.row_weight.size
@@ -129,7 +146,7 @@ class PolarStencils:
             )
         return kernels["interpolate"](
             corners, self.row_weight, self.col_weight, np.int64(size), self.supported,
-            np.bool_(skip_zero), np.float64(np.nan),
+            np.bool_(skip_zero), self.omitted_corner, np.float64(np.nan),
         )
 
     def allocation_trace(self, logical_shape):
@@ -141,14 +158,17 @@ class PolarStencils:
             "largest_source_tile_pixels": largest,
             "stencil_bytes": sum(
                 getattr(array, "nbytes", 0)
-                for array in (self.row_weight, self.col_weight, self.supported, self.addresses, self.slots)
+                for array in (self.row_weight, self.col_weight, self.supported,
+                              self.addresses, self.slots, self.omitted_corner)
             ),
             "corner_workspace_bytes": 4 * self.row_weight.size * np.dtype(np.float32).itemsize,
             "raw_polar_bytes": self.row_weight.nbytes,
         }
 
 
-def calibrated_reduction(runtime, morphology, detector, energies, cp, layout, padding_attrs, shape_zyx):
+def calibrated_reduction(
+    runtime, morphology, detector, energies, cp, layout, padding_attrs, shape_zyx, *, omit_forward=False,
+):
     """Choose native scattering-angle bins spanning the calibrated panel."""
     count = math.ceil(math.hypot(*detector.shape) / 2) + 1
     beam = np.asarray(detector.beam.k_in)
@@ -185,13 +205,17 @@ def calibrated_reduction(runtime, morphology, detector, energies, cp, layout, pa
         q_grid_mode=runtime._result_q_grid_mode(morphology),
         total_chi_wedge_deg=runtime._total_chi_wedge_deg(morphology),
         chi_convention=morphology.backend_options["chi_convention"], attrs=attrs, native_angles=angles,
+        omit_forward=omit_forward,
     )
     return plan, angles
 
 
 def ray_stencils(plan, detector, cp, angles=None, energy=None):
+    origin = detector.forward_pixel() if plan.omit_forward else None
     if angles is None:
-        return PolarStencils.build(detector.shape, regular_coordinates(plan, cp), cp)
+        coordinates = regular_coordinates(plan, cp)
+        supported = cp.arange(coordinates[0].shape[1])[None, :] != 0 if plan.omit_forward else True
+        return PolarStencils.build(detector.shape, coordinates, cp, supported=supported, origin=origin)
     count = plan.q.size if plan.source_q_count is None else plan.source_q_count
     theta = cp.asarray(angles[:count])[None, :, None]
     chi = cp.arange(plan.chi.size, dtype=cp.float64) if plan.chi_samples_deg is None else cp.asarray(plan.chi)
@@ -216,7 +240,9 @@ def ray_stencils(plan, detector, cp, angles=None, energy=None):
         pixel = cp.where(cp.abs(pixel - rounded) < 2e-10, rounded, pixel)
         supported &= (pixel >= 0) & (pixel <= length - 1)
         coords.append(cp.clip(pixel, 0, length - 1))
-    return PolarStencils.build(detector.shape, coords[::-1], cp, supported=supported)
+    if plan.omit_forward:
+        supported &= theta[..., 0] != 0.
+    return PolarStencils.build(detector.shape, coords[::-1], cp, supported=supported, origin=origin)
 
 
 def finalize(runtime, cp, polar, reduction, radial_window, energy_index):

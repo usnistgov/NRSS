@@ -8,7 +8,7 @@ import numpy as np
 
 from .._detector_geometry import HC_EV_NM
 from ._cupy_powder_gram import analytic_powers, contract_grams, gram_entry_bound, optical_factors, optical_grams
-from ._cupy_rays import _indices
+from ._cupy_reduction import sample_radial_profile
 from ._cupy_energy_basis import _TENSOR_AXES
 
 
@@ -154,10 +154,8 @@ class ShellPowderPlan:
         sentinel = math.prod(self.fft_shape)
         selected = cp.zeros(sentinel + 1, dtype=cp.bool_)
         for _, tile, *_ in self._blocks(cp):
-            valid = tile.reason == 0
-            for coords, weight in tile.corners(self.fft_shape, cp, self.rays.interpolation):
-                endpoint = _indices(coords, self.fft_shape)
-                selected[cp.where(valid & (weight != 0), endpoint, sentinel)] = True
+            for indices, _, _ in self.rays._indexed_corners(cp, tile, np.int64(sentinel)):
+                selected[indices] = True
         return cp.flatnonzero(selected[:-1])
 
     def _direct_shells(self, cp, basis, index, k, powers, *, precise=False):
@@ -227,6 +225,8 @@ class ShellPowderPlan:
             for indices, weight, coords in self.rays._endpoint_corners(basis, cp, tile):
                 columns = cp.searchsorted(basis.indices, indices)
                 tensor = mapping @ basis.values[:, columns].astype(cp.complex128)
+                if self.rays.omit_forward:
+                    cp.copyto(tensor, 0., where=weight[None, :] == 0.)
                 if amplitude:
                     sampled += tensor * (weight*self.rays._center_phase(coords, cp))
                 else:
@@ -263,6 +263,8 @@ class ShellPowderPlan:
         return self._scaled(cp, powers, covered, k), "reused_grams"
 
     def _shells(self, cp, basis, index, k):
+        if not basis.indices.size:
+            return cp.full((2, self.radii.size), cp.nan, dtype=cp.float64), "no_support"
         if self.method == "five_roll":
             return self._direct_shells(cp, basis, index, k, rolled_powers), "five_roll"
         if self.method == "reuse" or (self.method == "auto" and basis.coefficients.shape[0] >= 3):
@@ -277,7 +279,10 @@ class ShellPowderPlan:
         transverse = cp.asarray(np.cross(beam.k_in, beam.electric_field))
         x, y = q @ e, q @ transverse
         mag = cp.linalg.norm(q, axis=-1) if q_abs is None else q_abs
-        parallel, perpendicular = (cp.interp(mag, self.radii, row, right=cp.nan) for row in ps)
+        parallel, perpendicular = (
+            sample_radial_profile(mag, self.radii, row, cp, omit_forward=self.rays.omit_forward)
+            for row in ps
+        )
         angle_fraction = x*x / cp.where(x*x + y*y > 0, x*x + y*y, 1)
         intensity = parallel * angle_fraction + perpendicular * (1 - angle_fraction)
         if self.output.detector.pixel_counts:

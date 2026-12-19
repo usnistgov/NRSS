@@ -174,12 +174,15 @@ def direct_sectors_and_mixtures():
             expected = .75 * p + .25 * second.I_para
             np.testing.assert_allclose(mix.I_para, expected, rtol=2e-7, equal_nan=True)
 
+            supported = (p.q.values > 0) & np.isfinite(p.values[0]) & np.isfinite(second.I_para.values[0])
+            index = int(np.flatnonzero(supported)[0])
             missing = second.copy(deep=True)
-            missing.I_para.values[0, 0] = np.nan
+            missing.I_para.values[0, index] = np.nan
             stack = stack_particle_sectors([particle, missing], [40., 25.], intensity_units="a.u.")
             mixed = reweight_particle_sectors(stack, [3., 1.])
-            assert float(mixed.unsupported_number_fraction[0, 0]) == .25
-            assert np.isnan(mixed.I_para[0, 0]) and np.isnan(mixed.I_perp[0, 0])
+            assert float(mixed.unsupported_number_fraction[0, 0]) == 1.
+            assert float(mixed.unsupported_number_fraction[0, index]) == .25
+            assert np.isnan(mixed.I_para[0, index]) and np.isnan(mixed.I_perp[0, index])
             excluded = reweight_particle_sectors(stack, [1., 0.])
             np.testing.assert_array_equal(excluded.I_para, p)
             record["number_fractions"] = [.75, .25]

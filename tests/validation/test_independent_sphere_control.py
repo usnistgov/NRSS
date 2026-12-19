@@ -36,9 +36,14 @@ def test_fixed_sphere_direct_voxel_and_polar_geometry(fill_id, order):
         # This exactly closed scalar pair uses stable optical contrast in physical order.
         # Legacy Igor order still packs each ordinary float32 coefficient separately.
         scale = 1.0 if order == "physical" else control.branch_intensity_scale(fill_id)
-        error = np.max(np.abs(measured[tuple(pixels.T)] - direct * scale))
+        mid = control.CROP // 2
+        physical = order == "physical"
+        supported = np.any(pixels != (mid, mid), axis=1) if physical else np.ones(len(pixels), dtype=bool)
+        if physical:
+            assert np.isnan(measured[mid, mid])
+        error = np.max(np.abs(measured[tuple(pixels[supported].T)] - direct[supported] * scale))
         error /= control.forward_scale(fill_id)
-        print(f"sphere literal anchors={len(direct)} max_abs_over_I0={error:.9g}")
+        print(f"sphere literal anchors={supported.sum()} max_abs_over_I0={error:.9g}")
         assert error <= 2e-5
 
         reduced = integrate_detector(detector)
@@ -48,11 +53,16 @@ def test_fixed_sphere_direct_voxel_and_polar_geometry(fill_id, order):
         assert np.all(np.isnan(reduced.q.values[~valid]))
         # Derive the first radial sample near +X from the four real pixels.
         index, angle = (180, 0.5) if order == "physical" else (0, 0.)
-        mid = control.CROP // 2
         step = np.hypot(mid, mid) / np.ceil(np.hypot(mid, mid))
         dx, dy = step * np.array([np.cos(np.deg2rad(angle)), np.sin(np.deg2rad(angle))])
         pixels_near_dc = measured[mid:mid + 2, mid:mid + 2].astype(np.float64)
-        expected = np.array([1 - dy, dy]) @ pixels_near_dc @ np.array([1 - dx, dx])
+        weights = np.outer([1 - dy, dy], [1 - dx, dx])
+        if physical:
+            assert np.isnan(reduced.values[0, index, 0])
+            use = np.array([[False, True], [True, True]])
+            expected = np.sum(weights[use] * pixels_near_dc[use]) / weights[use].sum()
+        else:
+            expected = np.sum(weights * pixels_near_dc)
         np.testing.assert_allclose(reduced.values[0, index, 1], expected, rtol=1e-12)
     finally:
         morph.release_runtime()

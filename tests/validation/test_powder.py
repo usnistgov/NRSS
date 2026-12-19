@@ -63,7 +63,7 @@ def _point_morphology(layout, *, powder="2d", shape=(1, 33, 49), **options):
 @pytest.mark.physics_validation
 @pytest.mark.gpu
 def test_beam_powder_preserves_layouts_and_field_angle():
-    """A scalar point gives I/I(0)=1-(q_perp/k)^2 cos^2(chi-E)."""
+    """A scalar point has angular response 1−(q_perp/k)² cos²(chi−E)."""
     options = {"polarization_angle_deg": 37., "powder_azimuth_samples": 256, "q_max": 0.7}
     polar = _point_morphology("integrated", **options).run(stdout=False, stderr=False)
     k = (2 * np.pi / 1239.84197) * polar.energy.values[:, None, None]
@@ -72,8 +72,10 @@ def test_beam_powder_preserves_layouts_and_field_angle():
     expected = np.broadcast_to(expected, polar.shape)
     values = polar.values
     live = np.isfinite(values)
-    reference = values[..., :1]
-    assert live.all()
+    assert (~live[..., 0]).all()
+    assert live[..., 1:].all()
+    contrast = abs((1 - .003 + .008j)**2 - 1)**2
+    reference = k**4 / (4 * np.pi)**2 * contrast
     np.testing.assert_allclose((values / reference)[live], expected[live], rtol=5e-4)
 
     sectors = _point_morphology("i_para_i_perp", **options).run(stdout=False, stderr=False)
@@ -82,7 +84,7 @@ def test_beam_powder_preserves_layouts_and_field_angle():
     np.testing.assert_allclose(combined.A, a, atol=2e-15)
     np.testing.assert_allclose(combined.I, polar.mean("chi"), rtol=2e-15)
     image = _point_morphology("detector", **options).run(stdout=False, stderr=False)
-    np.testing.assert_allclose(image.sel(qy=0., qx=0.), reference[:, 0, 0], rtol=2e-7)
+    assert np.isnan(image.sel(qy=0., qx=0.)).all()
     assert int(image.count()) < image.size
 
 
@@ -163,6 +165,8 @@ def test_tilted_sample_normal_uses_physical_poses():
     outgoing = response - (rays @ response.T)[..., None] * rays[..., None, :]
     k = 2*np.pi*energy/1239.84197
     expected = np.mean(np.sum(np.abs(outgoing)**2, axis=-1), axis=-1)*(k*k/(4*np.pi))**2
+    assert np.isnan(actual[3, 4])
+    expected[3, 4] = np.nan
     np.testing.assert_allclose(actual, expected, rtol=3e-5)
 
     clean_materials = {
@@ -174,7 +178,9 @@ def test_tilted_sample_normal_uses_physical_poses():
         2, clean_materials, PhysSize=3., config={"Energies": [energy]}, backend_options=options,
     )
     wrong = beam_model.run(stdout=False, stderr=False).values[0]
-    assert np.linalg.norm(actual - wrong) / np.linalg.norm(actual) > 0.01
+    support = np.isfinite(actual)
+    np.testing.assert_array_equal(support, np.isfinite(wrong))
+    assert np.linalg.norm(actual[support] - wrong[support]) / np.linalg.norm(actual[support]) > 0.01
 
 
 @pytest.mark.physics_validation
@@ -222,10 +228,11 @@ def test_sphere_powder_point_and_incomplete_shells():
     scattering_cos = 1 - (polar.q.values/k)**2/2
     expected = (scattering_cos*np.cos(chi))**2 + np.sin(chi)**2
     live = np.isfinite(polar.values)
-    assert live[..., :3].all()
+    assert (~live[..., 0]).all()
+    assert live[..., 1:3].all()
     assert (~live[..., -1]).all()
-    norm = polar.values[..., :1]
-    np.testing.assert_allclose((polar.values/norm)[live], expected[live], rtol=7e-4)
+    norm = polar.values[..., 1:2]
+    np.testing.assert_allclose((polar.values/norm)[live], (expected / expected[..., 1:2])[live], rtol=7e-4)
 
 
 @pytest.mark.physics_validation

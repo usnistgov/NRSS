@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import xarray as xr
 
+from .backends._cupy_forward import FORWARD_ORIGIN_ATTR, FORWARD_ORIGIN_SUPPRESSED, pixel_origin
 from .backends._cupy_reduction import (
     circular_interval_weights,
     integrate_projection_chunk,
@@ -64,6 +65,8 @@ def integrate_detector(
         shape_zyx=(z_dim, qy.size, qx.size), phys_size_nm=d,
         q_grid_mode=q_grid, total_chi_wedge_deg=90., detector_corrected=corrected,
         chi_convention=chi_convention,
+        omit_forward=(scattering.attrs.get(FORWARD_ORIGIN_ATTR) == FORWARD_ORIGIN_SUPPRESSED
+                      and pixel_origin(qy, qx) is not None),
     )
     values = integrate_projection_chunk(
         runtime, scattering.values, energy_start=0, reduction_plan=plan, cp=np,

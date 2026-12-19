@@ -56,3 +56,17 @@ of the Fourier and chi selections. Results record all three rules.
 all-axis frequency inversion and the historical 0° to 359° azimuthal
 samples. The independently selectable ``chi_convention`` values are
 ``"centered"`` and ``"legacy_igor"``.
+
+Diffuse forward sample
+----------------------
+
+Corrected ordinary intensity in physical Fourier order reports the exact
+forward sample as missing. Cartesian and radial interpolation omit that
+donor and normalize the remaining positive weights. A positive common
+radius can use the first valid native radius if its other bracket endpoint
+is zero. The original coordinate labels remain available.
+
+Detector arrays record this treatment with ``forward_origin="suppressed"``.
+For reciprocal detectors with an exact zero on both axes,
+``NRSS.reduction.integrate_detector`` uses that metadata to recover the
+same low-q convention from saved data.

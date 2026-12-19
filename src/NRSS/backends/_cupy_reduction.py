@@ -34,6 +34,7 @@ class _ReducedResultPlan:
     device_sector_weights: Any | None = None
     source_q_count: int | None = None
     projection_demand: Any | None = None
+    omit_forward: bool = False
 
 
 def reduced_result_plan(
@@ -46,6 +47,7 @@ def reduced_result_plan(
     result_layout: str,
     shape_override=None,
     padding_attrs=None,
+    omit_forward=False,
 ) -> _ReducedResultPlan:
     qy, qx = runtime._detector_q_axes(morphology, projection_shape)
     return plan_detector_reduction(
@@ -55,13 +57,14 @@ def reduced_result_plan(
         q_grid_mode=runtime._result_q_grid_mode(morphology),
         total_chi_wedge_deg=runtime._total_chi_wedge_deg(morphology),
         attrs=padding_attrs, chi_convention=morphology.backend_options["chi_convention"],
+        omit_forward=omit_forward,
     )
 
 
 def plan_detector_reduction(
     runtime, qy, qx, energies, cp, result_layout, *,
     shape_zyx, phys_size_nm, q_grid_mode, total_chi_wedge_deg, attrs=None,
-    detector_corrected=None, chi_convention="centered", native_angles=None,
+    detector_corrected=None, chi_convention="centered", native_angles=None, omit_forward=False,
 ) -> _ReducedResultPlan:
     projection_shape = (len(qy), len(qx))
     center = (
@@ -154,7 +157,11 @@ def plan_detector_reduction(
                     )
                 device_q_axes = cp.asarray(q_abs)
                 device_q_common = cp.asarray(q_common)
-                device_q_bounds = cp.asarray(runtime._common_q_bounds(q_abs, q_common))
+                if omit_forward:
+                    q_bounds = common_q_bounds(q_abs, q_common, omit_forward=True)
+                else:
+                    q_bounds = runtime._common_q_bounds(q_abs, q_common)
+                device_q_bounds = cp.asarray(q_bounds)
             else:
                 q = np.arange(q_perp.size, dtype=np.int64)
                 q_perp_coord = q_perp
@@ -216,6 +223,7 @@ def plan_detector_reduction(
         total_chi_wedge_deg=total_chi_wedge_deg if device_sector_weights is not None else None,
         device_all_chi_weights=device_all_chi_weights,
         device_sector_weights=device_sector_weights,
+        omit_forward=omit_forward,
     )
 
 
@@ -291,7 +299,16 @@ def integrate_projection_chunk(
             xp=cp,
             chi_samples_deg=reduction_plan.chi_samples_deg,
             projection_demand=reduction_plan.projection_demand,
+            **({"omit_saved_origin": True} if cp is np and reduction_plan.omit_forward else {}),
         )
+        if reduction_plan.omit_forward:
+            from ._cupy_forward import repair_polar, repair_saved_polar
+
+            geometry = (reduction_plan.center, reduction_plan.radial_step_pixels, reduction_plan.chi_samples_deg)
+            if cp is np:
+                repair_saved_polar(projections, reduced, *geometry)
+            else:
+                repair_polar(cp, reduced, *geometry)
     else:
         reduced = cp.empty((projections.shape[0], reduction_plan.chi.size, 0), dtype=cp.float64)
     return remap_polar_chunk(runtime, reduced, energy_start, reduction_plan, cp, out=out)
@@ -311,10 +328,16 @@ def remap_polar_chunk(runtime, reduced, energy_start, reduction_plan, cp, *, out
         if cp is np:
             result = out if out is not None else np.empty_like(reduced)
             q_common = reduction_plan.device_q_common
-            for image, axis, target in zip(reduced, reduction_plan.device_q_axes[energies], result):
+            for image, axis, bounds, target in zip(
+                reduced, reduction_plan.device_q_axes[energies], reduction_plan.device_q_bounds[energies], result,
+            ):
                 finite = np.isfinite(axis)
                 for row, output in zip(image, target):
                     output[:] = np.interp(q_common, axis[finite], row[finite], left=np.nan, right=np.nan)
+                if reduction_plan.omit_forward:
+                    # The plan selects the same single donor on CPU and GPU.
+                    single = (bounds[:, 0] >= 0) & (bounds[:, 0] == bounds[:, 1])
+                    target[:, single] = image[:, bounds[single, 0]]
             return result
         return runtime._interp_chunk_to_common_q_cupy(
             reduced,
@@ -456,7 +479,7 @@ def circular_interval_weights(
     return weights / step
 
 
-def common_q_bounds(q_axes, q_common):
+def common_q_bounds(q_axes, q_common, *, omit_forward=False):
     """Plan radial sample pairs once per energy for all azimuthal rows."""
     bounds = np.full((len(q_axes), q_common.size, 2), -1, dtype=np.int32)
     for index, axis in enumerate(q_axes):
@@ -470,6 +493,27 @@ def common_q_bounds(q_axes, q_common):
         lower = np.searchsorted(samples, targets, side="right") - 1
         # Exact hits use the sample itself, even when the next bin is masked.
         upper = np.minimum(lower + (targets != samples[lower]), bins.size - 1)
+        if omit_forward:
+            # Exact zero stays unsupported. A positive target in the first
+            # interval has only the upper donor when the lower donor is DC.
+            forward_bracket = (samples[lower] == 0) & (targets > 0)
+            adjacent = bins[upper] == bins[lower] + 1
+            lower = np.where(forward_bracket & adjacent, upper, lower)
+            unsupported = forward_bracket & ~adjacent
+            if np.any(unsupported):
+                positions = np.flatnonzero(supported)[unsupported]
+                supported[positions] = False
+                lower, upper = lower[~unsupported], upper[~unsupported]
         bounds[index, supported, 0] = bins[lower]
         bounds[index, supported, 1] = bins[upper]
     return bounds
+
+
+
+def sample_radial_profile(targets, axis, values, xp, *, omit_forward=False):
+    """Render native shell or ring values on a detector's radial coordinates."""
+    result = xp.interp(targets, axis, values, right=xp.nan)
+    if omit_forward and axis.size > 1:
+        first_interval = (axis[0] == 0.) & (targets > 0.) & (targets < axis[1])
+        result = xp.where(first_interval, values[1], result)
+    return result

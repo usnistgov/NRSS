@@ -39,18 +39,30 @@ def _calibrated_pixels(geometry, angles, chi, k):
     return np.clip(y, 0, ny - 1), np.clip(x, 0, nx - 1), supported
 
 
-def _bilinear(image, y, x, *, calibrated=False):
+def _bilinear(image, y, x, *, calibrated=False, origin=None):
     ny, nx = image.shape
     row, col = np.floor(y).astype(int), np.floor(x).astype(int)
     fy, fx = y - row, x - col
     value = np.zeros_like(y)
+    remaining = np.zeros_like(y)
+    touched = np.zeros_like(y, dtype=bool)
     for dy, wy in enumerate((1 - fy, fy)):
         for dx, wx in enumerate((1 - fx, fx)):
             iy, ix = row + dy, col + dx
             inside = (iy >= 0) & (ix >= 0) & (iy < ny) & (ix < nx)
             samples = image[iy.clip(0, ny - 1), ix.clip(0, nx - 1)] * inside
             weighted = samples * wy * wx
-            value += np.where((wy == 0) | (wx == 0), 0., weighted) if calibrated else weighted
+            if origin is not None:
+                weight = wy * wx
+                excluded = (iy == origin[0]) & (ix == origin[1]) & (weight > 0.)
+                touched |= excluded
+                remaining += np.where(excluded, 0., weight)
+                value += np.where(excluded | (weight == 0.), 0., weighted)
+            else:
+                value += np.where((wy == 0) | (wx == 0), 0., weighted) if calibrated else weighted
+    if origin is not None:
+        denominator = np.where(touched, remaining, 1.)
+        value = np.divide(value, denominator, out=np.full_like(value, np.nan), where=denominator > 0.)
     return value
 
 
@@ -60,13 +72,21 @@ def _materialized_reference(detector, attrs, grid_mode, cutoff, width=WEDGE):
     flags = attrs.get("radial_grid_convention") == "scattering_angle_sampled_v1"
     geometry = json.loads(detector.attrs["ray_geometry"]) if "ray_geometry" in detector.attrs else None
     ny, nx = detector.shape[-2:]
+    suppressed = detector.attrs.get("forward_origin") == "suppressed"
     if flags:
         angle = np.linspace(*np.deg2rad(attrs["scattering_angle_range_deg"]), attrs["scattering_angle_bin_count"])
         native_q = 2 * k[:, None] * np.sin(angle / 2)
         plane = []
         for image, wave in zip(detector.values, k):
             y, x, supported = _calibrated_pixels(geometry, angle, CHI, wave)
-            plane.append(np.where(supported, _bilinear(image, y, x, calibrated=True), np.nan))
+            origin = None
+            if suppressed:
+                fy, fx, forward_supported = _calibrated_pixels(geometry, [0.], [0.], wave)
+                fy, fx = fy.item(), fx.item()
+                if forward_supported.item() and fy.is_integer() and fx.is_integer():
+                    origin = (int(fy), int(fx))
+                supported &= angle[None, :] != 0.
+            plane.append(np.where(supported, _bilinear(image, y, x, calibrated=True, origin=origin), np.nan))
         plane = np.asarray(plane)
         u, v = (np.asarray(geometry["beam"][key]) for key in ("u_lab", "v_lab"))
         electric = np.asarray(geometry["beam"]["electric_field_lab"])
@@ -84,7 +104,8 @@ def _materialized_reference(detector, attrs, grid_mode, cutoff, width=WEDGE):
         q_perp = np.arange(count) * step
         y = cy + np.sin(np.deg2rad(CHI))[:, None] * (np.arange(count) * (step / dy))
         x = cx + np.cos(np.deg2rad(CHI))[:, None] * (np.arange(count) * (step / dx))
-        plane = np.array([_bilinear(image, y, x) for image in detector.values])
+        origin = (cy, cx) if suppressed else None
+        plane = np.array([_bilinear(image, y, x, origin=origin) for image in detector.values])
         if detector.attrs["z_dim"] == 1:
             native_q = None
         else:
@@ -106,10 +127,17 @@ def _materialized_reference(detector, attrs, grid_mode, cutoff, width=WEDGE):
                 allowed = np.isfinite(native_q) & (native_q <= cutoff)
         else:
             q = np.linspace(start, stop, native_q.shape[-1])
-            plane = np.array([
-                [np.interp(q, axis[finite], row[finite], left=np.nan, right=np.nan) for row in image]
-                for image, axis in zip(plane, native_q) for finite in (np.isfinite(axis),)
-            ])
+            remapped = []
+            for image, axis in zip(plane, native_q):
+                finite = np.isfinite(axis)
+                values = np.array([
+                    np.interp(q, axis[finite], row[finite], left=np.nan, right=np.nan) for row in image
+                ])
+                if suppressed and axis[0] == 0. and np.isfinite(axis[1]):
+                    positive = (q > 0.) & (q < axis[1])
+                    values[:, positive] = image[:, [1]]
+                remapped.append(values)
+            plane = np.array(remapped)
     if cutoff is not None:
         keep = np.isfinite(q) & (q <= cutoff) if allowed is None else allowed.any(axis=0)
         q, plane = q[keep], plane[..., keep]

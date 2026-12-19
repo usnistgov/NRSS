@@ -10,7 +10,9 @@ DELTA = 1 / 32
 CHI = (1 - DELTA) ** 2 - 1
 
 
-def detector_run(fraction, energies, nrss_path, *, explicit_z=None, virtual_z=None, method="sum"):
+def detector_run(
+    fraction, energies, nrss_path, *, explicit_z=None, virtual_z=None, method="sum", fourier_order="physical",
+):
     cp = pytest.importorskip("cupy")
     fraction = cp.ascontiguousarray(cp.asarray(fraction, dtype=cp.float32))
     occupied_z = fraction.shape[0]
@@ -28,7 +30,7 @@ def detector_run(fraction, energies, nrss_path, *, explicit_z=None, virtual_z=No
     }
     config = dict(Morphology.config_default, Energies=energies, EAngleRotation=[0.,0.,0.],
                   RotMask=0, WindowingType=0)
-    options = dict(nrss_path.backend_options)
+    options = {**nrss_path.backend_options, "fourier_order": fourier_order}
     if virtual_z is not None:
         options.update(virtual_z_pad_to=virtual_z, virtual_z_method=method)
     morph = Morphology(2, materials=materials, PhysSize=1., config=config,
@@ -82,6 +84,7 @@ def grating_measurements(nrss_path, *, explicit_z=None, virtual_z=None, method="
             valid = expected_qy[:, None] ** 2 + expected_qx[None, :] ** 2 <= k ** 2
             valid[-1, :] = False
             valid[:, -1] = False
+            valid[ny // 2, nx // 2] = False
             np.testing.assert_array_equal(np.isfinite(frame.values), valid)
             expected_dark = 0.
             if target_z > nz:

@@ -9,7 +9,7 @@ _QUADRATURE = r"""
 extern "C" __global__ void integrate_rings(
     const float* xx, const float* yy, const float* xy, const double* radius,
     const double* sine, const double* cosine, int nodes, int nx, int ny,
-    double dx, double dy, double cx, double cy, bool partial, double missing,
+    double dx, double dy, double cx, double cy, int origin, bool partial, double missing,
     double* result)
 {
     const int thread = threadIdx.x;
@@ -17,6 +17,8 @@ extern "C" __global__ void integrate_rings(
     const double rx = radius[ring] / dx, ry = radius[ring] / dy;
     double a = 0, b = 0, c = 0;
     int count = 0;
+    const double rq = radius[ring];
+    const bool near_origin = origin >= 0 && rq*rq < dx*dx + dy*dy;
     for (int i = thread; i < nodes; i += blockDim.x) {
         const double cs = cosine[i], sn = sine[i];
         const double x = rx * cs + cx, y = ry * sn + cy;
@@ -28,16 +30,30 @@ extern "C" __global__ void integrate_rings(
         const int ix1 = min(ix + 1, nx - 1), iy1 = min(iy + 1, ny - 1);
         const int addresses[] = {iy*nx + ix, iy*nx + ix1, iy1*nx + ix, iy1*nx + ix1};
         const double weights[] = {(1-fy)*(1-fx), (1-fy)*fx, fy*(1-fx), fy*fx};
-        double X = 0, Y = 0, Z = 0;
+        double X = 0, Y = 0, Z = 0, kept = 0;
+        bool excluded = false;
         #pragma unroll
         for (int j = 0; j < 4; ++j) {
             const int at = addresses[j];
             const double w = weights[j];
-            if (w != 0) {
+            if (w > 0) {
+                if (near_origin) {
+                    if (at == origin) {
+                        excluded = true;
+                        continue;
+                    }
+                    kept += w;
+                }
                 X += w * xx[at];
                 Y += w * yy[at];
                 Z += w * xy[at];
             }
+        }
+        if (excluded) {
+            if (kept == 0) continue;
+            X /= kept;
+            Y /= kept;
+            Z /= kept;
         }
         if (isfinite(X) && isfinite(Y) && isfinite(Z)) {
             const double cs2 = cs*cs - sn*sn, sn2 = 2*sn*cs;
@@ -81,7 +97,7 @@ def quadrature_directions(nodes, cp):
     return cp.asarray(np.sin(angle)), cp.asarray(np.cos(angle))
 
 
-def fused_ring_harmonics(cp, planes, radii, step_xy, center_xy, directions, partial):
+def fused_ring_harmonics(cp, planes, radii, step_xy, center_xy, directions, partial, *, origin=None):
     global _KERNEL
     if _KERNEL is None:
         _KERNEL = cp.RawKernel(_QUADRATURE, "integrate_rings")
@@ -92,6 +108,8 @@ def fused_ring_harmonics(cp, planes, radii, step_xy, center_xy, directions, part
         _KERNEL(
             (radii.size,), (_THREADS,),
             (*planes, radii, sin, cos, *map(np.int32, (sin.size, nx, ny)),
-             *map(np.float64, (*step_xy, *center_xy)), np.bool_(partial), np.float64(np.nan), output),
+             *map(np.float64, (*step_xy, *center_xy)),
+             np.int32(-1 if origin is None else origin[0] * nx + origin[1]),
+             np.bool_(partial), np.float64(np.nan), output),
         )
     return output

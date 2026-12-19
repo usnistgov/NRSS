@@ -8,6 +8,7 @@ import math
 import numpy as np
 
 from .._beam import use_ray_geometry
+from ._cupy_forward import suppressed_origin_attrs
 
 
 XYZ_ENERGY_TILE_KEY = "_private_xyz_energy_tile"
@@ -109,12 +110,27 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         aligned_ray = detector.kind == "reciprocal" and np.allclose(
             detector.normal, detector.beam.k_in, rtol=0, atol=1e-10,
         )
+        ray_plan.omit_forward = (
+            aligned_ray
+            and detector.beam.k_in == (0., 0., 1.)
+            and ray_plan.fourier_order == "physical"
+            and ray_plan.interpolation == "linear_intensity"
+        )
+        if ray_plan.omit_forward:
+            padding_attrs = suppressed_origin_attrs(padding_attrs)
         if reduced_result and aligned_ray:
             e = detector.beam.electric_field
             offset = math.degrees(math.atan2(np.dot(e, detector.v), np.dot(e, detector.u)))
             padding_attrs = {**(padding_attrs or {}), "detector_grid_convention": "reciprocal_rays_v1",
                              "sector_polarization_offset_deg": offset}
     endpoints = powder_plan.endpoint_plan if powder_plan is not None else ray_plan
+    omit_forward = (
+        endpoints is None
+        and morphology._backend_options["fourier_order"] == "physical"
+        and morphology._backend_options["rotation_convention"] != "legacy_pixel"
+    )
+    if omit_forward:
+        padding_attrs = suppressed_origin_attrs(padding_attrs)
     dc_phase_aligned = (
         endpoints is not None
         and morphology._backend_options["fourier_order"] == "physical"
@@ -142,6 +158,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
                     result_layout=result_layout,
                     shape_override=virtual_shape,
                     padding_attrs=padding_attrs,
+                    omit_forward=omit_forward,
                 )
                 radial_window = RadialQWindow.plan(reduction_plan, q_max, cp)
                 reduction_plan = replace(reduction_plan, source_q_count=radial_window.source_q_count)
@@ -163,13 +180,13 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
                 if not aligned_ray:
                     reduction_plan, direct_angles = _cupy_direct_reduction.calibrated_reduction(
                         runtime, morphology, detector, energies, cp, result_layout, padding_attrs,
-                        logical_shape,
+                        logical_shape, omit_forward=ray_plan.omit_forward,
                     )
                 else:
                     reduction_plan = runtime._reduced_result_plan(
                         morphology=morphology, projection_shape=logical_shape[1:], energies=energies,
                         cp=cp, result_layout=result_layout, shape_override=virtual_shape,
-                        padding_attrs=padding_attrs,
+                        padding_attrs=padding_attrs, omit_forward=ray_plan.omit_forward,
                     )
             if q_max is not None:
                 from ._cupy_q_window import RadialQWindow
@@ -219,7 +236,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             with recorder.range("D"):
                 polar = stencils.sample(cp, lambda rectangle: ray_plan.project_rectangle(
                     basis, index, energy, cp, rectangle,
-                ), skip_zero=not aligned_ray)
+                ), skip_zero=not aligned_ray or ray_plan.omit_forward)
             ray_counts.append(ray_support_counts[energy])
             with recorder.range("reduction"):
                 return _cupy_direct_reduction.finalize(
@@ -229,6 +246,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         def project_energy(basis, index, energy, result_index):
             return runtime._run_energy_from_basis(
                 morphology, basis, basis_mode, index, energy, cp, ndimage, recorder, projection_demand,
+                omit_forward=omit_forward, reduced=reduced_result,
             )
     else:
         def project_energy(basis, index, energy, result_index):
@@ -291,6 +309,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
             if projector is not None:
                 tiled_energies = runtime._iter_xyz_tile_projections(
                     morphology, energy_basis, projector, energies, cp, ndimage, recorder, projection_demand,
+                    omit_forward=omit_forward, reduced=reduced_result,
                 )
                 reduce_panels = reduced_result
         batch_reduction = reduce_panels and host_result and chunk_size > 1
@@ -303,6 +322,8 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
                 reduced = runtime._reduce_integrated_chunk_for_layout(
                     integrated, reduction_plan=reduction_plan, cp=cp, out=reduced_out,
                 )
+                if recorder.execution is not None and omit_forward and reduction_plan.source_q_count != 0:
+                    recorder.execution.forward_origin["polar_launches"] += 1
                 return radial_window.select(reduced, energy_start, cp) if radial_window else reduced
 
         runtime._emit_result_streaming_summary(
@@ -331,7 +352,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
                         reduction_plan = runtime._reduced_result_plan(
                             morphology=morphology, projection_shape=logical_shape[1:], energies=energies,
                             cp=cp, result_layout=result_layout, shape_override=virtual_shape,
-                            padding_attrs=padding_attrs,
+                            padding_attrs=padding_attrs, omit_forward=omit_forward,
                         )
                 if reduce_panels and not batch_reduction:
                     projection = reduce_chunk(projection[None], energy_index)[0]
@@ -435,7 +456,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
     elif ray_plan is not None:
         ray_plan_attributes = ray_plan.metadata()
         ray_plan_attributes["support_counts"] = {
-            "columns": ["valid", "outside_ray", "outside_fft", "outside_q_max"],
+            "columns": list(ray_plan.support_columns),
             "by_energy": cp.asnumpy(cp.stack(ray_counts)).tolist(),
         }
         ray_options = {"ray_metadata": ray_plan_attributes, "ray_detector": ray_plan.detector}

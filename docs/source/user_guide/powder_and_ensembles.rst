@@ -73,3 +73,13 @@ uncovered fraction of the requested population.
 Use ``device="gpu"`` on both functions to retain particle sectors and
 batched results on the device across distributions. Call
 ``mixtures.as_numpy()`` when a downstream operation needs host arrays.
+
+Forward scattering
+------------------
+
+The 2D and 3D powder solvers omit exact forward scattering for
+physical-order linear intensity. Interpolation uses the remaining
+positive donor weights, while the angular quadrature retains its own
+weights. A supported positive-q sample with zero power still contributes
+to the weight of its sector. Exact zero remains labeled and missing
+where the native grid includes it.

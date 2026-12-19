@@ -7,10 +7,11 @@ import numpy as np
 
 from .._detector_geometry import DetectorGeometry, HC_EV_NM
 from ._cupy_direct_reduction import calibrated_reduction
+from ._cupy_forward import pixel_origin, suppressed_origin_attrs
 from ._cupy_powder_ring import fused_ring_harmonics, quadrature_directions
 from ._cupy_q_window import RadialQWindow
 from ._cupy_rays import FourierRayPlan
-from ._cupy_reduction import plan_detector_reduction, remap_polar_chunk
+from ._cupy_reduction import plan_detector_reduction, remap_polar_chunk, sample_radial_profile
 
 
 _RING_TILE_POINTS = 131072
@@ -91,6 +92,7 @@ class PowderOutput:
     radial_window: object
     native_angles: np.ndarray | None
     q_max: float | None
+    omit_forward: bool = False
 
     @classmethod
     def build(cls, runtime, morphology, cp, shape, energies, layout, padding_attrs, output, *, sphere=False):
@@ -100,6 +102,8 @@ class PowderOutput:
             detector.normal, beam.k_in, atol=1e-10, rtol=0,
         )
         radial_window = plan = angles = None
+        if output.omit_forward:
+            padding_attrs = suppressed_origin_attrs(padding_attrs)
         if layout != "detector":
             if axis_aligned:
                 e = beam.electric_field
@@ -110,12 +114,14 @@ class PowderOutput:
                     total_chi_wedge_deg=runtime._total_chi_wedge_deg(morphology),
                     detector_corrected=True if sphere else None,
                     chi_convention=morphology.backend_options["chi_convention"],
+                    omit_forward=output.omit_forward,
                     attrs={**(padding_attrs or {}), "detector_grid_convention": "reciprocal_rays_v1",
                            "sector_polarization_offset_deg": offset},
                 )
             else:
                 plan, angles = calibrated_reduction(
                     runtime, morphology, detector, energies, cp, layout, padding_attrs, shape,
+                    omit_forward=output.omit_forward,
                 )
             if output.q_max is not None:
                 # Direct 3D shells use the shared q grid itself as their source.
@@ -126,7 +132,7 @@ class PowderOutput:
                     window_grid = replace(plan, device_q_bounds=None)
                 radial_window = RadialQWindow.plan(window_grid, output.q_max, cp)
                 plan = replace(plan, source_q_count=radial_window.source_q_count)
-        return cls(detector, plan, radial_window, angles, output.q_max)
+        return cls(detector, plan, radial_window, angles, output.q_max, output.omit_forward)
 
     def polar_rays(self, cp, k, q_values=None):
         plan = self.reduction_plan
@@ -149,6 +155,8 @@ class PowderOutput:
         q = k * (outgoing - beam)
         supported, omega = _coordinates_for_panel(self.detector, outgoing, q, cp)
         supported &= radius <= k
+        if self.omit_forward:
+            supported &= theta != 0.
         if q_values is not None:
             supported &= q_values <= 2*k
         relative = chi - math.radians(plan.attrs["sector_polarization_offset_deg"])
@@ -156,11 +164,16 @@ class PowderOutput:
 
     def detector_tiles(self, energy, cp, tile_size=_DETECTOR_TILE_POINTS):
         size = math.prod(self.detector.shape)
+        origin = self.detector.forward_pixel() if self.omit_forward else None
         for start in range(0, size, tile_size):
             span = slice(start, min(size, start + tile_size))
             q, ray, valid, omega = self.detector.rays(energy, cp.arange(span.start, span.stop), cp)
             if self.q_max is not None:
                 valid &= cp.linalg.norm(q, axis=1) <= self.q_max
+            if origin is not None:
+                pixel = origin[0] * self.detector.shape[1] + origin[1]
+                if span.start <= pixel < span.stop:
+                    valid[pixel - span.start] = False
             yield span, (q, ray, valid, omega)
 
     def finish(self, runtime, cp, intensities, result_index, *, on_common_q=False):
@@ -173,7 +186,8 @@ class PowderOutput:
         return (self.radial_window.select(result, result_index, cp) if self.radial_window else result)[0]
 
     def ray_metadata(self):
-        return {"beam": self.detector.beam.metadata(), "detector": self.detector.metadata()}
+        attrs = {"beam": self.detector.beam.metadata(), "detector": self.detector.metadata()}
+        return suppressed_origin_attrs(attrs) if self.omit_forward else attrs
 
 
 @dataclass
@@ -184,6 +198,7 @@ class BeamPowderPlan:
     partial: bool
     directions: tuple
     requested_axis: str
+    source_origin: tuple[int, int] | None = None
 
     @classmethod
     def build(cls, morphology, cp, ray_plan, output, axis):
@@ -194,9 +209,21 @@ class BeamPowderPlan:
             shape[0] == 1 and beam.k_in == (0., 0., 1.) and beam.u == (1., 0., 0.)
             and ray_plan.interpolation != "linear_amplitude"
         )
+        # This generated reciprocal source has exactly the FFT pitch. For
+        # normal double-precision steps and <= 2**16 columns/rows the roundoff
+        # of offset * pitch / pitch + center is below the 2e-10 grid snap.
+        z_only = (
+            ray_plan.omit_forward and ray_plan.fourier_order == "physical"
+            and ray_plan.interpolation == "linear_intensity" and min(shape) > 1
+            and max(shape[1:]) <= 65536 and source.kind == "reciprocal"
+            and beam.k_in == (0., 0., 1.) and source.u == (1., 0., 0.)
+            and source.v == (0., 1., 0.)
+            and all(np.finfo(float).tiny <= d <= np.finfo(float).max / 65536
+                    for d in source.step_xy)
+        )
         endpoint_plan = replace(
             ray_plan, detector=source, q_max=None,
-            components=tuple(range(5 if compact else 6)), beam_plane=compact,
+            components=tuple(range(5 if compact else 6)), beam_plane=compact, beam_z_only=z_only,
         )
         x_ticks, y_ticks = source.center_px
         farthest_radius = math.hypot(x_ticks * source.step_xy[0], y_ticks * source.step_xy[1])
@@ -209,11 +236,15 @@ class BeamPowderPlan:
         cached = state.get(cache_key)
         if cached is None or cached[0] != signature:
             cached = state[cache_key] = (signature, quadrature_directions(nodes, cp))
-        return cls(endpoint_plan, output, nodes, bool(morphology.RotMask), cached[1], axis)
+        origin = pixel_origin(*source.axes()) if endpoint_plan.omit_forward else None
+        return cls(endpoint_plan, output, nodes, bool(morphology.RotMask), cached[1], axis, origin)
 
     def _harmonics(self, cp, planes, radius):
         source = self.endpoint_plan.detector
-        return fused_ring_harmonics(cp, planes, radius, source.step_xy, source.center_px, self.directions, self.partial)
+        return fused_ring_harmonics(
+            cp, planes, radius, source.step_xy, source.center_px, self.directions, self.partial,
+            origin=self.source_origin,
+        )
 
     def _integrated(self, cp, planes, k):
         _, _, supported, omega, radius, theta, relative = self.output.polar_rays(cp, k)
@@ -240,7 +271,10 @@ class BeamPowderPlan:
         for span, (q, ray, valid, omega) in self.output.detector_tiles(energy, cp):
             x, y = q @ e, q @ cross_e
             radius = cp.hypot(x, y)
-            sampled = cp.stack([cp.interp(radius, radii, row, right=cp.nan) for row in harmonics[:3]])
+            sampled = cp.stack([
+                sample_radial_profile(radius, radii, row, cp, omit_forward=self.output.omit_forward)
+                for row in harmonics[:3]
+            ])
             intensity = _evaluate_harmonics(sampled, cp.arctan2(y, x), cp)
             if detector.pixel_counts:
                 intensity *= omega
@@ -256,6 +290,7 @@ class BeamPowderPlan:
             planes = recorder.measure(
                 "D", lambda: project_energy_fused(
                     runtime, morphology, cp, basis, index, energy, None, recorder, on_shell_plane=True,
+                    omit_forward=self.endpoint_plan.omit_forward,
                 ),
             )
         else:
@@ -289,6 +324,9 @@ def build_powder_plan(runtime, morphology, cp, shape, energies, layout, padding_
         )
     ray_plan = FourierRayPlan.build(morphology, runtime, shape)
     sphere = morphology.backend_options["powder"] == "3d"
+    ray_plan.omit_forward = (ray_plan.fourier_order == "physical"
+                             and ray_plan.interpolation == "linear_intensity")
+    ray_plan.flat_powder = ray_plan.omit_forward
     output = PowderOutput.build(
         runtime, morphology, cp, shape, energies, layout, padding_attrs, ray_plan, sphere=sphere,
     )

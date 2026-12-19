@@ -114,12 +114,16 @@ def test_calibrated_shell_cutoff_includes_its_exact_bin(method):
 
 
 @pytest.mark.gpu
-def test_dark_direct_shell_forward_intensity_has_undefined_anisotropy():
+def test_dark_direct_shell_keeps_supported_dark_samples_distinct_from_origin():
     pytest.importorskip("cupy")
     options = dict(layout="i_a", mode="intersection", method="linear_intensity", dark=True)
     full = _run(None, **options)
     actual = _run(0., **options)
     np.testing.assert_array_equal(actual.q.values, [0.])
-    np.testing.assert_array_equal(actual.I.values, 0.)
+    assert np.isnan(actual.I.values).all()
+    supported = np.isfinite(full.I.values)
+    assert supported.any() and not supported[:, 0].any()
+    np.testing.assert_array_equal(full.I.values[supported], 0.)
+    assert np.isnan(full.A.values).all()
     assert np.isnan(actual.A.values).all()
     _assert_same_crop(actual, full.isel(q=slice(1)))

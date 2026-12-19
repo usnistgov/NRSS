@@ -148,6 +148,7 @@ class _ExecutionReport:
         self.energy_projector = None
         self.q_window = None
         self.direct_reduction = []
+        self.forward_origin = dict(cooperative_launches=0, identity_fills=0, polar_launches=0)
 
     def record_fft(self, method, array):
         self.fft_calls[method, tuple(array.shape), array.dtype.name] += 1
@@ -206,6 +207,7 @@ class _ExecutionReport:
             report["q_window"] = self.q_window
         if self.direct_reduction:
             report["direct_reduction"] = self.direct_reduction
+        report["forward_origin"] = self.forward_origin
         return report
 
 
@@ -680,6 +682,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
     @staticmethod
     def _warp_polar_batched_xp(
         values, *, center, radius, radial_step_pixels, xp, chi_samples_deg=None, projection_demand=None,
+        omit_saved_origin=False,
     ):
         values = xp.asarray(values)
         n_rows, n_cols = values.shape[1:] if projection_demand is None else projection_demand.logical_shape
@@ -713,6 +716,9 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
                 row_clip -= projection_demand.output.origin[0]
                 col_clip -= projection_demand.output.origin[1]
             sampled = values[:, row_clip, col_clip]
+            if omit_saved_origin:
+                valid &= (row_idx != center_row) | (col_idx != center_col)
+                return xp.where(valid, sampled, 0.)
             return sampled * valid[None, :, :]
 
         top_left = sample(row0, col0)
@@ -1152,7 +1158,10 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
     def _execution_path(self, morphology) -> str:
         return "tensor_coeff"
 
-    def _run_energy_from_basis(self, morphology, basis, mode, energy_index, energy, cp, ndimage, recorder, demand=None):
+    def _run_energy_from_basis(
+        self, morphology, basis, mode, energy_index, energy, cp, ndimage, recorder, demand=None,
+        *, omit_forward=False, reduced=False,
+    ):
         from ._cupy_energy_basis import project_energy_fused
 
         if recorder.execution is not None:
@@ -1163,22 +1172,34 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         x, y, xy = recorder.measure(
             "D", lambda: project_energy_fused(self, morphology, cp, basis, energy_index, energy, angles, recorder, **options),
         )
-        return self._finish_basis_projection(morphology, mode, cp, ndimage, x, y, xy, angles, recorder, demand)
-
-    def _finish_basis_projection(self, morphology, mode, cp, ndimage, x, y, xy, angles, recorder, demand=None):
-        if len(angles.angles) > 1:
-            from ._cupy_compact_rotation import rotate_and_accumulate
-
-            return recorder.measure(
-                "E",
-                lambda: rotate_and_accumulate(self, morphology, cp, x, y, xy, angles, demand),
-            )
-        return recorder.measure(
-            "E",
-            lambda: self._rotate_and_accumulate_projection_coefficients(morphology, cp, ndimage, x, y, xy, angles),
+        return self._finish_basis_projection(
+            morphology, mode, cp, ndimage, x, y, xy, angles, recorder, demand,
+            omit_forward=omit_forward, reduced=reduced,
         )
 
-    def _iter_xyz_tile_projections(self, morphology, basis, projector, energies, cp, ndimage, recorder, demand=None):
+    def _finish_basis_projection(
+        self, morphology, mode, cp, ndimage, x, y, xy, angles, recorder, demand=None,
+        *, omit_forward=False, reduced=False,
+    ):
+        with recorder.range("E"):
+            if len(angles.angles) > 1:
+                from ._cupy_compact_rotation import rotate_and_accumulate
+
+                panel = rotate_and_accumulate(self, morphology, cp, x, y, xy, angles, demand)
+            else:
+                panel = self._rotate_and_accumulate_projection_coefficients(morphology, cp, ndimage, x, y, xy, angles)
+            if omit_forward:
+                from ._cupy_forward import repair_projection
+
+                action = repair_projection(self, morphology, cp, x, y, xy, angles, panel, demand, reduced=reduced)
+                if action is not None and recorder.execution is not None:
+                    recorder.execution.forward_origin[action] += 1
+        return panel
+
+    def _iter_xyz_tile_projections(
+        self, morphology, basis, projector, energies, cp, ndimage, recorder, demand=None,
+        *, omit_forward=False, reduced=False,
+    ):
         from ._cupy_energy_basis import projection_channels
 
         for start in range(0, len(energies), projector.width):
@@ -1196,6 +1217,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
                 x, y, xy = projection_channels(panel, projector.angles)
                 yield self._finish_basis_projection(
                     morphology, "compact_r2c", cp, ndimage, x, y, xy, projector.angles, recorder, demand,
+                    omit_forward=omit_forward, reduced=reduced,
                 )
             del panels, panel, x, y, xy
         else:
@@ -1204,6 +1226,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         for index in range(start, len(energies)):
             yield self._run_energy_from_basis(
                 morphology, basis, "compact_r2c", index, energies[index], cp, ndimage, recorder, demand,
+                omit_forward=omit_forward, reduced=reduced,
             )
 
     def _num_angles(self, morphology) -> int:

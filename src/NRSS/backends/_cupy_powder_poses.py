@@ -6,7 +6,7 @@ import math
 import numpy as np
 
 from .._detector_geometry import HC_EV_NM
-from ._cupy_rays import _indices, _TILE_PIXELS
+from ._cupy_rays import _TILE_PIXELS
 
 
 _OUTPUT_POINTS = 512
@@ -82,10 +82,8 @@ class SampleNormalPowderPlan:
         for energy in dict.fromkeys(energies):
             for _, target in self._targets(energy, cp):
                 for tile, _ in self._tiles(cp, target):
-                    live = tile.reason == 0
-                    for coords, weight in tile.corners(self.fft_shape, cp, self.rays.interpolation):
-                        endpoint = _indices(coords, self.fft_shape)
-                        selected[cp.where(live & (weight != 0), endpoint, sentinel)] = True
+                    for indices, _, _ in self.rays._indexed_corners(cp, tile, np.int64(sentinel)):
+                        selected[indices] = True
         return cp.flatnonzero(selected[:-1])
 
     def project(self, runtime, morphology, cp, basis, index, energy, result_index, recorder):

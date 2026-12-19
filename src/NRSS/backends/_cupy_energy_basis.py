@@ -623,7 +623,7 @@ def projection_channels(panels, angles):
 
 def project_energy_fused(
     runtime, morphology, cp, basis, energy_index, energy, angles, recorder, pixel_region=None,
-    *, on_shell_plane=False,
+    *, on_shell_plane=False, omit_forward=False,
 ):
     """Mix and project a detector pixel directly from its cached Fourier samples."""
     packed = basis.column_spans is not None
@@ -653,7 +653,10 @@ def project_energy_fused(
             assert detector.z_count == 1 and pixel_region is None
             k_exact = 2 * math.pi / (HC_EV_NM / energy)
             r2 = detector.qy_exact[:, None]**2 + detector.qx_exact[None, :]**2
-            geometry = _DetectorProjectionGeometry(r2 <= k_exact*k_exact, None, None, None)
+            valid = r2 <= k_exact*k_exact
+            if omit_forward:
+                valid &= r2 != 0
+            geometry = _DetectorProjectionGeometry(valid, None, None, None)
         else:
             geometry = recorder.measure(
                 "zpad_projection_geometry",
