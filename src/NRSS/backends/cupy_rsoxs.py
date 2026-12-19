@@ -17,6 +17,7 @@ import numpy as np
 import xarray as xr
 
 from .._detector_geometry import snap_pixel_coordinates
+from .._beam import use_ray_geometry
 from .._morphology_hdf5 import json_record
 from . import _cupy_detector, _cupy_materials, _cupy_reduction
 from ._cupy_detector import _DETECTOR_GRID_CONVENTION
@@ -519,6 +520,18 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         else:
             self._validate_supported_config(morphology)
 
+        shape = self._shape_tuple(morphology)
+        _cupy_materials.validate_material_metadata(morphology, shape)
+        options = morphology.backend_options
+        phase_aligned = (
+            (use_ray_geometry(options) or options.get("powder", "none") != "none")
+            and options["fourier_order"] == "physical" and options.get("interpolation") == "linear_amplitude"
+        )
+        if min(shape[1:]) < 2 and not phase_aligned:
+            raise ValueError(
+                "This CuPy projection requires both lateral axes to have at least two samples for the "
+                "diffuse forward stencil. Broadcast an invariant grating along the unresolved lateral axis."
+            )
         cp, ndimage = require_cupy_modules()
         state = morphology._backend_runtime_state
         signature = (
@@ -531,7 +544,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
             self._discard_derived_geometry(morphology)
             state["geometry_signature"] = signature
 
-        self.prepare(morphology)
+        state.setdefault("prepared", True)
         try:
             return run_projection(
                 self, morphology, cp, ndimage, stdout=stdout, stderr=stderr, return_xarray=return_xarray,
@@ -1044,19 +1057,26 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
             raise NotImplementedError("cupy-rsoxs currently supports RotMask values 0 and 1 only.")
         if morphology.EwaldsInterpolation != 1:
             raise NotImplementedError("cupy-rsoxs currently supports trilinear Ewald interpolation only.")
-        if morphology.PhysSize is None:
-            raise ValueError("Morphology.PhysSize must be set before running cupy-rsoxs.")
-        if morphology.Energies is None or len(morphology.Energies) == 0:
-            raise ValueError("CuPy compact R2C requires at least one energy.")
+        if morphology.PhysSize is None or not math.isfinite(morphology.PhysSize) or morphology.PhysSize <= 0:
+            raise ValueError("Morphology.PhysSize must be finite and positive for cupy-rsoxs.")
+        if (morphology.Energies is None or len(morphology.Energies) == 0
+                or any(not math.isfinite(e) or e <= 0 for e in morphology.Energies)):
+            raise ValueError("CuPy compact R2C requires at least one energy and all energies must be finite and positive.")
         if morphology.NumZYX is None:
             raise ValueError("Morphology.NumZYX must be set before running cupy-rsoxs.")
-        self._virtual_padding_shape(morphology)
-
-        start_angle, increment_angle, end_angle = map(float, morphology.EAngleRotation)
+        try:
+            start_angle, increment_angle, end_angle = map(float, morphology.EAngleRotation)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("EAngleRotation requires three finite values [StartAngle, IncrementAngle, EndAngle].") from None
+        if not all(map(math.isfinite, (start_angle, increment_angle, end_angle))):
+            raise ValueError("EAngleRotation requires three finite values [StartAngle, IncrementAngle, EndAngle].")
         if increment_angle == 0.0 and start_angle != end_angle:
             raise ValueError(
                 "EAngleRotation with zero increment must use identical start/end angles."
             )
+        if increment_angle and (not math.isfinite(span := (end_angle - start_angle) / increment_angle) or span < 0):
+            raise ValueError("EAngleRotation increment must advance from the start angle toward the end angle.")
+        self._virtual_padding_shape(morphology)
 
     def _shape_tuple(self, morphology, shape_override=None):
         if shape_override is not None:
@@ -1081,11 +1101,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
                 optics = morphology.materials[material_id].opt_constants or {}
                 energies = morphology.Energies
                 for energy in energies if energies is not None else ():
-                    values = np.asarray(optics.get(energy))
-                    if values.shape != (4,) or values.dtype.kind not in "fiu" or not np.isfinite(values).all():
-                        raise ValueError(
-                            f"virtual_pad_material {material_id} needs four finite optical constants at {energy} eV."
-                        )
+                    _cupy_materials.validate_optical_row(optics, energy, f"virtual_pad_material {material_id}")
         if (target_z is None and target_xyz is None) or morphology.NumZYX is None:
             return None
         occupied = self._shape_tuple(morphology)

@@ -29,6 +29,30 @@ class _RuntimeMaterialView:
     fraction_basis: bool = False
 
 
+def validate_material_metadata(morphology, shape):
+    """Check borrowed and staged fields without touching their elements."""
+    for material_id, material in morphology.materials.items():
+        for name, field in morphology._material_array_fields(material).items():
+            if field is None:
+                raise ValueError(f"Material {material_id} {name} is not populated.")
+            info = inspect_array(field)
+            if not info["recognized"] or np.dtype(info["dtype"]).kind not in "fiub":
+                raise TypeError(f"Material {material_id} {name} must be a real NumPy or CuPy array.")
+            if info["shape"] != shape:
+                raise ValueError(f"Material {material_id} {name} shape {info['shape']} must match NumZYX {shape}.")
+        for energy in dict.fromkeys(morphology.Energies):
+            validate_optical_row(material.opt_constants, energy, f"Material {material_id}")
+
+
+def validate_optical_row(optics, energy, label):
+    try:
+        values = np.asarray(optics[energy])
+    except (KeyError, TypeError, ValueError):
+        values = np.empty(0)
+    if values.shape != (4,) or values.dtype.kind not in "fiu" or not np.isfinite(values).all():
+        raise ValueError(f"{label} needs four finite optical constants at {energy} eV.")
+
+
 def is_runtime_zero_field_array(runtime, value, cp) -> bool:
     if value is None:
         return False
