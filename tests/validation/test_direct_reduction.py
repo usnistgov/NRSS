@@ -257,3 +257,74 @@ def test_direct_zero_signal_leaves_anisotropy_undefined():
         assert result.A.isnull().all()
     finally:
         morph.release_runtime()
+
+
+@pytest.mark.parametrize("offset", (0., 37., 45., 90., 179.7))
+def test_anisotropy_uses_the_recorded_polarization(offset):
+    import xarray as xr
+
+    from NRSS.reduction import anisotropy
+
+    brightness = 1. + .5 * np.cos(np.deg2rad(2 * (CHI - offset)))
+    polar = xr.DataArray(brightness, dims="chi", coords={"chi": CHI},
+                         attrs={"sector_polarization_offset_deg": offset})
+    fixed = float(anisotropy(polar, frame="detector"))
+    np.testing.assert_allclose(fixed, 0.318326046740492 * np.cos(np.deg2rad(2 * offset)), atol=2e-10)
+    np.testing.assert_allclose(anisotropy(polar), 0.318326046740492, atol=7e-5)
+    fraction = 21.37
+    weights = [
+        sum(np.clip(np.minimum(CHI + .5, c + offset + fraction)
+                    - np.maximum(CHI - .5, c + offset - fraction), 0., None)
+            for c in range(phase - 720, phase + 721, 180))
+        for phase in (0, 90)
+    ]
+    p, s = [np.average(brightness, weights=w) for w in weights]
+    np.testing.assert_allclose(anisotropy(polar, half_width_deg=fraction), (p - s) / (p + s), atol=2e-15)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("options", (
+    {"k_in": (.12, .05, 1), "detector": {"pointing": "fixed"}},
+    {"k_in": (.12, .05, 1),
+     "detector": {"kind": "physical", "shape_yx": (29, 37), "distance_mm": 90., "pitch_mm": (3., 2.),
+                  "center_px": (15.7, 18.5), "tilt_deg": (8., -5.), "roll_deg": 11., "pixel_counts": True}},
+    {"detector": {"kind": "reciprocal"}, "chi_convention": "legacy_igor"},
+))
+def test_saved_ray_detector_preserves_effective_sectors(options, tmp_path):
+    import xarray as xr
+
+    from NRSS.reduction import anisotropy, integrate_detector
+
+    opts = {**options, "polarization_angle_deg": 37.}
+    detector = _morphology((3, 27, 35), (0., 1., 0.), (285.,), **opts)
+    try:
+        panel = detector.run(stdout=False, stderr=False)
+    finally:
+        detector.release_runtime()
+    path = tmp_path / "detector.nc"
+    panel.to_netcdf(path, engine="scipy")
+    with xr.open_dataarray(path, engine="scipy") as saved:
+        polar = integrate_detector(saved)
+        mask = np.zeros(panel.shape[1:], bool)
+        mask[:, :mask.shape[1] // 2] = True
+        masked = integrate_detector(saved, mask=mask)
+        assert int(masked.count()) < int(polar.count())
+        saved.attrs["sector_polarization_offset_deg"] = 80.
+        with pytest.raises(ValueError, match="conflicts"):
+            integrate_detector(saved)
+    for layout in ("integrated", "i_para_i_perp", "i_a"):
+        model = _morphology((3, 27, 35), (0., 1., 0.), (285.,), result_layout=layout, **opts)
+        try:
+            direct = model.run(stdout=False, stderr=False)
+        finally:
+            model.release_runtime()
+        np.testing.assert_array_equal(direct.q, polar.q)
+        if layout == "integrated":
+            np.testing.assert_allclose(direct, polar, rtol=2e-6, atol=2e-14)
+        elif layout == "i_a":
+            np.testing.assert_allclose(direct.A, anisotropy(polar), atol=4e-6, rtol=0.)
+        else:
+            p, s = direct.I_para, direct.I_perp
+            np.testing.assert_allclose((p - s) / (p + s), anisotropy(polar), atol=4e-6, rtol=0.)
+            expected = _materialized_reference(panel, direct.attrs, "intersection", None, 90.)[1][2]
+            np.testing.assert_allclose(np.stack([p, s], axis=1), expected, rtol=2e-6, atol=2e-14)

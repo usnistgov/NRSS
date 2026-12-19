@@ -623,7 +623,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
 
     _weighted_nanmean_over_chi = staticmethod(_cupy_reduction.weighted_nanmean_over_chi)
 
-    _sector_mean_weights = classmethod(_cupy_reduction.sector_mean_weights)
+    _sector_mean_weights = staticmethod(_cupy_reduction.sector_mean_weights)
 
     _circular_interval_weights = staticmethod(_cupy_reduction.circular_interval_weights)
 

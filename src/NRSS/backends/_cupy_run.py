@@ -107,9 +107,7 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
 
         ray_plan = FourierRayPlan.build(morphology, runtime, virtual_shape or tuple(morphology.NumZYX))
         detector = ray_plan.detector
-        aligned_ray = detector.kind == "reciprocal" and np.allclose(
-            detector.normal, detector.beam.k_in, rtol=0, atol=1e-10,
-        )
+        aligned_ray = detector.beam_aligned
         ray_plan.omit_forward = (
             aligned_ray
             and detector.beam.k_in == (0., 0., 1.)
@@ -118,11 +116,10 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
         )
         if ray_plan.omit_forward:
             padding_attrs = suppressed_origin_attrs(padding_attrs)
-        if reduced_result and aligned_ray:
-            e = detector.beam.electric_field
-            offset = math.degrees(math.atan2(np.dot(e, detector.v), np.dot(e, detector.u)))
-            padding_attrs = {**(padding_attrs or {}), "detector_grid_convention": "reciprocal_rays_v1",
-                             "sector_polarization_offset_deg": offset}
+        padding_attrs = {**(padding_attrs or {}),
+                         "sector_polarization_offset_deg": detector.sector_offset(calibrated=not aligned_ray)}
+        if aligned_ray:
+            padding_attrs["detector_grid_convention"] = "reciprocal_rays_v1"
     endpoints = powder_plan.endpoint_plan if powder_plan is not None else ray_plan
     omit_forward = (
         endpoints is None

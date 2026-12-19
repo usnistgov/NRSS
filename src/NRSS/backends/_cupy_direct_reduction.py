@@ -166,9 +166,7 @@ class PolarStencils:
         }
 
 
-def calibrated_reduction(
-    runtime, morphology, detector, energies, cp, layout, padding_attrs, shape_zyx, *, omit_forward=False,
-):
+def calibrated_grid(detector):
     """Choose native scattering-angle bins spanning the calibrated panel."""
     count = math.ceil(math.hypot(*detector.shape) / 2) + 1
     beam = np.asarray(detector.beam.k_in)
@@ -186,25 +184,30 @@ def calibrated_reduction(
             offset = math.acos(np.clip(beam @ middle, -1, 1))
             lower, upper = max(0., offset - half_cone), min(math.pi, offset + half_cone)
     angles = np.linspace(lower, upper, count, dtype=np.float64)
-    e = detector.beam.electric_field
-    offset = math.degrees(math.atan2(np.dot(e, detector.beam.v), np.dot(e, detector.beam.u)))
     attrs = {
-        **(padding_attrs or {}),
         "detector_grid_convention": "calibrated_rays_v1",
         "radial_grid_convention": "scattering_angle_sampled_v1",
         "chi_reference": "beam_u_toward_v",
         "scattering_angle_range_deg": tuple(np.rad2deg((lower, upper))),
         "scattering_angle_bin_count": count,
-        "sector_polarization_offset_deg": offset,
+        "sector_polarization_offset_deg": detector.sector_offset(calibrated=True),
         "angular_weighting": "equal_chi_samples",
         "intensity_measure": detector.metadata()["intensity_measure"],
     }
+    return angles, attrs
+
+
+def calibrated_reduction(
+    runtime, morphology, detector, energies, cp, layout, padding_attrs, shape_zyx, *, omit_forward=False,
+):
+    angles, attrs = calibrated_grid(detector)
     plan = plan_detector_reduction(
         runtime, *detector.axes(), energies, cp, layout, detector_corrected=True,
         shape_zyx=shape_zyx, phys_size_nm=float(morphology.PhysSize),
         q_grid_mode=runtime._result_q_grid_mode(morphology),
         total_chi_wedge_deg=runtime._total_chi_wedge_deg(morphology),
-        chi_convention=morphology.backend_options["chi_convention"], attrs=attrs, native_angles=angles,
+        chi_convention=morphology.backend_options["chi_convention"],
+        attrs={**(padding_attrs or {}), **attrs}, native_angles=angles,
         omit_forward=omit_forward,
     )
     return plan, angles
@@ -216,6 +219,11 @@ def ray_stencils(plan, detector, cp, angles=None, energy=None):
         coordinates = regular_coordinates(plan, cp)
         supported = cp.arange(coordinates[0].shape[1])[None, :] != 0 if plan.omit_forward else True
         return PolarStencils.build(detector.shape, coordinates, cp, supported=supported, origin=origin)
+    coordinates, supported = calibrated_coordinates(plan, detector, cp, angles, energy)
+    return PolarStencils.build(detector.shape, coordinates, cp, supported=supported, origin=origin)
+
+
+def calibrated_coordinates(plan, detector, cp, angles, energy):
     count = plan.q.size if plan.source_q_count is None else plan.source_q_count
     theta = cp.asarray(angles[:count])[None, :, None]
     chi = cp.arange(plan.chi.size, dtype=cp.float64) if plan.chi_samples_deg is None else cp.asarray(plan.chi)
@@ -242,7 +250,7 @@ def ray_stencils(plan, detector, cp, angles=None, energy=None):
         coords.append(cp.clip(pixel, 0, length - 1))
     if plan.omit_forward:
         supported &= theta[..., 0] != 0.
-    return PolarStencils.build(detector.shape, coords[::-1], cp, supported=supported, origin=origin)
+    return coords[::-1], supported
 
 
 def finalize(runtime, cp, polar, reduction, radial_window, energy_index):

@@ -96,18 +96,14 @@ class PowderOutput:
 
     @classmethod
     def build(cls, runtime, morphology, cp, shape, energies, layout, padding_attrs, output, *, sphere=False):
-        beam = output.detector.beam
         detector = output.detector
-        axis_aligned = detector.kind == "reciprocal" and np.allclose(
-            detector.normal, beam.k_in, atol=1e-10, rtol=0,
-        )
+        axis_aligned = detector.beam_aligned
         radial_window = plan = angles = None
         if output.omit_forward:
             padding_attrs = suppressed_origin_attrs(padding_attrs)
         if layout != "detector":
             if axis_aligned:
-                e = beam.electric_field
-                offset = math.degrees(math.atan2(np.dot(e, detector.v), np.dot(e, detector.u)))
+                offset = detector.sector_offset(calibrated=False)
                 plan = plan_detector_reduction(
                     runtime, *detector.axes(), energies, cp, layout, shape_zyx=shape,
                     phys_size_nm=output.voxel_nm, q_grid_mode=runtime._result_q_grid_mode(morphology),

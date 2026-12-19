@@ -172,7 +172,6 @@ def plan_detector_reduction(
                 )
 
     offset = attrs["sector_polarization_offset_deg"]
-    sector_angles = chi - offset if offset else chi
     device_all_chi_weights = None
     device_sector_weights = None
     channel_names: tuple[str, ...] = ()
@@ -188,7 +187,7 @@ def plan_detector_reduction(
         attrs["total_chi_wedge_deg"] = total_chi_wedge_deg
         result_shape = (len(energies), len(channel_names), q.size)
         device_sector_weights = cp.asarray(
-            runtime._sector_mean_weights(sector_angles, total_chi_wedge_deg),
+            sector_mean_weights(chi, total_chi_wedge_deg, offset_deg=offset),
             dtype=cp.float64,
         )
     elif result_layout == "i_a":
@@ -198,7 +197,7 @@ def plan_detector_reduction(
         result_shape = (len(energies), len(channel_names), q.size)
         device_all_chi_weights = cp.asarray(np.ones(chi.size, dtype=np.float64))
         device_sector_weights = cp.asarray(
-            runtime._sector_mean_weights(sector_angles, total_chi_wedge_deg),
+            sector_mean_weights(chi, total_chi_wedge_deg, offset_deg=offset),
             dtype=cp.float64,
         )
     else:
@@ -429,7 +428,10 @@ def weighted_nanmean_over_chi(values, *, weights, cp):
     return averaged
 
 
-def sector_mean_weights(cls, chi: np.ndarray, total_chi_wedge_deg: float) -> np.ndarray:
+def sector_mean_weights(chi: np.ndarray, total_chi_wedge_deg: float, *, offset_deg=0.) -> np.ndarray:
+    offset = math.remainder(float(offset_deg), 360.)
+    if offset:
+        chi = chi - offset
     half_width = float(total_chi_wedge_deg) / 2.0
     parallel_intervals = (
         (-half_width, half_width),
@@ -441,8 +443,8 @@ def sector_mean_weights(cls, chi: np.ndarray, total_chi_wedge_deg: float) -> np.
     )
     return np.stack(
         (
-            cls._circular_interval_weights(chi, parallel_intervals),
-            cls._circular_interval_weights(chi, perpendicular_intervals),
+            circular_interval_weights(chi, parallel_intervals),
+            circular_interval_weights(chi, perpendicular_intervals),
         ),
         axis=0,
     )

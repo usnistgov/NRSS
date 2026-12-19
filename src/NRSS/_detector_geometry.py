@@ -178,6 +178,17 @@ class DetectorGeometry:
         bottom = (np.arange(ny) - self.center_px[1]) * self.step_xy[1]
         return bottom, left
 
+    @property
+    def beam_aligned(self):
+        return self.kind == "reciprocal" and np.allclose(
+            self.normal, self.beam.k_in, rtol=0., atol=1e-10,
+        )
+
+    def sector_offset(self, *, calibrated):
+        u, v = (self.beam.u, self.beam.v) if calibrated else (self.u, self.v)
+        e = self.beam.electric_field
+        return math.degrees(math.atan2(np.dot(e, v), np.dot(e, u)))
+
     def forward_pixel(self):
         """Return the pixel hit by the incident direction, when one exists."""
         x, y = self.center_px
