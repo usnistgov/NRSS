@@ -8,6 +8,7 @@ import math
 import numpy as np
 
 from .._beam import use_ray_geometry
+from .._detector_geometry import HC_EV_NM
 from ._cupy_forward import suppressed_origin_attrs
 
 
@@ -193,6 +194,18 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
 
                 radial_window = RadialQWindow.plan(reduction_plan, q_max, cp)
                 reduction_plan = replace(reduction_plan, source_q_count=radial_window.source_q_count)
+                if aligned_ray:
+                    # An outer donor can lie one full pixel step past the last
+                    # native ring needed for remapping. Bound the norm after
+                    # accounting for both axes and the least incident k.
+                    step_x, step_y = detector.step_xy
+                    count = radial_window.source_q_count
+                    radius = max(0, count - 1) * reduction_plan.radial_step_pixels[1] * step_x
+                    radius += math.hypot(step_x, step_y)
+                    k_min = 2 * math.pi / (HC_EV_NM / min(energies))
+                    if radius < k_min:
+                        qz = -radius**2 / (k_min + math.sqrt(k_min*k_min - radius*radius))
+                        ray_plan.q_max = math.hypot(radius, qz) * (1 + 1e-9)
 
     virtual_options = {"shape_override": virtual_shape, "recorder": recorder} if virtual_shape else {}
     if projection_demand is not None and projection_demand.source.shape != projection_demand.logical_shape:
