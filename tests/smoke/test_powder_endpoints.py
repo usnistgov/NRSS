@@ -85,3 +85,16 @@ def test_powder_flat_indices_preserve_omitted_and_unresolved_donors(nz):
             linear = np.ravel_multi_index(coords.T, shape)
             np.testing.assert_array_equal(cp.asnumpy(indices), np.where(expected != 0, linear, int(missing)))
             np.testing.assert_array_equal(cp.asnumpy(weight), expected)
+
+
+def test_bounded_fourier_endpoints_match_dense_signed_union():
+    from NRSS.backends._cupy_endpoints import collect_endpoints
+
+    sentinel = 4096
+    blocks = [np.array(ids, dtype=np.int64) for ids in (
+        (12, 12, sentinel, 3000), (sentinel,), (0, 17, 12), (4095, 17),
+    )]
+    bounded = collect_endpoints(np, sentinel, iter(blocks), maximum_visits=10)
+    dense = collect_endpoints(np, sentinel, iter(blocks), maximum_visits=sentinel)
+    np.testing.assert_array_equal(bounded, [0, 12, 17, 3000, 4095])
+    np.testing.assert_array_equal(bounded, dense)

@@ -363,3 +363,20 @@ def test_powder_image_q_cutoff_selects_from_uncapped_image(powder, shape):
     assert np.any(np.isfinite(expected))
     np.testing.assert_array_equal(np.isfinite(capped), np.isfinite(expected))
     np.testing.assert_allclose(capped, expected, rtol=3e-6, atol=0.)
+
+
+@pytest.mark.parametrize(("shape", "order", "fourier", "interpolation", "eligible"), [
+    ((5, 7, 9), 16, "physical", "linear_intensity", True),
+    ((5, 7, 9), 16, "physical", "linear_amplitude", True),
+    ((5, 7, 9), 16, "physical", "nearest", False),
+    ((5, 7, 8), 16, "physical", "linear_intensity", False),
+    ((5, 7, 9), 15, "physical", "linear_intensity", False),
+    ((5, 7, 9), 16, "legacy_igor", "linear_intensity", False),
+])
+def test_shell_gram_pairs_only_safe_signed_donors(shape, order, fourier, interpolation, eligible):
+    from types import SimpleNamespace
+    from NRSS.backends._cupy_powder_shell import ShellPowderPlan
+
+    rays = SimpleNamespace(fft_shape=shape, fourier_order=fourier, interpolation=interpolation)
+    shell = ShellPowderPlan(rays, None, None, None, (), 0., order, "reuse")
+    assert shell.gram_antipodes is eligible
