@@ -8,6 +8,8 @@ import warnings
 
 import numpy as np
 
+from ._cupy_endpoints import collect_endpoints
+
 from .._beam import BeamFrame, DEFAULT_DIRECTION
 from .._detector_geometry import DetectorGeometry, HC_EV_NM
 from ._cupy_energy_basis import _TENSOR_AXES, mix_endpoint_tensor
@@ -271,17 +273,22 @@ class FourierRayPlan:
             squared = qy[:, None]**2 + qx[None, :]**2
             return xp.flatnonzero((squared <= k*k) & (squared != 0) if self.omit_forward else squared <= k*k)
         sentinel = math.prod(self.fft_shape)
-        selected = xp.zeros(sentinel + 1, dtype=xp.bool_)
-        for energy in dict.fromkeys(energies):
-            counts = xp.zeros(len(self.support_columns), dtype=xp.int64) if support_counts is not None else None
-            for tile in self.tiles(energy, xp):
-                if counts is not None:
-                    counts += self._counts(tile, xp)
-                for indices, _, _ in self._indexed_corners(xp, tile, np.int64(sentinel)):
-                    selected[indices] = True
-            if support_counts is not None:
-                support_counts[energy] = counts
-        return xp.flatnonzero(selected[:-1])
+        energies = tuple(dict.fromkeys(energies))
+
+        def blocks():
+            for energy in energies:
+                counts = xp.zeros(len(self.support_columns), dtype=xp.int64) if support_counts is not None else None
+                for tile in self.tiles(energy, xp):
+                    if counts is not None:
+                        counts += self._counts(tile, xp)
+                    for indices, _, _ in self._indexed_corners(xp, tile, np.int64(sentinel)):
+                        yield indices
+                if support_counts is not None:
+                    support_counts[energy] = counts
+
+        corners = 1 if self.interpolation == "nearest" else 8
+        visits = corners * len(energies) * math.prod(self.detector.shape)
+        return collect_endpoints(xp, sentinel, blocks(), maximum_visits=visits)
 
     def _center_phase(self, coords, xp):
         # Rephase to the voxel-center origin before interpolating amplitudes.

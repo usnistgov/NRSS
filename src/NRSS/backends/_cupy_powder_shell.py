@@ -6,6 +6,8 @@ import weakref
 
 import numpy as np
 
+from ._cupy_endpoints import collect_endpoints
+
 from .._detector_geometry import HC_EV_NM
 from ._cupy_powder_gram import analytic_powers, contract_grams, gram_entry_bound, optical_factors, optical_grams
 from ._cupy_reduction import sample_radial_profile
@@ -167,11 +169,15 @@ class ShellPowderPlan:
 
     def endpoints(self, energies, cp, *, support_counts=None):
         sentinel = math.prod(self.fft_shape)
-        selected = cp.zeros(sentinel + 1, dtype=cp.bool_)
-        for _, tile, *_ in self._blocks(cp):
-            for indices, _, _ in self.rays._indexed_corners(cp, tile, np.int64(sentinel)):
-                selected[indices] = True
-        return cp.flatnonzero(selected[:-1])
+
+        def blocks():
+            for _, tile, *_ in self._blocks(cp):
+                for indices, _, _ in self.rays._indexed_corners(cp, tile, np.int64(sentinel)):
+                    yield indices
+
+        corners = 1 if self.rays.interpolation == "nearest" else 8
+        visits = corners * self.radii.size * self.frame[0].shape[0]
+        return collect_endpoints(cp, sentinel, blocks(), maximum_visits=visits)
 
     def _direct_shells(self, cp, basis, index, k, powers, *, precise=False):
         result = cp.zeros((2, self.radii.size), dtype=cp.float64)

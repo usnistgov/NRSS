@@ -5,6 +5,8 @@ import math
 
 import numpy as np
 
+from ._cupy_endpoints import collect_endpoints
+
 from .._detector_geometry import HC_EV_NM
 from ._cupy_rays import _TILE_PIXELS
 
@@ -78,13 +80,21 @@ class SampleNormalPowderPlan:
 
     def endpoints(self, energies, cp, *, support_counts=None):
         sentinel = math.prod(self.fft_shape)
-        selected = cp.zeros(sentinel + 1, dtype=cp.bool_)
-        for energy in dict.fromkeys(energies):
-            for _, target in self._targets(energy, cp):
-                for tile, _ in self._tiles(cp, target):
-                    for indices, _, _ in self.rays._indexed_corners(cp, tile, np.int64(sentinel)):
-                        selected[indices] = True
-        return cp.flatnonzero(selected[:-1])
+
+        def blocks():
+            for energy in dict.fromkeys(energies):
+                for _, target in self._targets(energy, cp):
+                    for tile, _ in self._tiles(cp, target):
+                        for indices, _, _ in self.rays._indexed_corners(cp, tile, np.int64(sentinel)):
+                            yield indices
+
+        corners = 1 if self.rays.interpolation == "nearest" else 8
+        plan = self.output.reduction_plan
+        positions = math.prod(self.output.detector.shape) if plan is None else plan.chi.size * (
+            plan.q.size if plan.source_q_count is None else plan.source_q_count
+        )
+        visits = corners * len(set(energies)) * len(self.rotations) * positions
+        return collect_endpoints(cp, sentinel, blocks(), maximum_visits=visits)
 
     def project(self, runtime, morphology, cp, basis, index, energy, result_index, recorder):
         if recorder.execution is not None:
