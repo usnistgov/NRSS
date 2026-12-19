@@ -11,11 +11,12 @@ from NRSS.morphology import Material, Morphology
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("sphere_order", (48, 49))
+@pytest.mark.parametrize(("sphere_order", "shape"), [
+    (48, (13, 17, 19)), (49, (13, 17, 19)), (48, (14, 18, 20)),
+])
 @pytest.mark.parametrize("interpolation", ("linear_intensity", "linear_amplitude"))
-def test_shell_retry_returns_complete_first_result(interpolation, sphere_order, monkeypatch):
+def test_shell_retry_returns_complete_first_result(interpolation, sphere_order, shape, monkeypatch):
     cp = pytest.importorskip("cupy")
-    shape = (13, 17, 19)
     z, y, x = np.indices(shape, dtype=np.float32)
     phase = np.where((x - 7 - z / 8)**2 + (y - 8)**2 + (z - 5)**2 < 25,
                      .75, 0.).astype(np.float32)

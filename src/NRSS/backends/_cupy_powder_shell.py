@@ -145,10 +145,11 @@ class ShellPowderPlan:
 
     @property
     def gram_antipodes(self):
-        # Odd FFT axes have both signed partners. Even quadrature order
-        # allows whole negative-mu rows to represent the paired directions.
-        # Nearest interpolation can choose different donors at signed ties.
-        return (self.order % 2 == 0 and all(n % 2 for n in self.fft_shape)
+        # _supported_radius bounds every resolved even axis N=2m to
+        # |q_i| <= (m-1) * dq_i. Linear donors with nonzero weight therefore
+        # exclude -m (the unpaired Nyquist bin), even on the outer shell.
+        # Even order pairs whole mu rows. Nearest ties need the full sphere.
+        return (self.order % 2 == 0
                 and self.rays.fourier_order == "physical"
                 and self.rays.interpolation in ("linear_intensity", "linear_amplitude"))
 

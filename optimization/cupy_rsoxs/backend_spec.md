@@ -41,9 +41,12 @@ endpoints. Sparse demand uses bounded batches of endpoint IDs. The dense
 Boolean map remains available for smaller shapes and dense demand.
 
 Full-sphere Gram assembly can pair opposite directions before complex
-optical mixing on odd physical grids using even quadrature order and
-linear interpolation. The full endpoint set and precise full-direction
-weak-channel recovery remain available.
+optical mixing on odd, even and mixed-size physical Fourier grids with
+even sphere order and linear intensity or centered linear amplitude interpolation.
+The symmetric shell limit excludes each unpaired even-axis Nyquist bin.
+Odd sphere orders, nearest interpolation and legacy Fourier order still use
+the full sphere. The full endpoint set and precise full-direction weak-channel
+recovery remain available. This optimization leaves the quadrature unchanged.
 
 Physical compact projection applies the same outgoing-ray transverse
 operator at both signed Fourier donors. The independent compact option

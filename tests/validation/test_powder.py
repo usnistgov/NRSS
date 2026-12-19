@@ -307,13 +307,14 @@ def test_3d_powder_reuse_at_public_result_boundary(interpolation):
 
 @pytest.mark.physics_validation
 @pytest.mark.gpu
-def test_3d_automatic_reuse_handles_complementary_materials_near_match(monkeypatch):
+@pytest.mark.parametrize("shape", [(13, 17, 19), (14, 18, 20)])
+def test_3d_automatic_reuse_handles_complementary_materials_near_match(monkeypatch, shape):
     import json
 
     from NRSS.backends._cupy_powder_shell import SHELL_METHOD_KEY, ShellPowderPlan
 
     rng = np.random.default_rng(97230)
-    phi = (rng.integers(1, 127, size=(13, 17, 19))/128).astype(np.float32)
+    phi = (rng.integers(1, 127, size=shape)/128).astype(np.float32)
     energies = [280., 285., 292.]
     left = {e: [.002, .003]*2 for e in energies}
     right = {e: [.002 + gap/2, .003]*2 for e, gap in zip(energies, (1e-3, 1e-8, 0.))}
@@ -369,7 +370,12 @@ def test_powder_image_q_cutoff_selects_from_uncapped_image(powder, shape):
     ((5, 7, 9), 16, "physical", "linear_intensity", True),
     ((5, 7, 9), 16, "physical", "linear_amplitude", True),
     ((5, 7, 9), 16, "physical", "nearest", False),
-    ((5, 7, 8), 16, "physical", "linear_intensity", False),
+    ((5, 7, 8), 16, "physical", "linear_intensity", True),
+    ((6, 8, 10), 16, "physical", "linear_intensity", True),
+    ((6, 8, 10), 48, "physical", "linear_amplitude", True),
+    ((6, 8, 10), 16, "physical", "nearest", False),
+    ((6, 8, 10), 15, "physical", "linear_amplitude", False),
+    ((6, 8, 10), 16, "legacy_igor", "linear_intensity", False),
     ((5, 7, 9), 15, "physical", "linear_intensity", False),
     ((5, 7, 9), 16, "legacy_igor", "linear_intensity", False),
 ])
@@ -380,3 +386,113 @@ def test_shell_gram_pairs_only_safe_signed_donors(shape, order, fourier, interpo
     rays = SimpleNamespace(fft_shape=shape, fourier_order=fourier, interpolation=interpolation)
     shell = ShellPowderPlan(rays, None, None, None, (), 0., order, "reuse")
     assert shell.gram_antipodes is eligible
+
+
+@pytest.mark.cpu
+@pytest.mark.parametrize("shape", [(16, 18, 20), (15, 18, 21)])
+@pytest.mark.parametrize("interpolation", ["linear_intensity", "linear_amplitude"])
+def test_even_shell_has_paired_nonzero_donors(shape, interpolation):
+    from NRSS.backends._cupy_powder_shell import _supported_radius, sphere_frame
+    from NRSS.backends._cupy_rays import FourierRayPlan
+
+    # Include Cartesian extrema since no Gauss node is exactly on the pole.
+    pitch = 1.5
+    cutoff = _supported_radius(shape, pitch)
+    np.testing.assert_allclose(cutoff, np.pi / pitch * (1 - 2 / min(n for n in shape if n % 2 == 0)))
+    directions = np.vstack((np.eye(3), sphere_frame(8)[0]))
+    ray = FourierRayPlan(None, shape, pitch, interpolation, "physical", None, tuple(range(6)),
+                         "single", (0., 1., 0.), omit_forward=interpolation == "linear_intensity")
+    center = np.array(shape) // 2
+
+    def donors(sign):
+        points = sign * cutoff * directions
+        tile = ray.tile_for_rays(points, points, np.ones(len(points), bool), None, np)
+        assert not tile.reason.any()
+        entries = {}
+        for coords, weight in tile.corners(shape, np, interpolation):
+            for j in np.flatnonzero(weight):
+                k = sign * (coords[j] - center)
+                assert np.all(np.abs(k) <= (np.array(shape) - 1) // 2)
+                entries[(j, *k)] = weight[j]
+        return entries
+
+    forward, backward = donors(1), donors(-1)
+    assert forward and forward.keys() == backward.keys()
+    np.testing.assert_allclose(list(forward.values()), [backward[key] for key in forward],
+                               rtol=2e-6, atol=2e-12)
+
+
+@pytest.mark.cpu
+def test_even_g48_preserves_budgeted_gram_blocks():
+    from types import SimpleNamespace as NS
+    from NRSS.backends._cupy_powder_shell import ShellPowderPlan
+
+    # The full 4608 nodes select the planner. Only 2304 enter its scratch budget.
+    xp = NS(cuda=NS(runtime=NS(memGetInfo=lambda: (4 * 2**30, 8 * 2**30))))
+    rays = NS(fft_shape=(64, 64, 64), fourier_order="physical", interpolation="linear_intensity")
+    shell = ShellPowderPlan(rays, None, np.arange(20), None, (range(4608),), 19., 48, "reuse")
+    shells, directions = shell._gram_block_shape(xp, 4)
+    assert shells > 4 and directions == 2304
+
+
+@pytest.mark.gpu
+@pytest.mark.physics_validation
+@pytest.mark.parametrize("interpolation", ["linear_intensity", "linear_amplitude"])
+def test_even_gram_matches_full_sphere(interpolation, monkeypatch):
+    import json
+    from NRSS.backends._cupy_powder_shell import ShellPowderPlan
+
+    shape = (14, 18, 20)
+    z, y, x = np.indices(shape, dtype=np.float32)
+    a = np.random.default_rng(5601).uniform(.1, .9, shape).astype(np.float32)
+    energies = [280., 284.7, 285.2]
+    calls = []
+    blocks = ShellPowderPlan._blocks
+
+    def trace(plan, xp, block_shape=None, *, half=False):
+        if block_shape is not None:
+            calls.append(half)
+        else:
+            assert not half
+        yield from blocks(plan, xp, block_shape, half=half)
+
+    monkeypatch.setattr(ShellPowderPlan, "_blocks", trace)
+
+    def run(paired):
+        calls.clear()
+        mats = {
+            1: Material(1, a, .3 + .45 * a, .25 + .03 * z, .1 + .02 * y + .1 * x,
+                        energies=energies, opt_constants={e: [.005, .009 + (e - 285)*.0002, .002, .003]
+                                                         for e in energies}),
+            2: Material(2, 1-a, SFieldMode.ISOTROPIC, energies=energies,
+                        opt_constants={e: [.0025, .004]*2 for e in energies}),
+        }
+        model = Morphology(2, mats, PhysSize=2., config={"Energies": energies},
+                           backend_options=dict(powder="3d", powder_sphere_order=8,
+                                                interpolation=interpolation, result_layout="i_para_i_perp"))
+        try:
+            result = model.run(stdout=False, stderr=False)
+            assert calls and all(value == paired for value in calls)
+            assert json.loads(result.attrs["ray_geometry"])["powder_3d_method_counts"] == {"reused_grams": 3}
+            return result
+        finally:
+            model.release_runtime()
+
+    candidate = run(True)
+    monkeypatch.setattr(ShellPowderPlan, "gram_antipodes", property(lambda self: False))
+    full = run(False)
+    for name in ("energy", "q"):
+        np.testing.assert_array_equal(candidate[name], full[name])
+    for name in ("I_para", "I_perp"):
+        got, expected = candidate[name].values, full[name].values
+        assert np.isfinite(expected).any(axis=-1).all() and not np.isinf(got).any()
+        np.testing.assert_array_equal(np.isfinite(got), np.isfinite(expected))
+        peak = np.nanmax(np.abs(expected), axis=-1)
+        assert np.all(peak > 0)
+        assert np.all(np.nanmax(np.abs(got - expected), axis=-1) <= 2e-5 * peak)
+    p, s = full.I_para.values, full.I_perp.values
+    u, v = candidate.I_para.values, candidate.I_perp.values
+    bright = p + s > 1e-6 * np.nanmax(p + s, axis=-1, keepdims=True)
+    assert bright.any(axis=-1).all() and ((u + v)[bright] > 0).all()
+    np.testing.assert_allclose((u - v)[bright] / (u + v)[bright], (p - s)[bright] / (p + s)[bright],
+                               atol=4e-6, rtol=0)
