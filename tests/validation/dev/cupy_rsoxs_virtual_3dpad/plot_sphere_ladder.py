@@ -22,7 +22,8 @@ def read_run(directory):
         cpu = (folder/"cpu.json").exists()
         if cpu:
             m = json.loads((folder/"cpu.json").read_text())
-            row = {"source":"CPU reference", "fill":m["fill"], "cpu_calculation_s":m["calculation_s"],
+            row = {"fourier_order":"legacy_igor", "optical_reference":"tabulated",
+                   "source":"CPU reference", "fill":m["fill"], "cpu_calculation_s":m["calculation_s"],
                    "host_peak_MiB":m["peak_process_MiB_through_calculation"],
                    "host_peak_including_scoring_MiB":m["peak_process_MiB_including_scoring"]}
         else:
@@ -33,6 +34,9 @@ def read_run(directory):
             t = json.loads((folder/"timing.json").read_text())
             mem = json.loads((folder/"memory.json").read_text())
             row = {"source":"NRSS GPU", "arm":accuracy["arm"], "fill":accuracy["fill_id"],
+                   "fourier_order":accuracy.get("fourier_order", "historical"),
+                   "optical_reference":m.get("optical_reference", "historical"),
+                   "anchor_count":m.get("anchor_count", len(m.get("anchors", []))),
                    "fp32_optical_power_scale":m["fp32_optical_power_scale"],
                    "nominal_voxel_anchor_max_abs_over_I0":m["nominal_voxel_anchor_max_abs_over_I0"],
                    "gpu_first_s":t["first_s"],
@@ -46,7 +50,7 @@ def read_run(directory):
             row.update({f"full_voxel_{key}":val for key,val in m.get("full_voxel",{}).items()})
         row.update(M=size, panel_pixels=size**2, valid_pixels=m["valid_pixels"], dq_nm_inv=m["dq_nm_inv"],
                    detector_fp32_MiB=4*size**2/2**20, literal_field_GiB=4*size**3/2**30,
-                   dc_over_unrepaired_I0=m["dc_simulated"]/m["unrepaired_I0"],
+                   dc_over_unrepaired_I0=None if m["dc_simulated"] is None else m["dc_simulated"]/m["unrepaired_I0"],
                    Rg_fit_nm=m["Rg_fit_nm"], guinier_fit_points=m["guinier_nonzero_points"],
                    voxel_anchor_max_abs_over_I0=m["anchor_max_abs_over_I0"])
         row["valid_pixels_per_s"] = row["valid_pixels"]/row.get("cpu_calculation_s", row.get("gpu_warm_median_s"))
@@ -65,8 +69,9 @@ def read_run(directory):
         select = (qy > 0) & (qy < K) & np.isfinite(stored)
         lines[size] = (q_magnitude(0., qy[select]), stored[select]/forward_scale(row["fill"]))
         rows.append(row)
-    if not rows or len({(r["source"], r["fill"], r.get("arm")) for r in rows}) != 1:
-        raise ValueError("Expected one CPU or GPU campaign with a consistent fill")
+    if not rows or len({(r["source"], r["fill"], r.get("arm"), r["fourier_order"],
+                         r["optical_reference"]) for r in rows}) != 1:
+        raise ValueError("Expected a consistent source, arm, fill, Fourier order and optical reference")
     return rows, lines
 
 
@@ -85,6 +90,7 @@ def plot(rows, lines, out):
     medium = "vacuum" if rows[0]["fill"] is None else f"material {rows[0]['fill']}"
     fig.suptitle("Virtual XYZ padding of a 70 nm sphere", fontsize=21, x=.085, ha="left", color="#102b36", y=.97)
     source = mode + (" · "+rows[0]["arm"] if "arm" in rows[0] else "")
+    source += " · " + rows[0]["fourier_order"]
     fig.text(.085,.923, f"{source}  |  {medium} exterior  |  128³ source crop  |  1 nm voxels  |  285 eV",
              color="#49636b", fontsize=11)
     sample_sizes = sorted({sizes[0], sizes[len(sizes)//2], sizes[-1]})
@@ -119,6 +125,8 @@ def plot(rows, lines, out):
     guinier.axhline(np.sqrt(.6)*RADIUS,color=green,ls="--",label="Continuum radius of gyration")
     guinier.set(ylabel=r"Fitted $R_g$ (nm)",ylim=(27.03,27.67))
     guinier.legend(fontsize=8)
+    if not np.isfinite(column("Rg_fit_nm")).any():
+        guinier.text(.5, .52, "Insufficient low-q samples", transform=guinier.transAxes, ha="center")
     runtime.set_title("E   Calculation time",loc="left",fontweight="bold")
     memory.set_title("F   Peak memory and detector size",loc="left",fontweight="bold")
     if mode == "CPU reference":
@@ -136,6 +144,8 @@ def plot(rows, lines, out):
     memory.set(yscale="log",ylabel="MiB")
     memory.legend(fontsize=8)
     for ax in (errors, guinier, runtime, memory):
+        # Short campaigns can lack enough low-q bins for any Guinier fit.
+        ax.set_xlim(sizes[0]/1.2, sizes[-1]*1.2)
         ax.set_xscale("log",base=2)
         ax.set_xticks(sizes)
         ax.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))

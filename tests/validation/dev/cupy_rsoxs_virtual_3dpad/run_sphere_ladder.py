@@ -15,10 +15,9 @@ import time
 
 import numpy as np
 
-from sphere_reference import (CROP, D, ENERGY, K, MEDIUM, PARTICLE, RADIUS, SIZES, VACUUM,
-                              assess_full_reference, axis, branch_intensity_scale, compare_panel,
-                              compare_voxel_panels, continuum, discrete_anchors,
-                              fingerprint, forward_scale, sphere_fraction)
+from sphere_reference import (CROP, D, ENERGY, MEDIUM, PARTICLE, SIZES, VACUUM,
+                              axis, continuum, discrete_anchors, fingerprint, forward_scale,
+                              score_sphere, sphere_fraction)
 
 ROOT = Path(__file__).resolve().parents[4]
 THIS = Path(__file__).resolve()
@@ -60,7 +59,7 @@ def occupied_fraction(fraction, size, arm):
     return occupied
 
 
-def make_morph(fraction, size, fill_id, arm, z_method):
+def make_morph(fraction, size, fill_id, arm, z_method, fourier_order="physical"):
     from NRSS import SFieldMode
     from NRSS.morphology import Material, Morphology
 
@@ -71,7 +70,7 @@ def make_morph(fraction, size, fill_id, arm, z_method):
         material_list[number] = Material(number, Vfrac=volume, S=SFieldMode.ISOTROPIC,
                                          energies=[ENERGY], opt_constants={ENERGY:list(optics)})
     options = {"execution_path":"tensor_coeff", "energy_basis_mode":"compact_r2c",
-               "energy_progress_bar":False}
+               "energy_progress_bar":False, "fourier_order":fourier_order}
     # Native control deliberately runs on the parent as well.
     if size > CROP and arm == "xyz":
         options["virtual_3d_pad_to"] = (size,size,size)
@@ -94,7 +93,8 @@ def worker(size, fill_id, action, repeats, folder, args):
     if checkout not in Path(NRSS.__file__).resolve().parents:
         raise RuntimeError(f"Worker imported a different checkout: {NRSS.__file__}")
     fraction = sphere_fraction()
-    morph = make_morph(fraction,size,fill_id,args.arm,args.z_method)
+    order = getattr(args, "fourier_order", "physical")
+    morph = make_morph(fraction,size,fill_id,args.arm,args.z_method,order)
     profile = getattr(args, "performance_profile", "legacy")
     if (checkout / "src/NRSS/backends/_cupy_xyz_policy.py").is_file():
         from NRSS.backends._cupy_xyz_policy import XYZ_PERFORMANCE_PROFILE_KEY
@@ -121,7 +121,7 @@ def worker(size, fill_id, action, repeats, folder, args):
                   ["git","rev-parse","HEAD"],cwd=checkout,text=True).strip(),
               "dirty":bool(subprocess.check_output(["git","status","--porcelain"],cwd=checkout)),
               "endpoint_plan":args.endpoint_plan,
-              "performance_profile":profile,
+              "performance_profile":profile, "fourier_order":order,
               "gpu_name":start_info["name"].decode(), "visible_device":os.environ.get("CUDA_VISIBLE_DEVICES"),
               "gpu_memory_bytes":int(start_info["totalGlobalMem"]), "cuda_driver":cp.cuda.runtime.driverGetVersion(),
               "cupy":cp.__version__, "nrss":str(NRSS.__file__),
@@ -163,29 +163,17 @@ def worker(size, fill_id, action, repeats, folder, args):
                 if not expected:
                     raise AssertionError(f"Unexpected executed routes {routes}")
                 panel = data.values[0]
-                metrics = compare_panel(panel,size,fill_id)
-                pixels, discrete = discrete_anchors(fraction,size,fill_id)
-                observed = panel[tuple(pixels.T)]
-                optical_scale = branch_intensity_scale(fill_id)
-                nominal_error = float(np.max(abs(discrete-observed))/forward_scale(fill_id))
-                discrete *= optical_scale
-                error = float(np.max(abs(discrete-observed))/forward_scale(fill_id))
-                metrics.update(anchor_max_abs_over_I0=error, routes=routes, fp32_optical_power_scale=optical_scale,
-                               nominal_voxel_anchor_max_abs_over_I0=nominal_error,
-                               anchors=[{"iy":int(p[0]),"ix":int(p[1]),"sim":float(s),"voxel":float(v)}
-                                        for p,s,v in zip(pixels,observed,discrete)])
-                failures = []
-                if error > 2e-5:
-                    failures.append(f"voxel anchor error {error:.4g}")
+                if data.attrs["fourier_order"] != order:
+                    raise AssertionError("Unexpected Fourier order")
+                if (data.attrs.get("forward_origin") == "suppressed") != (order == "physical"):
+                    raise AssertionError("Unexpected forward-origin metadata")
+                voxel = None
                 if args.verify_full_voxel:
                     from residue_pilot import full_detector
 
-                    voxel = full_detector(fraction, size, fill_id)
-                    voxel *= optical_scale
-                    differences = compare_voxel_panels(panel, voxel, size, fill_id)
-                    voxel_metrics = compare_panel(voxel, size, fill_id)
-                    metrics.update(full_voxel=differences, cpu_reference=voxel_metrics)
-                    failures.extend(assess_full_reference(metrics, voxel_metrics, differences, size))
+                    voxel = full_detector(fraction, size, fill_id, fourier_order=order)
+                metrics, failures = score_sphere(panel, fraction, size, fill_id, order, voxel=voxel)
+                metrics["routes"] = routes
                 result.update(metrics=metrics, failures=failures, backend_diagnostics=morph.backend_timings)
                 np.save(folder/"positive_qy.npy", panel[size//2:,size//2])
                 if args.save_panel:
@@ -220,12 +208,12 @@ def run_campaign(args):
     for size in args.sizes:
         rundir = folder/f"M{size}"
         rundir.mkdir()
-        row = {"M":size, "status":"pending", "fill":args.fill, "arm":args.arm}
+        row = {"M":size, "status":"pending", "fill":args.fill, "arm":args.arm, "fourier_order":args.fourier_order}
         rows.append(row)
         try:
             for action in ("timing","memory","accuracy"):
                 cmd = [sys.executable,str(THIS),"--worker",action,"--sizes",str(size),"--fill",args.fill,
-                       "--repeats",str(args.repeats),"--out",str(rundir),"--arm",args.arm,
+                       "--fourier-order",args.fourier_order,"--repeats",str(args.repeats),"--out",str(rundir),"--arm",args.arm,
                        "--nrss-root",str(args.nrss_root.resolve()),"--z-method",args.z_method,
                        "--endpoint-plan",args.endpoint_plan,"--performance-profile",args.performance_profile]
                 if action == "accuracy" and args.verify_full_voxel:
@@ -275,6 +263,8 @@ def main():
     group.add_argument("--worker",choices=("timing","memory","accuracy"),help=argparse.SUPPRESS)
     parser.add_argument("--fill",choices=("vacuum","2"),default="vacuum")
     parser.add_argument("--sizes",nargs="+",type=int,choices=SIZES)
+    parser.add_argument("--fourier-order", choices=("physical","legacy_igor"), default="physical",
+                        help="Physical order suppresses the center. Legacy Igor retains the repaired center.")
     parser.add_argument("--arm",choices=("xyz","literal","film"),default="xyz",
                         help="Compact XYZ, explicitly occupied cube, or laterally explicit virtual-Z control")
     parser.add_argument("--nrss-root",type=Path,default=ROOT,help="Source checkout for the NRSS worker")

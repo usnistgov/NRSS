@@ -51,19 +51,6 @@ def contrast(fill_id):
     return material_response(PARTICLE) - material_response(MEDIUM if fill_id == 2 else VACUUM)
 
 
-def branch_intensity_scale(fill_id):
-    """Predicted FP32 optical-coefficient effect relative to tabulated continuum contrast."""
-    def stored_s0(optics):
-        dp, bp, dt, bt = optics
-        parallel = np.complex64(complex(1-dp, bp))
-        transverse = np.complex64(complex(1-dt, bt))
-        numerator = np.complex64((parallel + 2.0*transverse)**2)
-        return complex(np.complex64(numerator/np.float32(9.) - np.complex64(1.)))
-    matrix = MEDIUM if fill_id == 2 else VACUUM
-    stored = stored_s0(PARTICLE) - stored_s0(matrix)
-    return abs(stored/contrast(fill_id))**2
-
-
 def sphere_amplitude(x):
     x = np.asarray(x, dtype=np.float64)
     result = np.empty_like(x)
@@ -128,8 +115,12 @@ def line_metrics(panel, size, fill_id):
             "minima": minima}
 
 
-def compare_panel(panel, size, fill_id, block_rows=64):
+def compare_panel(panel, size, fill_id, block_rows=64, *, fourier_order="legacy_igor"):
     """Evaluate every pixel against physical Ewald q and the X-polarized continuum sphere."""
+    if fourier_order not in ("physical", "legacy_igor"):
+        raise ValueError(f"Unknown Fourier order {fourier_order!r}")
+    suppressed = fourier_order == "physical"
+    mid = size // 2
     if panel.shape != (size,size):
         raise ValueError(f"Expected {(size,size)}, received {panel.shape}")
     qaxis = axis(size)
@@ -141,6 +132,9 @@ def compare_panel(panel, size, fill_id, block_rows=64):
         end = min(size,start+block_rows)
         qy, qx = qaxis[start:end,None], qaxis[None,:]
         support = ((qx*qx + qy*qy).astype(np.float32) <= limit_sq)
+        # Only the physical origin is masked. Check the actual panel without repairing it.
+        if suppressed and start <= mid < end:
+            support[mid-start, mid] = False
         support[:, -1] = False
         if end == size:
             support[-1, :] = False
@@ -159,12 +153,18 @@ def compare_panel(panel, size, fill_id, block_rows=64):
     metrics = {key: {"pixels": int(n), "relative_l2": float(np.sqrt(err/ref)) if ref else None}
                for key,(n,err,ref) in totals.items()}
     return {"valid_pixels": count, "bands": metrics, "dq_nm_inv": 2*np.pi/(size*D),
-            "dc_simulated": float(panel[size//2,size//2]), "unrepaired_I0": forward_scale(fill_id),
+            "dc_simulated": None if suppressed else float(panel[mid, mid]),
+            "unrepaired_I0": forward_scale(fill_id),
             **line_metrics(panel,size,fill_id)}
 
 
 def discrete_anchors(fraction, size, fill_id):
-    """Exact voxel sums at signed array bins, using the registered Igor order and repaired DC."""
+    """Return the ten legacy anchors, including repaired DC.
+
+    For this unwindowed scalar sphere, reversing all three indices conjugates
+    the transform of the real occupancy. Its power is unchanged. Physical
+    scoring uses the same nine off-center values and excludes the origin.
+    """
     mid = size//2
     dq = 2*np.pi/(size*D)
     pos = (np.arange(CROP)+(size-CROP)//2)/size
@@ -198,6 +198,29 @@ def discrete_anchors(fraction, size, fill_id):
     return points+mid, values
 
 
+def score_anchors(panel, fraction, size, fill_id, fourier_order):
+    """Compare tabulated contrast directly. Never infer support from the candidate."""
+    pixels, direct = discrete_anchors(fraction, size, fill_id)
+    mid = size // 2
+    if fourier_order == "physical":
+        if not np.isnan(panel[mid, mid]):
+            raise AssertionError("Expected suppressed physical center")
+        keep = np.any(pixels != mid, axis=1)
+        pixels, direct = pixels[keep], direct[keep]
+    elif fourier_order != "legacy_igor":
+        raise ValueError(f"Unknown Fourier order {fourier_order!r}")
+    observed = panel[tuple(pixels.T)]
+    if not (np.isfinite(observed).all() and np.isfinite(direct).all()):
+        raise AssertionError("Nonfinite supported anchor")
+    error = float(np.max(abs(direct-observed)) / forward_scale(fill_id))
+    # Keep the existing JSON columns available to historical report readers.
+    return dict(anchor_max_abs_over_I0=error, nominal_voxel_anchor_max_abs_over_I0=error,
+                optical_reference="tabulated", fp32_optical_power_scale=1.0,
+                anchor_count=len(pixels),
+                anchors=[{"iy": int(p[0]), "ix": int(p[1]), "sim": float(s), "voxel": float(v)}
+                         for p, s, v in zip(pixels, observed, direct)])
+
+
 def compare_voxel_panels(actual, reference, size, fill_id, block_rows=64):
     """Compare two complete finite-object panels, in small host row blocks."""
     if actual.shape != reference.shape or actual.shape != (size, size):
@@ -209,7 +232,8 @@ def compare_voxel_panels(actual, reference, size, fill_id, block_rows=64):
         target = reference[start:stop]
         test = actual[start:stop]
         valid = np.isfinite(target)
-        if not np.array_equal(valid, np.isfinite(test)) or np.isinf(test).any():
+        if (not np.array_equal(valid, np.isfinite(test)) or np.isinf(test).any()
+                or np.isinf(target).any()):
             raise AssertionError(f"Different support in rows {start}..{stop-1}")
         iy, ix = np.nonzero(valid)
         if not iy.size:
@@ -256,3 +280,19 @@ def assess_full_reference(actual_metrics, reference_metrics, differences, size):
             if resolved is None or abs(resolved["q_quadratic"] - q) > positive[i] - positive[i-1]:
                 failures.append(f"unresolved or displaced minimum at {q:g}")
     return failures
+
+
+def score_sphere(panel, fraction, size, fill_id, fourier_order, *, voxel=None):
+    """Keep continuum, literal anchors and the optional full voxel panel on one scale."""
+    metrics = compare_panel(panel, size, fill_id, fourier_order=fourier_order)
+    metrics.update(score_anchors(panel, fraction, size, fill_id, fourier_order))
+    failures = []
+    error = metrics["anchor_max_abs_over_I0"]
+    if error > 2e-5:
+        failures.append(f"voxel anchor error {error:.4g}")
+    if voxel is not None:
+        reference = compare_panel(voxel, size, fill_id, fourier_order=fourier_order)
+        differences = compare_voxel_panels(panel, voxel, size, fill_id)
+        metrics.update(full_voxel=differences, cpu_reference=reference)
+        failures.extend(assess_full_reference(metrics, reference, differences, size))
+    return metrics, failures

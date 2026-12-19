@@ -8,11 +8,15 @@ import time
 import numpy as np
 from scipy import fft
 
-from sphere_reference import (CROP, D, K, SIZES, axis, compare_panel, contrast,
-                              discrete_anchors, forward_scale, sphere_fraction)
+if __package__:
+    from .sphere_reference import (CROP, D, K, SIZES, axis, compare_panel, contrast,
+                                   discrete_anchors, forward_scale, sphere_fraction)
+else:
+    from sphere_reference import (CROP, D, K, SIZES, axis, compare_panel, contrast,
+                                  discrete_anchors, forward_scale, sphere_fraction)
 
 
-def full_detector(volume, size, fill_id):
+def full_detector(volume, size, fill_id, *, fourier_order="legacy_igor"):
     """One XY residue group at a time. The Z sum uses only the two detector endpoints."""
     n = volume.shape[0]
     factor, remainder = divmod(size, n)
@@ -26,7 +30,10 @@ def full_detector(volume, size, fill_id):
     axial_phase = phase[(modes[:,None]*(plane_indices+offset)) % size]
     ramp = phase[(np.arange(factor)[:,None]*plane_indices) % size]
     signed = np.arange(size)-size//2
-    native = (-signed) % size
+    if fourier_order not in ("physical", "legacy_igor"):
+        raise ValueError(f"Unknown Fourier order {fourier_order!r}")
+    sign = 1 if fourier_order == "physical" else -1
+    native = (sign * signed) % size
     qaxis = axis(size)
     dq = 2*np.pi/(size*D)
     scale = abs(contrast(fill_id)/(4*np.pi))**2
@@ -42,6 +49,8 @@ def full_detector(volume, size, fill_id):
             xids = np.flatnonzero(native%factor == rx)
             rsq = (qaxis[yids,None]**2 + qaxis[None,xids]**2).astype(np.float32)
             valid = (rsq<=np.float32(K*K)) & (yids[:,None]<size-1) & (xids[None,:]<size-1)
+            if fourier_order == "physical":
+                valid &= (yids[:, None] != size//2) | (xids[None, :] != size//2)
             iy,ix = np.nonzero(valid)
             if not len(iy):
                 continue
@@ -57,7 +66,7 @@ def full_detector(volume, size, fill_id):
             lateral = lateral_shift[my] * lateral_shift[mx]
             power = np.zeros(len(x))
             for zbin, weight in ((low,1-frac),(low+1,frac)):
-                amp = lateral*np.einsum("pz,pz->p",columns,axial_phase[(-zbin)%size])
+                amp = lateral*np.einsum("pz,pz->p",columns,axial_phase[(sign*zbin)%size])
                 amp[(my==0)&(mx==0)&(zbin==0)] = dc
                 qx,qy = qaxis[x],qaxis[y]
                 dipole = (K*K-qx*qx)**2+(qx*qy)**2+(qx*(K+dq*zbin))**2
