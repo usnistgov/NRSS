@@ -19,7 +19,54 @@ Related planning documents:
   - compact path-specific history for
     `execution_path='direct_polarization'`
 
-## Current Backend Reality and Scope
+## Maintained behavior
+
+CuPy is the single maintained runtime. The full-depth float32 compact R2C
+tensor basis supports Euler and Q materials with late optical mixing.
+Legacy backend and execution-path requests redirect with a compatibility
+warning. Use NRSS-native detector integration or request a reduced result
+from the solver. The older planning sections below preserve the design
+history and earlier comparisons.
+
+Beam-normal ordinary runs use the registered reciprocal detector. An
+explicit ray detector carries calibrated axes, field and interpolation in
+`ray_geometry`. The ordinary sheet reports transverse q. Calibrated
+scattering-angle reductions report physical magnitude. `2d` powder uses
+beam or sample-normal averaging as requested. `3d` uses the full-sphere
+Born average with G16 default and G48 available. The effective choice is
+stored in result metadata.
+
+Ray, pose and shell planning keep an ordered set of signed Fourier
+endpoints. Sparse demand uses bounded batches of endpoint IDs. The dense
+Boolean map remains available for smaller shapes and dense demand.
+
+Full-sphere Gram assembly can pair opposite directions before complex
+optical mixing on odd physical grids using even quadrature order and
+linear interpolation. The full endpoint set and precise full-direction
+weak-channel recovery remain available.
+
+Physical compact projection applies the same outgoing-ray transverse
+operator at both signed Fourier donors. The independent compact option
+`projection_convention="legacy_endpoint"` reproduces the former endpoint
+projector. The `legacy_igor` Fourier selector defaults to it. Explicit
+ray and powder routes use the outgoing-ray operator.
+
+An exact physical grid node needs no zero-weight neighbor. A fractional
+sample needs every nonzero-weight donor. Measured zeros retain angular
+weight and missing samples contribute none. Forward-origin omission and
+the cooperative diffuse repair remain separate.
+
+`q_max` selects reported coordinates while keeping the interpolation
+neighbors used in the unrestricted calculation. Ordinary detector output
+retains its cropped layout. Explicit ray panels retain their extent
+and mark excluded pixels with NaN.
+
+`sector_polarization_offset_deg` records the field in the effective
+azimuthal frame. It is preserved when integrating a saved calibrated
+panel. `anisotropy(..., frame="detector")` uses the reported chi axes.
+Explicit `sector_mean` intervals are absolute in those axes.
+
+## Historical backend starting point
 
 At the start of this work, NRSS had one runtime backend:
 

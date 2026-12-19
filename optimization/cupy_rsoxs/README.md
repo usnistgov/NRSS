@@ -14,4 +14,4 @@ Start current-workflow performance work with the [ticket board](speed_tickets/RE
 | Expert approximation behavior | [Fast approximations](fast_approximations.md) |
 | Previous path-specific experiments | [Tensor history](tensor_coeff_minimal_history.md) or [direct history](direct_polarization_minimal_history.md) |
 
-Prior results are historical context. Read archive material only to resolve a specific missing record.
+The [final TD handoff](final_td_handoff.md) records the convention decisions and the next interfaces. Earlier performance campaigns supply historical context. Read archive material only to resolve a specific missing record.

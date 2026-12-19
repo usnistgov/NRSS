@@ -24,7 +24,7 @@ The previous long-form version of this plan is preserved at:
 
 Build and maintain an NRSS backend architecture that:
 
-1. Preserves trusted physics behavior with CyRSoXS parity-first discipline.
+1. Preserves verified physics and explicit historical reproduction.
 2. Enables a CuPy-native simulation path that avoids avoidable GPU-host-GPU
    transfers.
 3. Supports future backend growth without hard-coupling the public API to one
@@ -37,8 +37,8 @@ Build and maintain an NRSS backend architecture that:
 1. The test-hardening milestone is implemented.
 2. The backend-preparation milestone is complete for the current
    registry/routing/reporting scope.
-3. `cupy-rsoxs` now exists in-repo and is the intended default backend when
-   both `cupy-rsoxs` and `cyrsoxs` are available.
+3. `cupy-rsoxs` is the maintained compact Born solver. Historical backend
+   names redirect to it.
 4. CuPy is a required maintained runtime dependency.
 5. Optimization-specific status and experiment history no longer live in this
    document.
@@ -62,8 +62,8 @@ Repo-level policy:
 1. Keep the maintained validation surface path-first and backend-explicit.
 2. Keep CPU smoke focused on validator, I/O, and API-contract behavior rather
    than CPU physics parity.
-3. Treat CLI-vs-pybind checks as legacy compatibility coverage, not as the
-   primary maintained route.
+3. Use NRSS-native integration and vendored independent references for the
+   maintained simulation checks.
 4. Keep deterministic fixtures, explicit metadata capture, and controlled
    golden-data updates.
 
@@ -74,7 +74,8 @@ Current maintained `cupy-rsoxs` validation/program status now lives in:
 ## Packaging And Environment Direction
 
 1. CuPy is a required maintained runtime dependency.
-2. `cyrsoxs` remains a supported legacy/reference backend.
+2. Use `uv sync --locked --python 3.12` for the CUDA 13 environment.
+   Routine validation uses CuPy without CyRSoXS or PyHyperScattering.
 3. If the maintained CuPy package line changes, update packaging,
    environment, and install guidance together.
 
@@ -102,7 +103,7 @@ Current maintained `cupy-rsoxs` validation/program status now lives in:
 3. Maintained `cupy-rsoxs` backend evolution:
    - active
 4. Internal math cleanup and future backend expansion:
-   - deferred follow-on work
+   - [structure-factor and solver handoff](optimization/cupy_rsoxs/final_td_handoff.md)
 
 ## Explicit Non-Goals
 

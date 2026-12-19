@@ -78,9 +78,29 @@ its calibrated detector extent.
 Intensity is per solid angle. ``pixel_counts=True`` multiplies by the
 per-pixel solid angle evaluated at the center of each pixel. Pixel
 integration and instrument response require additional modeling.
-Calibrated physical and non-beam-aligned reciprocal panels use
-``result_layout="detector"``.
+Calibrated physical and non-beam-aligned reciprocal panels support
+``detector``, ``integrated``, ``i_only``, ``i_para_i_perp`` and ``i_a``.
+The reduced layouts sample uniform scattering angles and map them to
+physical q, with chi measured from the beam u axis toward v.
 
 For a beam-aligned reciprocal panel the azimuth increases from u toward v.
 Sector reductions center on the effective incident field within that plane
 and record the angle relative to u in ``sector_polarization_offset_deg``.
+
+Reduced q windows select output samples after interpolation. The solver
+keeps the required donor rays and radial knots on both sides of the cutoff.
+
+For a saved panel, preserve ``ray_geometry`` and integrate with NRSS.
+
+.. code-block:: python
+
+   import xarray as xr
+   from NRSS.reduction import anisotropy, integrate_detector
+
+   with xr.open_dataarray("panel.nc") as panel:
+       polar = integrate_detector(panel)
+   effective = anisotropy(polar)
+   detector_frame = anisotropy(polar, frame="detector")
+
+For an ordinary registered ``EAngleRotation`` result the sector offset is
+zero. Choose ``sector_mean`` for explicit intervals in the reported chi axes.

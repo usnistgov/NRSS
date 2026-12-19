@@ -5,7 +5,28 @@ Open this file when you need the current maintained optimization state.
 For new work, use the [prioritized speed tickets](speed_tickets/README.md).
 If you need benchmark commands or acceptance gates, go to `benchmarking_guide.md`.
 
-## Maintained Execution Paths
+## Current source path
+
+`tensor_coeff` is the maintained compact R2C route for both single-energy
+and multi-energy workflows. Historical direct-polarization and energy-basis
+selectors redirect to this route. The tiled virtual XYZ policy selects its
+plan from shape and output demand at runtime. It can fall back to a scalar
+energy path after allocation failure. Beam and shell powder have
+specialized projection and reduction paths.
+
+Optical mixing retains the TD37 signed residual and TD39 weak-contrast
+corrections. The TD38 forward policy omits the unsupported diffuse origin
+while preserving neighboring observations. The ZP08 sphere reference
+compares unscaled intensities with Fourier-specific signed support.
+See the [current behavior](backend_spec.md#maintained-behavior) and
+[final TD handoff](final_td_handoff.md) for the active convention.
+
+## Earlier qualification record
+
+This record preserves the optimized paths and defaults at the time of
+those experiments.
+
+### Execution paths at the earlier milestone
 
 - `tensor_coeff`
   - maintained execution path that reuses tensor transforms across E angles

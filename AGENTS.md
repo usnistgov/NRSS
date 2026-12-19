@@ -17,7 +17,7 @@ It holds workflow, tutorial, test, and implementation details that should versio
 - `cupy-rsoxs` optimization archive: `optimization/cupy_rsoxs/archive/`
 
 ## Source And Edit Map
-- `src/NRSS/morphology.py`: main `Morphology` / `Material` API, config handling, CyRSoXS object wiring, and run path.
+- `src/NRSS/morphology.py`: main `Morphology` / `Material` API, config handling, backend routing, and run path.
 - `src/NRSS/reader.py`: config and morphology/material loading helpers.
 - `src/NRSS/writer.py`: config writing, HDF5 writing, and serialization helpers.
 - `src/NRSS/visualizer.py`: visualization path used for morphology inspection and pre-run checks.
@@ -62,11 +62,7 @@ It holds workflow, tutorial, test, and implementation details that should versio
 ### Validator details
 - `check_materials` currently checks closure with `np.allclose(Vfrac_sum, 1)` using numpy defaults (`rtol=1e-05`, `atol=1e-08`).
 - `check_materials` currently hard-bounds only `S` and `Vfrac`; it also requires float dtype and rejects NaNs.
-- `validate_all` currently chains:
-  - `check_materials(...)`,
-  - `inputData.validate()`,
-  - `OpticalConstants.validate()`,
-  - `voxelData.validate()`.
+- The maintained CuPy `validate_all` calls `check_materials` and checks supported backend configuration.
 
 ### Euler details tied to current docs/source
 - The repo docs define Euler morphology with a ZYZ convention.
@@ -92,9 +88,8 @@ scripts/run_local_test_report.sh
 
 - Keep smoke/regression coverage aligned with:
   - morphology validator checks,
-  - tiny deterministic pybind runs,
-  - `WPIntegrator` and xarray-compatible downstream paths,
-  - CLI-vs-pybind parity only for legacy compatibility,
+  - tiny deterministic compact CuPy runs,
+  - NRSS-native `integrate_detector` and xarray-compatible downstream paths,
   - `EAngleRotation` semantics,
   - geometry/orientation invariants for the morphology under test.
 - Physics test docstrings are surfaced in the local report summary.
@@ -107,11 +102,10 @@ Physics-level intent:
 - `EAngleRotation` samples multiple in-plane orientations of the electric-field vector relative to model azimuth in the `YX` plane and averages the resulting full energy panels.
 
 ## Runtime And Backend Notes Tied To Current Work
-- Current pybind simulation pathways may still require host-side transfers, so GPU-built morphology is not automatically an end-to-end on-device workflow.
-- Keep backend behavior parity-oriented by default: alternate backends should mimic trusted pybind/CyRSoXS behavior before optimization changes.
+- Use explicit result residency for workflows requiring device-resident results.
+- Keep physical controls and documented historical replay checks in the maintained test suite.
 - Prefer backend/input/output policy-explicit workflows where supported.
 - For debugging, validation, and reproducible comparisons, prefer pinning to a single GPU by default.
-- Be cautious with multi-GPU CyRSoXS energy broadcasting: it can expose instability/segfault behavior in current workflows, so only use multi-GPU when that path is explicitly being exercised.
 
 ## CLI Compatibility Rule
 - Do not recommend CLI as the preferred path for modern workflows; CLI only for explicit historical reproduction.
