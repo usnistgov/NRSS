@@ -6,6 +6,8 @@ from typing import Any
 
 import numpy as np
 
+from ._optical_coefficients import q_coefficients
+
 
 _TENSOR_AXES = ((0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2))  # xx, xy, xz, yy, yz, zz
 XYZ_PRUNE_ZERO_FIELDS_KEY = "_private_xyz_prune_zero_fields"
@@ -298,17 +300,10 @@ def _windowed_basis_kernels(cp):
 
 
 def _q_optical_scalars(material, energy):
-    d_par, b_par, d_per, b_per = material.opt_constants[energy]
-    ne, no = complex(1 - d_par, b_par), complex(1 - d_per, b_per)
-    mean = (ne + 2 * no) / 3
-    offset = (2 / 9) * (ne - no)**2
-    anisotropic = (2 / 3) * (ne - no) * (ne + no)
-    diagonal = (mean - 1) * (mean + 1)
-    if material.q_convention == "ensemble":
-        return diagonal + offset, 0, anisotropic
-    if not material.fraction_basis:
-        return diagonal + (material.f_A or 0) * offset, 0, anisotropic
-    return diagonal, offset, anisotropic
+    return q_coefficients(
+        material.opt_constants[energy], material.q_convention,
+        material.fraction_basis, material.f_A,
+    )
 
 
 def _basis_row_count(material, components):

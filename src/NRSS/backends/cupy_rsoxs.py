@@ -21,6 +21,7 @@ from . import _cupy_detector, _cupy_materials, _cupy_reduction
 from ._cupy_detector import _DETECTOR_GRID_CONVENTION
 from ._cupy_reduction import _ReducedResultPlan
 from ._cupy_materials import _RuntimeMaterialView as _RuntimeMaterialView
+from ._optical_coefficients import euler_coefficients
 from .arrays import inspect_array
 from .contracts import normalize_virtual_3d_pad_shape, normalize_virtual_pad_material
 from .registry import BackendUnavailableError
@@ -1384,14 +1385,8 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         return npar, nper
 
     def _material_optical_scalars(self, material, energy):
-        npar, nper = self._material_optics(material, energy)
-        nsum_sq = np.complex64((npar + 2.0 * nper) ** 2)
-        npar_sq = np.complex64(npar * npar)
-        nper_sq = np.complex64(nper * nper)
-        isotropic_diag = np.complex64(nsum_sq / np.float32(9.0) - np.complex64(1.0))
-        aligned_base = np.complex64(nper_sq - nsum_sq / np.float32(9.0))
-        anisotropic_delta = np.complex64(npar_sq - nper_sq)
-        return isotropic_diag, aligned_base, anisotropic_delta
+        diagonal, aligned, delta = euler_coefficients(material.opt_constants[energy])
+        return np.complex64(diagonal), np.complex64(aligned), np.complex64(delta)
 
     def _orientation_components(self, material, cp):
         sin_theta = cp.sin(material.theta, dtype=cp.float32)

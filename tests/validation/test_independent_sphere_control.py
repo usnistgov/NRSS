@@ -33,15 +33,13 @@ def test_fixed_sphere_direct_voxel_and_polar_geometry(fill_id, order):
         np.testing.assert_array_equal(detector.qx, q)
         np.testing.assert_array_equal(detector.qy, q)
         pixels, direct = control.discrete_anchors(fraction, control.CROP, fill_id)
-        # This exactly closed scalar pair uses stable optical contrast in physical order.
-        # Legacy Igor order still packs each ordinary float32 coefficient separately.
-        scale = 1.0 if order == "physical" else control.branch_intensity_scale(fill_id)
+        # Both orders use the tabulated contrast already included in the voxel sums.
         mid = control.CROP // 2
         physical = order == "physical"
         supported = np.any(pixels != (mid, mid), axis=1) if physical else np.ones(len(pixels), dtype=bool)
         if physical:
             assert np.isnan(measured[mid, mid])
-        error = np.max(np.abs(measured[tuple(pixels[supported].T)] - direct[supported] * scale))
+        error = np.max(np.abs(measured[tuple(pixels[supported].T)] - direct[supported]))
         error /= control.forward_scale(fill_id)
         print(f"sphere literal anchors={supported.sum()} max_abs_over_I0={error:.9g}")
         assert error <= 2e-5
