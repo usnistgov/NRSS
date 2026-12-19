@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+from functools import lru_cache
 import gc
 import importlib
 import math
@@ -29,6 +30,23 @@ from .contracts import normalize_virtual_3d_pad_shape, normalize_virtual_pad_mat
 from .registry import BackendUnavailableError
 from ._cupy_run import XYZ_ENERGY_TILE_KEY, run_projection
 from .runtime import BackendRuntime
+
+
+@lru_cache(maxsize=1)
+def _measured_polar_term(cp):
+    return cp.ElementwiseKernel(
+        "T intensity, bool measured, float64 wy, float64 wx",
+        "float64 weighted",
+        """
+        if (wy == 0.0 || wx == 0.0) {
+            weighted = 0.0;
+        } else {
+            weighted = measured ? (static_cast<double>(intensity) * wy) * wx : NAN;
+        }
+        """,
+        "nrss_measured_polar_term",
+        options=("--fmad=false",),
+    )
 
 _CUPY_KERNEL_CACHE: dict[str, Any] = {}
 _CUPY_KERNEL_BACKEND_REPORT: dict[str, str] = {}
@@ -726,6 +744,9 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
 
         row_weight = row_coords - row0
         col_weight = col_coords - col0
+        measured_term = None
+        if xp is not np and not legacy_boundary and not omit_saved_origin:
+            measured_term = _measured_polar_term(xp)
 
         def sample(row_idx, col_idx, wy, wx):
             valid = (row_idx >= 0) & (row_idx < n_rows) & (col_idx >= 0) & (col_idx < n_cols)
@@ -735,6 +756,8 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
                 row_clip -= projection_demand.output.origin[0]
                 col_clip -= projection_demand.output.origin[1]
             sampled = values[:, row_clip, col_clip]
+            if measured_term is not None:
+                return measured_term(sampled, valid, wy, wx)
             if legacy_boundary:
                 if omit_saved_origin:
                     valid &= (row_idx != center_row) | (col_idx != center_col)
