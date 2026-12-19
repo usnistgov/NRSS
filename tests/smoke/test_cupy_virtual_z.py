@@ -850,7 +850,8 @@ def test_virtual_xyz_shape_and_fill_changes_rebuild_matching_geometry():
     ((17, 19, 20), (292.55, 282.55, 287.55, 287.55), "spans"),
     ((201, 17, 20), (1700., 120., 690., 285., 285.), "bitmap"),
 ])
-def test_virtual_xyz_endpoint_plans_cover_independent_geometry(target, energies, span_layout):
+@pytest.mark.parametrize("fourier_order", ("physical", "legacy_igor"))
+def test_virtual_xyz_endpoint_plans_cover_independent_geometry(target, energies, span_layout, fourier_order):
     from types import SimpleNamespace
 
     import cupy as cp
@@ -860,7 +861,9 @@ def test_virtual_xyz_endpoint_plans_cover_independent_geometry(target, energies,
     from NRSS.backends.cupy_rsoxs import CupyRsoxsBackendRuntime, _NullSegmentRecorder
 
     runtime = CupyRsoxsBackendRuntime()
-    owner = SimpleNamespace(PhysSize=1.5, _backend_runtime_state={})
+    owner = SimpleNamespace(
+        PhysSize=1.5, backend_options={"fourier_order": fourier_order}, _backend_runtime_state={},
+    )
     detector = runtime._detector_geometry(owner, cp, shape_override=target)
     z, y, x = target
     steps = 2 * np.pi / (np.array(target) * owner.PhysSize)
@@ -872,7 +875,8 @@ def test_virtual_xyz_endpoint_plans_cover_independent_geometry(target, energies,
         k = 2 * np.pi / (1239.84197 / energy)
         depth = min(k, (z // 2) * steps[0]) if z > 1 else k
         valid = radii <= np.float32(depth * (2 * k - depth))
-        valid[-1] = valid[:, -1] = False
+        if fourier_order == "legacy_igor":
+            valid[-1] = valid[:, -1] = False
         samples = runtime._detector_projection_geometry(owner, energy, cp, detector, shape_override=target)
         np.testing.assert_array_equal(samples.valid.get(), valid)
         if z > 1:

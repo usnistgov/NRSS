@@ -3798,9 +3798,30 @@ def test_native_detector_integrator_to_xarray_smoke(nrss_path: ComputationPath):
     assert remeshed.sizes["energy"] == len(energies)
     assert "chi" in remeshed.dims
     assert any(dim.startswith("q") or dim == "q" for dim in remeshed.dims)
-    # The tiny remesh path can pick up a thin NaN fringe at the edge; keep this
-    # as a broad sanity check rather than a tight determinism threshold.
-    assert float(np.isfinite(remeshed_vals).mean()) >= 0.89
+    # Only directions with a complete measured interpolation stencil are finite.
+    shape = data.shape[-2:]
+    center = tuple(n // 2 for n in shape)
+    chi = np.deg2rad(remeshed.chi.values)[:, None]
+    dq = 2 * np.pi / (np.asarray(shape) * data.attrs["phys_size_nm"])
+    rows = center[0] + np.sin(chi) * remeshed.q.values / dq[0]
+    cols = center[1] + np.cos(chi) * remeshed.q.values / dq[1]
+    expected = np.ones(remeshed_vals.shape, dtype=bool)
+    has_donor = np.zeros(rows.shape, dtype=bool)
+    panel_is_finite = np.isfinite(data.values)
+    for y in (np.floor(rows), np.ceil(rows)):
+        for x in (np.floor(cols), np.ceil(cols)):
+            needed = (y != center[0]) | (x != center[1])
+            inside = (0 <= y) & (y < shape[0]) & (0 <= x) & (x < shape[1])
+            iy = y.astype(int).clip(0, shape[0] - 1)
+            ix = x.astype(int).clip(0, shape[1] - 1)
+            expected &= ~needed | (inside & panel_is_finite[:, iy, ix])
+            has_donor |= needed
+    np.testing.assert_array_equal(np.isfinite(remeshed_vals), expected & has_donor)
+    assert np.isfinite(remeshed_vals[:, :, 1]).all()
+
+    # Retain the original finite-fraction control under historical boundary handling.
+    replay = integrate_detector(data.assign_attrs(fourier_order="legacy_igor"), radial="q_perp")
+    assert float(np.isfinite(replay.values).mean()) >= 0.89
 
 
 @pytest.mark.gpu
