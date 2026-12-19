@@ -57,6 +57,37 @@ def _project_smaller_basis_tiles(
         start += len(tile)
 
 
+def _allocate_result_storage(
+    runtime, cp, projection, energy_count, chunk_size, host_result, batch_reduction, reduction_plan, radial_window,
+):
+    chunk_buffers = integrated_chunk = reduced_chunk = None
+    shape = (energy_count, *projection.shape)
+    if batch_reduction:
+        shape = reduction_plan.result_shape
+        if radial_window is not None:
+            shape = (*shape[:-1], radial_window.indices.size)
+        result_data = runtime._allocate_host_result_buffer(shape, np.float64)
+        # The compute stream finishes reading the detector batch before
+        # reusing it. A separate reduced batch is the source of each copy.
+        chunk_buffers = (cp.empty((chunk_size, *projection.shape), dtype=projection.dtype),)
+        integrated_chunk = cp.empty(
+            (chunk_size, reduction_plan.chi.size, reduction_plan.q.size), dtype=cp.float64,
+        )
+        if reduction_plan.result_layout != "integrated":
+            reduced_chunk = cp.empty(
+                (chunk_size, *reduction_plan.result_shape[1:]), dtype=cp.float64,
+            )
+    elif host_result:
+        result_data = runtime._allocate_host_result_buffer(shape, projection.dtype)
+        if chunk_size > 1:
+            chunk_buffers = tuple(
+                cp.empty((chunk_size, *projection.shape), dtype=projection.dtype) for _ in range(2)
+            )
+    else:
+        result_data = cp.empty(shape, dtype=projection.dtype)
+    return result_data, chunk_buffers, integrated_chunk, reduced_chunk
+
+
 def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_xarray):
     recorder = runtime._segment_recorder(morphology, cp)
     morphology._backend_timings = {}
@@ -371,30 +402,10 @@ def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_x
                 if reduce_panels and not batch_reduction:
                     projection = reduce_chunk(projection[None], energy_index)[0]
                 if result_data is None:
-                    shape = (len(energies), *projection.shape)
-                    if batch_reduction:
-                        shape = reduction_plan.result_shape
-                        if radial_window is not None:
-                            shape = (*shape[:-1], radial_window.indices.size)
-                        result_data = runtime._allocate_host_result_buffer(shape, np.float64)
-                        # The compute stream finishes reading the detector batch before
-                        # reusing it. A separate reduced batch is the source of each copy.
-                        chunk_buffers = (cp.empty((chunk_size, *projection.shape), dtype=projection.dtype),)
-                        integrated_chunk = cp.empty(
-                            (chunk_size, reduction_plan.chi.size, reduction_plan.q.size), dtype=cp.float64,
-                        )
-                        if result_layout != "integrated":
-                            reduced_chunk = cp.empty(
-                                (chunk_size, *reduction_plan.result_shape[1:]), dtype=cp.float64,
-                            )
-                    elif host_result:
-                        result_data = runtime._allocate_host_result_buffer(shape, projection.dtype)
-                        if chunk_size > 1:
-                            chunk_buffers = tuple(
-                                cp.empty((chunk_size, *projection.shape), dtype=projection.dtype) for _ in range(2)
-                            )
-                    else:
-                        result_data = cp.empty(shape, dtype=projection.dtype)
+                    result_data, chunk_buffers, integrated_chunk, reduced_chunk = _allocate_result_storage(
+                        runtime, cp, projection, len(energies), chunk_size, host_result, batch_reduction,
+                        reduction_plan, radial_window,
+                    )
                 if not host_result:
                     result_data[energy_index] = projection
                 elif chunk_size == 1:
