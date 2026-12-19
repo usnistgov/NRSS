@@ -73,12 +73,13 @@ def _materialized_reference(detector, attrs, grid_mode, cutoff, width=WEDGE):
     geometry = json.loads(detector.attrs["ray_geometry"]) if "ray_geometry" in detector.attrs else None
     ny, nx = detector.shape[-2:]
     suppressed = detector.attrs.get("forward_origin") == "suppressed"
+    sampling = np.arange(360) if attrs.get("chi_convention") == "legacy_igor" else CHI
     if flags:
         angle = np.linspace(*np.deg2rad(attrs["scattering_angle_range_deg"]), attrs["scattering_angle_bin_count"])
         native_q = 2 * k[:, None] * np.sin(angle / 2)
         plane = []
         for image, wave in zip(detector.values, k):
-            y, x, supported = _calibrated_pixels(geometry, angle, CHI, wave)
+            y, x, supported = _calibrated_pixels(geometry, angle, sampling, wave)
             origin = None
             if suppressed:
                 fy, fx, forward_supported = _calibrated_pixels(geometry, [0.], [0.], wave)
@@ -102,8 +103,8 @@ def _materialized_reference(detector, attrs, grid_mode, cutoff, width=WEDGE):
         dy, dx = 2 * np.pi / (ny * pitch), 2 * np.pi / (nx * pitch)
         step = math.hypot((ny - cy) * dy, (nx - cx) * dx) / count
         q_perp = np.arange(count) * step
-        y = cy + np.sin(np.deg2rad(CHI))[:, None] * (np.arange(count) * (step / dy))
-        x = cx + np.cos(np.deg2rad(CHI))[:, None] * (np.arange(count) * (step / dx))
+        y = cy + np.sin(np.deg2rad(sampling))[:, None] * (np.arange(count) * (step / dy))
+        x = cx + np.cos(np.deg2rad(sampling))[:, None] * (np.arange(count) * (step / dx))
         origin = (cy, cx) if suppressed else None
         plane = np.array([_bilinear(image, y, x, origin=origin) for image in detector.values])
         if detector.attrs["z_dim"] == 1:

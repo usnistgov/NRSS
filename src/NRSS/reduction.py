@@ -10,7 +10,7 @@ import xarray as xr
 
 from ._beam import BeamFrame
 from ._detector_geometry import DetectorGeometry, _numbers
-from .backends._cupy_direct_reduction import calibrated_coordinates, calibrated_grid
+from .backends._cupy_direct_reduction import calibrated_coordinates, calibrated_grid, regular_coordinates
 from .backends._cupy_forward import FORWARD_ORIGIN_ATTR, FORWARD_ORIGIN_SUPPRESSED, pixel_origin
 from .backends._cupy_reduction import (
     circular_interval_weights,
@@ -102,6 +102,17 @@ def integrate_detector(
             for image, energy in zip(scattering.values, energies)
         ])
         values = remap_polar_chunk(runtime, polar, 0, plan, np)
+    elif detector is not None:
+        coords = regular_coordinates(plan, np)
+        supported = np.ones_like(coords[0], dtype=bool)
+        if plan.omit_forward:
+            supported[:, 0] = False
+        polar = np.stack([
+            _sample_calibrated(image, coords, supported, origin=origin if plan.omit_forward else None,
+                               legacy_boundary=True, skip_zero=plan.omit_forward)
+            for image in scattering.values
+        ])
+        values = remap_polar_chunk(runtime, polar, 0, plan, np)
     else:
         values = integrate_projection_chunk(
             runtime, scattering.values, energy_start=0, reduction_plan=plan, cp=np,
@@ -155,7 +166,7 @@ def _sector_offset(data, detector=None, calibrated=False):
     return offset
 
 
-def _sample_calibrated(image, coords, supported, *, origin):
+def _sample_calibrated(image, coords, supported, *, origin, legacy_boundary=False, skip_zero=True):
     y, x = coords
     row, col = np.floor(y).astype(np.intp), np.floor(x).astype(np.intp)
     fy, fx = y - row, x - col
@@ -165,12 +176,16 @@ def _sample_calibrated(image, coords, supported, *, origin):
         for dx, wx in enumerate((1. - fx, fx)):
             iy, ix = row + dy, col + dx
             weight = wy * wx
-            use = weight != 0
+            use = weight != 0 if skip_zero else np.ones_like(supported)
             if origin is not None:
                 center = (iy == origin[0]) & (ix == origin[1])
                 omitted |= use & center
                 use &= ~center
-            value[use] += image[iy[use], ix[use]].astype(np.float64) * wy[use] * wx[use]
+            ny, nx = image.shape
+            inside = (iy >= 0) & (ix >= 0) & (iy < ny) & (ix < nx)
+            samples = image[iy[use].clip(0, ny - 1), ix[use].clip(0, nx - 1)].astype(np.float64)
+            samples *= inside[use] if legacy_boundary else np.where(inside[use], 1., np.nan)
+            value[use] += samples * wy[use] * wx[use]
             retained += np.where(use, weight, 0.)
     denominator = np.where(omitted, retained, 1.)
     return np.divide(value, denominator, out=np.full_like(value, np.nan),
