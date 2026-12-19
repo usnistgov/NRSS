@@ -141,8 +141,18 @@ class ShellPowderPlan:
     def components(self):
         return self.rays.components
 
-    def _blocks(self, cp, block_shape=None):
+    @property
+    def gram_antipodes(self):
+        # Odd FFT axes have both signed partners. Even quadrature order
+        # allows whole negative-mu rows to represent the paired directions.
+        return (self.order % 2 == 0 and all(n % 2 for n in self.fft_shape)
+                and self.rays.fourier_order == "physical")
+
+    def _blocks(self, cp, block_shape=None, *, half=False):
         n, t, b, weights = self.frame
+        if half:
+            count = len(n) // 2
+            n, t, b, weights = n[:count], t[:count], b[:count], weights[:count]
         shell_count, direction_count = block_shape or (_SHELL_TILE, _DIRECTION_TILE)
         for start in range(0, self.radii.size, shell_count):
             shells = slice(start, min(start + shell_count, self.radii.size))
@@ -188,7 +198,7 @@ class ShellPowderPlan:
 
     def _gram_block_shape(self, cp, rank):
         normal = (_SHELL_TILE, _DIRECTION_TILE)
-        nodes = len(self.frame[0])
+        nodes = len(self.frame[0]) // (2 if self.gram_antipodes else 1)
         if nodes < _DIRECTION_TILE or self.radii.size <= _SHELL_TILE:
             return normal
         directions = min(nodes, _GRAM_BLOCK_MAX_DIRECTIONS)
@@ -220,7 +230,8 @@ class ShellPowderPlan:
         grams = cp.zeros((4, self.radii.size, rank, rank), dtype=cp.complex128)
         covered = cp.ones(self.radii.size, dtype=cp.bool_)
         amplitude = self.rays.interpolation == "linear_amplitude"
-        for shells, tile, n, t, b, directions in self._blocks(cp, block_shape):
+        paired = self.gram_antipodes
+        for shells, tile, n, t, b, directions in self._blocks(cp, block_shape, half=paired):
             points = tile.reason.size
             if amplitude:
                 sampled = cp.zeros((6*rank, points), dtype=cp.complex128)
@@ -235,11 +246,13 @@ class ShellPowderPlan:
                 else:
                     tensor = tensor.reshape(6, rank, -1, directions.size).transpose(0, 2, 3, 1)
                     components = frame_components(tensor, n, t, b, cp)
-                    grams[:, shells] += optical_grams(components, weight.reshape(-1, directions.size)*directions, cp)
+                    gram = optical_grams(components, weight.reshape(-1, directions.size)*directions, cp)
+                    grams[:, shells] += 2 * gram.real if paired else gram
             if amplitude:
                 tensor = sampled.reshape(6, rank, -1, directions.size).transpose(0, 2, 3, 1)
                 components = frame_components(tensor, n, t, b, cp)
-                grams[:, shells] += optical_grams(components, directions, cp)
+                gram = optical_grams(components, directions, cp)
+                grams[:, shells] += 2 * gram.real if paired else gram
             covered[shells] &= (tile.reason.reshape(-1, directions.size) == 0).all(axis=1)
         return grams, covered
 
