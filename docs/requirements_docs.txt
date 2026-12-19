@@ -1,0 +1,9 @@
+# Docs4NIST container only. Local builds use the docs group in pyproject.toml.
+sphinx==9.1.0
+pydata-sphinx-theme==0.20.0
+sphinx-design==0.7.0
+
+# CPU imports for autodoc of NRSS.morphology, checkH5, reader and writer.
+h5py
+matplotlib
+numpy
