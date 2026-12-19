@@ -145,8 +145,10 @@ class ShellPowderPlan:
     def gram_antipodes(self):
         # Odd FFT axes have both signed partners. Even quadrature order
         # allows whole negative-mu rows to represent the paired directions.
+        # Nearest interpolation can choose different donors at signed ties.
         return (self.order % 2 == 0 and all(n % 2 for n in self.fft_shape)
-                and self.rays.fourier_order == "physical")
+                and self.rays.fourier_order == "physical"
+                and self.rays.interpolation in ("linear_intensity", "linear_amplitude"))
 
     def _blocks(self, cp, block_shape=None, *, half=False):
         n, t, b, weights = self.frame
