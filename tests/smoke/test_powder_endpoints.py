@@ -98,3 +98,8 @@ def test_bounded_fourier_endpoints_match_dense_signed_union():
     dense = collect_endpoints(np, sentinel, iter(blocks), maximum_visits=sentinel)
     np.testing.assert_array_equal(bounded, [0, 12, 17, 3000, 4095])
     np.testing.assert_array_equal(bounded, dense)
+
+    wide_sentinel = 2**36
+    wide = np.array([wide_sentinel, 2**32 + 7, 7, wide_sentinel - 1], dtype=np.int64)
+    union = collect_endpoints(np, wide_sentinel, iter((wide,)), maximum_visits=wide.size)
+    np.testing.assert_array_equal(union, [7, 2**32 + 7, wide_sentinel - 1])
