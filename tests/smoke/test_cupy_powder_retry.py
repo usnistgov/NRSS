@@ -11,8 +11,9 @@ from NRSS.morphology import Material, Morphology
 
 
 @pytest.mark.gpu
+@pytest.mark.parametrize("sphere_order", (48, 49))
 @pytest.mark.parametrize("interpolation", ("linear_intensity", "linear_amplitude"))
-def test_shell_retry_returns_complete_first_result(interpolation, monkeypatch):
+def test_shell_retry_returns_complete_first_result(interpolation, sphere_order, monkeypatch):
     cp = pytest.importorskip("cupy")
     shape = (13, 17, 19)
     z, y, x = np.indices(shape, dtype=np.float32)
@@ -36,7 +37,7 @@ def test_shell_retry_returns_complete_first_result(interpolation, monkeypatch):
     def run():
         morphology = Morphology(
             2, materials, PhysSize=2.5, config={"Energies": energies},
-            backend_options={"powder": "3d", "powder_sphere_order": 49,
+            backend_options={"powder": "3d", "powder_sphere_order": sphere_order,
                              "result_layout": "i_a", "q_max": .8,
                              "interpolation": interpolation},
         )
@@ -55,10 +56,10 @@ def test_shell_retry_returns_complete_first_result(interpolation, monkeypatch):
     attempts = []
     source = ShellPowderPlan._blocks
 
-    def fail_after_first_block(plan, xp, block_shape=None):
+    def fail_after_first_block(plan, xp, block_shape=None, *, half=False):
         if block_shape is not None:
-            attempts.append(block_shape)
-        for block in source(plan, xp, block_shape):
+            attempts.append((block_shape, half))
+        for block in source(plan, xp, block_shape, half=half):
             yield block
             if block_shape == expanded:
                 raise cp.cuda.memory.OutOfMemoryError(1, 1, 0)
@@ -68,7 +69,8 @@ def test_shell_retry_returns_complete_first_result(interpolation, monkeypatch):
         patch.setattr(ShellPowderPlan, "_blocks", fail_after_first_block)
         recovered = run()
 
-    assert attempts == [expanded, small]
+    folded = sphere_order % 2 == 0
+    assert attempts == [(expanded, folded), (small, folded)]
     for coord in ("energy", "q"):
         np.testing.assert_array_equal(reference[coord], recovered[coord])
     for name in ("I", "A"):

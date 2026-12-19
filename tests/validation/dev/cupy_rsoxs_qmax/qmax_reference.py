@@ -101,6 +101,10 @@ def compare(reference, result, q_max=None):
             actual, value = json.loads(actual), json.loads(value)
             assert actual.pop("q_max", q_max) == q_max
             value.pop("q_max", None)
+        if key == "nrss_metadata" and q_max is not None:
+            actual, value = json.loads(actual), json.loads(value)
+            if "q_max_nm_inv" in value.get("detector", {}):
+                value["detector"]["q_max_nm_inv"] = q_max
         np.testing.assert_equal(actual, value, err_msg=f"attribute {key}")
     radial = reference.attrs.get("radial_coordinate_mode") == "per_slice_q_abs"
     transverse = None
