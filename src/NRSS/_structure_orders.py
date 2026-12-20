@@ -1,11 +1,13 @@
 """Signed reciprocal order masses for XY periodic cells and external lattices."""
 
 from dataclasses import dataclass
+import json
 import math
 
 import numpy as np
 import xarray as xr
 
+from ._annular_aperture import aperture_moments, detector_planes, transverse_area
 from ._beam import BeamFrame
 from ._detector_geometry import HC_EV_NM
 from ._morphology_hdf5 import json_record
@@ -172,6 +174,7 @@ def orders(morphology, periodic, *, host, q_max_nm_inv, normalization="per_site"
         data_vars=dict(tensor=(("energy", "order", "component"), amplitude),
                        qz=(("energy", "order"), q_depth), q_abs=(("energy", "order"), absolute),
                        supported=(("energy", "order"), support), mass=(("energy", "order"), fixed),
+                       q_abs_cap=("energy", np.minimum(cap, np.sqrt(2)*2*np.pi*np.asarray(energies)/HC_EV_NM)),
                        H0=(("energy", "order"), h0), Hc=(("energy", "order"), hc), Hs=(("energy", "order"), hs)),
         coords=dict(energy=list(energies), order=np.arange(len(g)), h=("order", indices[:, 0]),
                     k=("order", indices[:, 1]), Gx=("order", g[:, 0]), Gy=("order", g[:, 1]),
@@ -182,49 +185,75 @@ def orders(morphology, periodic, *, host, q_max_nm_inv, normalization="per_site"
                    Fourier_origin="occupied_voxel_center", q_unit="nm^-1",
                    operator="signed continuous Ewald depth", host=host,
                    beam_field_lab=json_record(e0), native_order_count=int(native.sum()),
-                   direct_order_count=int(external.sum())),
+                   direct_order_count=int(external.sum()), lateral_nyquist_nm_inv=np.pi/pitch),
     )
 
 
-def order_powder(table, *, q_edges_nm_inv, radial="rho", wedge_deg=90., density=False):
-    """Accumulate signed order masses into annuli or accepted-area densities."""
+def _transverse(abs_q, k):
+    q = np.minimum(abs_q, np.sqrt(2)*k)
+    return q*np.sqrt(1-(q/(2*k))**2)
+
+
+def order_powder(table, *, q_edges_nm_inv, radial="rho", wedge_deg=90., density=False,
+                 wedge_azimuth_deg=0., detector=None):
+    """Return full-aperture values, observed order sums and coverage."""
     edges = np.asarray(q_edges_nm_inv, dtype=np.float64)
     if (edges.ndim != 1 or len(edges) < 2 or not np.isfinite(edges).all()
             or edges[0] < 0 or np.any(np.diff(edges) <= 0)):
         raise ValueError("Supply increasing, nonnegative finite acceptance edges.")
-    if radial not in ("rho", "q_abs") or not 0 < wedge_deg <= 180:
-        raise ValueError("Choose rho or q_abs edges and an opposite-sector width in (0, 180] degrees.")
+    if radial not in ("rho", "q_abs") or not 0 < wedge_deg <= 180 or not np.isfinite(wedge_azimuth_deg):
+        raise ValueError("Choose rho or q_abs edges, a wedge width in (0, 180] degrees and a finite azimuth.")
+    field = np.asarray(json.loads(table.attrs.get("beam_field_lab", "[1,0,0]")))
+    planes = detector_planes(BeamFrame.build(polarization=field), detector)
     value = np.broadcast_to(table.rho.values, table.q_abs.shape) if radial == "rho" else table.q_abs.values
-    half = math.radians(wedge_deg)/2
-    h0, hc = table.H0.values, table.Hc.values
-    power = np.stack((h0, (2*half*h0+np.sin(2*half)*hc)/np.pi,
-                      (2*half*h0-np.sin(2*half)*hc)/np.pi))
-    summed = np.zeros((3, len(table.energy), len(edges)-1), dtype=np.float64)
-    lost = np.zeros(len(table.energy))
-    for i, e in enumerate(table.energy.values):
+    harmonics = np.stack((table.H0.values, table.Hc.values, table.Hs.values), axis=-1)
+    observed = np.zeros((len(table.energy), len(edges)-1, 3), dtype=np.float64)
+    requested = np.empty_like(observed)
+    covered = np.full_like(observed, np.nan)
+    omitted = np.zeros(len(table.energy))
+    outside_aperture = np.zeros(len(table.energy))
+    for i, energy in enumerate(table.energy.values):
+        k = 2*np.pi*energy/HC_EV_NM
+        radius = _transverse(edges,k) if radial == "q_abs" else edges
         bin_index = np.searchsorted(edges, value[i], side="right")-1
         bin_index[value[i] == edges[-1]] = len(edges)-2
-        live = table.supported.values[i] & (bin_index >= 0) & (bin_index < len(edges)-1)
-        lost[i] = np.nansum(h0[i, ~live])
-        for j in range(3):
-            np.add.at(summed[j, i], bin_index[live], power[j, i, live])
-        if density:
-            radius = edges
-            if radial == "q_abs":
-                k = 2*np.pi*e/HC_EV_NM
-                cap = np.minimum(edges, math.sqrt(2)*k)
-                radius = cap*np.sqrt(1-(cap/(2*k))**2)
-            area = np.pi*np.diff(radius*radius)
-            scales = np.stack((area, area*2*half/np.pi, area*2*half/np.pi))
-            summed[:, i] = np.divide(summed[:, i], scales, out=np.full_like(scales, np.nan), where=scales > 0)
-    total, para, perp = summed
-    anisotropy = np.divide(para-perp, para+perp, out=np.full_like(para, np.nan), where=para+perp > 0)
-    dims = ("energy", "bin")
+        known = table.supported.values[i]
+        live = known & (bin_index >= 0) & (bin_index < len(edges)-1)
+        weights = aperture_moments(table.rho.values[live],k,field,planes,wedge_deg,wedge_azimuth_deg)
+        power = np.einsum("osc,oc->os",weights,harmonics[i,live])
+        np.add.at(observed[i], bin_index[live], power)
+        omitted[i] = harmonics[i,known & ~live,0].sum()
+        outside_aperture[i] = harmonics[i,live,0].sum()-power[:,0].sum()
+        for j,(lo,hi) in enumerate(zip(radius[:-1],radius[1:],strict=True)):
+            high = min(hi,k) if len(planes) else hi
+            requested[i,j] = transverse_area(lo,high,k,field,planes,wedge_deg,wedge_azimuth_deg)
+            if "q_abs_cap" in table and "lateral_nyquist_nm_inv" in table.attrs:
+                cap = _transverse(table.q_abs_cap.values[i],k)
+                stop = min(high,cap)
+                covered[i,j] = transverse_area(lo,stop,k,field,planes,wedge_deg,wedge_azimuth_deg,
+                                               lateral_cap=table.attrs["lateral_nyquist_nm_inv"])
+    coverage = np.clip(np.divide(covered, requested, out=np.full_like(covered,np.nan),
+                                 where=requested>0.),0.,1.)
+    # Two numerical integrations can differ at floating point precision even
+    # when the extra Nyquist constraints never clip the calibrated aperture.
+    valid = np.isclose(coverage,1.,rtol=0.,atol=4*np.finfo(float).eps)
+    coverage[valid] = 1.
+    full = np.divide(observed, requested, out=np.full_like(observed,np.nan),where=valid) if density else np.where(
+        valid, observed, np.nan,
+    )
+    total,para,perp = full.transpose(2,0,1)
+    anisotropy = np.divide(para-perp, para+perp, out=np.full_like(para,np.nan),where=para+perp>0.)
+    dims = ("energy","bin")
     return xr.Dataset(
-        dict(I=(dims, total), I_para=(dims, para), I_perp=(dims, perp), A=(dims, anisotropy),
-             lost_mass=("energy", lost)),
+        dict(I=(dims,total), I_para=(dims,para), I_perp=(dims,perp), A=(dims,anisotropy),
+             observed_I=(dims,observed[:,:,0]), observed_I_para=(dims,observed[:,:,1]),
+             observed_I_perp=(dims,observed[:,:,2]), valid=(dims,valid[:,:,0]),
+             coverage=(dims,coverage[:,:,0]), coverage_para=(dims,coverage[:,:,1]),
+             coverage_perp=(dims,coverage[:,:,2]), transverse_area_nm_inv2=(dims,requested[:,:,0]),
+             lost_mass=("energy",omitted), known_outside_aperture_mass=("energy",outside_aperture)),
         coords=dict(energy=table.energy.values, bin=np.arange(len(edges)-1),
-                    q_lower=("bin", edges[:-1]), q_upper=("bin", edges[1:])),
+                    q_lower=("bin",edges[:-1]), q_upper=("bin",edges[1:])),
         attrs=dict(radial=radial, measure="mean_per_transverse_area" if density else "accepted_mass",
-                   normalization=table.attrs["normalization"], total_chi_wedge_deg=wedge_deg),
+                   observed_measure="known_order_mass", normalization=table.attrs["normalization"],
+                   total_chi_wedge_deg=wedge_deg, wedge_azimuth_deg=wedge_azimuth_deg),
     )

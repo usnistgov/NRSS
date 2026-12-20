@@ -132,12 +132,12 @@ def orders(morphology, periodic, *, host, q_max_nm_inv, normalization="per_site"
                     normalization=normalization)
 
 
-def order_powder(table, *, q_edges_nm_inv, radial="rho", wedge_deg=90., density=False):
-    """Integrate order masses or densities in annuli and opposite sectors."""
+def order_powder(table, *, q_edges_nm_inv, radial="rho", wedge_deg=90., density=False,
+                 wedge_azimuth_deg=0., detector=None):
+    """Reduce periodic orders over known transverse apertures."""
     from ._structure_orders import order_powder as reduce
-
-    return reduce(table, q_edges_nm_inv=q_edges_nm_inv, radial=radial,
-                  wedge_deg=wedge_deg, density=density)
+    return reduce(table, q_edges_nm_inv=q_edges_nm_inv, radial=radial, wedge_deg=wedge_deg, density=density,
+                  wedge_azimuth_deg=wedge_azimuth_deg, detector=detector)
 
 
 def table(*, q_nm_inv, values, radial="q", tail=None):

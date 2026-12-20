@@ -86,3 +86,81 @@ def test_external_lattice_continuous_targeted_sums():
     assert table.attrs["direct_order_count"] == len(table.order)
     assert np.unique(np.around(table.rho, 12)).size == 3
     assert np.count_nonzero(table.supported) == 18
+
+
+
+def _coverage_table(cap=.8):
+    import xarray as xr
+
+    energy = np.array([284.8,285.4,290.])
+    k = 2*np.pi*energy/HC_EV_NM
+    rho = np.array([.34,.69,.78])
+    depth = -rho**2/(k[:,None]+np.sqrt(k[:,None]**2-rho**2))
+    q = np.hypot(rho,depth)
+    dims = ("energy","order")
+    h = np.broadcast_to([8.,3.,2.],q.shape)
+    return xr.Dataset(dict(q_abs=(dims,q), q_abs_cap=("energy",np.full(3,cap)),
+                           supported=(dims,q<=cap), H0=(dims,h), Hc=(dims,h*.1), Hs=(dims,h*.35)),
+                      coords=dict(energy=energy,order=np.arange(len(rho)),rho=("order",rho)),
+                      attrs=dict(normalization="per_site",lateral_nyquist_nm_inv=2.))
+
+
+def test_coverage_empty_partial_outside_and_serialization(tmp_path):
+    import xarray as xr
+
+    table = _coverage_table()
+    edges = [0.,.1,.3,.4,.9,1.1]
+    result = sf.order_powder(table,q_edges_nm_inv=edges,wedge_deg=70.,wedge_azimuth_deg=23.)
+    np.testing.assert_array_equal(result.I[:,0],0.)
+    np.testing.assert_array_equal(result.coverage[:,0],1.)
+    assert np.isnan(result.I[:,3:]).all()
+    np.testing.assert_array_equal(result.coverage[:,4],0.)
+    np.testing.assert_allclose(result.coverage[:,3],[.66283407045,.66315172135,.66552191203],rtol=5e-8)
+    np.testing.assert_array_equal(result.observed_I[:,3],3.)
+    np.testing.assert_array_equal(result.observed_I[:,4],0.)
+    alpha,u = np.deg2rad([23.,70.])
+    para = 8*(u+(.1*np.cos(2*alpha)+.35*np.sin(2*alpha))*np.sin(u))/np.pi
+    np.testing.assert_allclose(result.I_para[:,2],para)
+    assert np.all(sf.order_powder(table,q_edges_nm_inv=[0.,.2]).lost_mass == 11.)
+    path = tmp_path/"orders.nc"
+    table.to_netcdf(path)
+    with xr.open_dataset(path) as restored:
+        xr.testing.assert_identical(sf.order_powder(restored,q_edges_nm_inv=edges,wedge_deg=70.,
+                                                    wedge_azimuth_deg=23.),result)
+    legacy = sf.order_powder(table.drop_vars("q_abs_cap"),q_edges_nm_inv=edges)
+    assert np.isnan(legacy.coverage).all() and np.isnan(legacy.I).all()
+    np.testing.assert_array_equal(legacy.observed_I,result.observed_I)
+
+
+def test_moving_order_crosses_full_q_bin_and_shifted_detector():
+    table = _coverage_table()
+    boundary = (table.q_abs.values[0,1]+table.q_abs.values[-1,1])/2
+    moving = sf.order_powder(table,q_edges_nm_inv=[.6,boundary,.75],radial="q_abs")
+    np.testing.assert_array_equal(moving.observed_I[[0,-1]],[[0.,3.],[3.,0.]])
+    assert moving.valid.all()
+
+    detector = dict(kind="physical",shape_yx=(10,14),distance_mm=95.,
+                    center_px=(2.5,8.5),pitch_mm=(5.,5.))
+    clipped = sf.order_powder(table,q_edges_nm_inv=[.1,.6],wedge_deg=64.,wedge_azimuth_deg=31.,detector=detector)
+    assert clipped.valid.all()
+    beta = (np.arange(32768)+.5)*2*np.pi/32768
+    k = 2*np.pi*float(table.energy[0])/HC_EV_NM
+    radius = float(table.rho[0])
+    x = 95*radius/np.sqrt(k*k-radius*radius)*np.cos(beta)/5+2.5
+    y = 95*radius/np.sqrt(k*k-radius*radius)*np.sin(beta)/5+8.5
+    accepted = (x>=-.5)&(x<=13.5)&(y>=-.5)&(y<=9.5)
+    harmonic = 8*(1+.1*np.cos(2*beta)+.35*np.sin(2*beta))
+    fields = [accepted]
+    for alpha in np.deg2rad([31.,121.]):
+        fields.append(accepted & (abs((beta-alpha+np.pi/2)%np.pi-np.pi/2)<=np.deg2rad(32.)))
+    for name,mask in zip(("I","I_para","I_perp"),fields,strict=True):
+        np.testing.assert_allclose(clipped[name][0,0],(harmonic*mask).mean(),atol=8e-4)
+    np.testing.assert_allclose(clipped.known_outside_aperture_mass[0],8.-clipped.I[0,0])
+
+
+def test_square_nyquist_area_is_not_a_circular_cap():
+    table = _coverage_table()
+    table.attrs["lateral_nyquist_nm_inv"] = .4
+    result = sf.order_powder(table,q_edges_nm_inv=[0.,.6])
+    np.testing.assert_allclose(result.coverage, .8**2/(np.pi*.6**2), rtol=1e-7)
+    assert np.isnan(result.I).all()
