@@ -117,3 +117,103 @@ def test_pose_chunk_and_single_exposure_lifecycle(monkeypatch):
         single.release_runtime()
     assert converted.sizes["pose"] == 1
     np.testing.assert_array_equal(converted.isel(pose=0), expected.isel(pose=1))
+
+
+@pytest.mark.cpu
+@pytest.mark.parametrize("extra", [
+    {"interpolation": "linear_intensity"},
+    {"k_in": (0, 0, 1)},
+    {"powder": "3d"},
+    {"virtual_z_pad_to": 8, "virtual_pad_material": 1},
+])
+def test_intrinsic_section_rejects_ray_and_fill_options(extra):
+    options = dict(detector=dict(kind="fourier_section", plane="xz", qx=[0.], qz=[0.], quantity="tensor"))
+    with pytest.raises(BackendOptionError):
+        normalize_backend_options("cupy-rsoxs", {**options, **extra})
+
+
+def direct_scalar_section(model, points):
+    """Explicit sums at each signed interpolation donor, including raw DC."""
+    shape = np.asarray(model.NumZYX)
+    pitch = model.PhysSize
+    xyz = ((np.indices(shape).reshape(3, -1).T - (shape - 1) / 2) * pitch)[:, ::-1]
+    material = model.materials[1]
+    logical = points[:, ::-1]*shape*pitch/(2*np.pi) + shape//2
+    legal = ((logical >= 0) & (logical <= shape - 1)).all(axis=-1)
+    result = np.full((len(model.Energies), len(points)), complex(np.nan, np.nan))
+    from itertools import product
+
+    for i, loc in enumerate(logical):
+        if not legal[i]:
+            continue
+        lower = np.floor(loc).astype(int)
+        frac = loc - lower
+        raw = 0j
+        for corner in product((0, 1), repeat=3):
+            choose = np.asarray(corner, dtype=bool)
+            weight = np.where(choose, frac, 1-frac).prod()
+            if weight == 0:
+                continue
+            donor = ((lower + corner - shape//2) * (2*np.pi/(shape*pitch)))[::-1]
+            raw += weight * np.sum(material.Vfrac.ravel() * np.exp(-1j * (xyz @ donor))) * pitch**3
+        for eidx, energy in enumerate(model.Energies):
+            delta, beta = material.opt_constants[energy][:2]
+            result[eidx, i] = raw * (complex(1-delta, beta)**2 - 1)
+    return result
+
+
+@pytest.mark.gpu
+@pytest.mark.physics_validation
+def test_intrinsic_affine_section_registered_tensor_and_quantities():
+    u = np.array([1, 2, -1]) / np.sqrt(6.)
+    v = np.array([1, 0, 1]) / np.sqrt(2.)
+    origin = np.array([.07, .01, -.12])
+    qu, qv = np.array([.38, .12, -.24]), np.array([-.2, .13])
+    detector = dict(kind="fourier_section", plane="affine", quantity="tensor",
+                    origin_q=origin, u=u, v=v, qu=qu, qv=qv)
+    model = sample({"detector": detector}, scalar=True)
+    points = origin + qv[:, None, None]*v + qu[None, :, None]*u
+    ref = direct_scalar_section(model, points.reshape(-1, 3)).reshape(2, 2, 3)
+    try:
+        tensor = model.run(stdout=False, stderr=False)
+    finally:
+        model.release_runtime()
+    assert tensor.dims == ("energy", "qv", "qu", "component")
+    assert tensor.attrs["units"] == "nm^3"
+    np.testing.assert_array_equal(tensor.qu, qu)
+    np.testing.assert_array_equal(tensor.qv, qv)
+    for key in ("xx", "yy", "zz"):
+        np.testing.assert_allclose(tensor.sel(component=key), ref, rtol=4e-6, atol=2e-7)
+    np.testing.assert_array_equal(tensor.sel(component=["xy", "xz", "yz"]), 0)
+    det = dict(kind="fourier_section", plane="xz", qx=[0., .18], qz=[0., .15])
+    scalar = solve({"detector": {**det, "quantity": "scalar_power"}}, scalar=True)
+    field = solve({"detector": {**det, "quantity": "field_power", "field_xyz": [3, 0, 4]}}, scalar=True)
+    tensor_power = solve({"detector": {**det, "quantity": "tensor_power"}}, scalar=True)
+    np.testing.assert_allclose(field, scalar, rtol=2e-6)
+    np.testing.assert_allclose(tensor_power, 3*scalar, rtol=2e-6)
+    with pytest.raises(ValueError, match="requires a scalar response"):
+        solve({"detector": {**det, "quantity": "scalar_power"}})
+
+
+@pytest.mark.gpu
+@pytest.mark.physics_validation
+def test_intrinsic_origin_q_cap_and_vacuum_padding():
+
+    det = dict(kind="fourier_section", plane="xz", qx=[0., .2, .4, 10.], qz=[0.], quantity="tensor")
+    opt = {"detector": det}
+    model = sample(opt, scalar=True)
+    ref = direct_scalar_section(model, np.array([[qx, 0., 0.] for qx in det["qx"]]))
+    try:
+        native = model.run(stdout=False, stderr=False)
+    finally:
+        model.release_runtime()
+    np.testing.assert_allclose(native.sel(component="xx")[:, 0], ref, rtol=5e-6, atol=2e-7)
+    assert np.isnan(native.values[:, 0, -1].real).all() and np.isnan(native.values[:, 0, -1].imag).all()
+    cutoff = solve({**opt, "q_max": np.nextafter(.2, 0.)}, scalar=True)
+    np.testing.assert_array_equal(cutoff.values[:, :, :1], native.values[:, :, :1])
+    assert np.isnan(cutoff.values[:, 0, 1:]).all()
+    for pad in ({"virtual_z_pad_to": 12}, {"virtual_z_pad_to": 10, "virtual_z_method": "residues"},
+                {"virtual_3d_pad_to": (10, 14, 18)}):
+        padded = solve({**opt, **pad}, scalar=True)
+        np.testing.assert_allclose(padded.values[:, 0, 0], native.values[:, 0, 0], rtol=2e-6, atol=2e-7)
+        assert padded.attrs["forward_origin"] == "raw"

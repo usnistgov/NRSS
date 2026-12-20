@@ -167,6 +167,7 @@ class FourierRayPlan:
     omit_forward: bool = False
     beam_z_only: bool = False
     flat_powder: bool = False
+    invariant_axes: tuple = ()
 
     @classmethod
     def build(cls, morphology, runtime, fft_shape):
@@ -212,6 +213,9 @@ class FourierRayPlan:
         return self.tile_for_rays(*self.detector.rays(energy, pixels, xp), xp, span=span)
 
     def tile_for_rays(self, q, outgoing, valid, omega, xp, *, span=None):
+        return self._tile_for_points(q, valid, xp, span=span, outgoing=outgoing, omega=omega)
+
+    def _tile_for_points(self, q, valid, xp, *, span=None, outgoing=None, omega=None):
         shape = self.fft_shape
         center = xp.asarray([n//2 for n in shape])
         end = xp.asarray(shape) - 1
@@ -225,6 +229,9 @@ class FourierRayPlan:
         if self.omit_forward and (not fused or 1 in shape):
             singleton = end == 0
             unresolved = xp.any(singleton & (xp.abs(logical - center) >= 2e-10), axis=1)
+        invariant = xp.ones(len(q), dtype=xp.bool_) if self.invariant_axes else True
+        for axis in self.invariant_axes:
+            invariant &= xp.abs(logical[:, axis] - center[axis]) < 2e-10
         # A singleton spatial axis has no resolved variation in its q component.
         for axis, size in enumerate(shape):
             if size == 1:
@@ -232,7 +239,7 @@ class FourierRayPlan:
         nearest = xp.rint(logical)
         logical = xp.where(xp.abs(logical - nearest) < 2e-10, nearest, logical)
         in_fft = xp.all((logical >= 0) & (logical <= end), axis=1)
-        reason = xp.where(valid, xp.where(in_fft, 0, _OUTSIDE_FFT), _OUTSIDE_RAY)
+        reason = xp.where(valid, xp.where(in_fft & invariant, 0, _OUTSIDE_FFT), _OUTSIDE_RAY)
         if self.q_max is not None:
             outside_q = xp.linalg.norm(q, axis=1) > self.q_max
             reason = xp.where((reason == 0) & outside_q, _OUTSIDE_Q_MAX, reason)
@@ -241,7 +248,8 @@ class FourierRayPlan:
         lower = xp.floor(safe).astype(xp.int64)
         upper = xp.minimum(lower + 1, end)
         fraction = safe - lower
-        tile = _RayTile(span, outgoing.T.astype(xp.float32), omega, reason, lower, upper, fraction)
+        out = None if outgoing is None else outgoing.T.astype(xp.float32)
+        tile = _RayTile(span, out, omega, reason, lower, upper, fraction)
         if self.omit_forward:
             if fused:
                 kernel = _forward_support_kernel(xp, xp.cuda.Device().id)

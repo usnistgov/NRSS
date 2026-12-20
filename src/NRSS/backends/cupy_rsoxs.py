@@ -1113,8 +1113,21 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
             )
         if increment_angle and (not math.isfinite(span := (end_angle - start_angle) / increment_angle) or span < 0):
             raise ValueError("EAngleRotation increment must advance from the start angle toward the end angle.")
-        if "sample_rotation_angles" in morphology._backend_options and self._num_angles(morphology) != 1:
+        options = morphology._backend_options
+        if "sample_rotation_angles" in options and self._num_angles(morphology) != 1:
             raise ValueError("A pose scan uses one lab field. Set EAngleRotation to [0, 1, 0] for the default field.")
+        section = options.get("detector", {})
+        if section.get("kind") == "fourier_section":
+            if self._num_angles(morphology) != 1 or start_angle != 0:
+                raise ValueError("A Fourier section requires neutral EAngleRotation=[0, 1, 0].")
+            if section["quantity"] == "scalar_power":
+                for material in morphology.materials.values():
+                    if morphology._material_is_explicit_isotropic(material):
+                        continue
+                    optical = material.opt_constants or {}
+                    if any(tuple(optical[e][:2]) != tuple(optical[e][2:])
+                           for e in morphology.Energies if e in optical):
+                        raise ValueError("scalar_power requires a scalar response. Use tensor_power for anisotropy.")
         self._virtual_padding_shape(morphology)
 
     def _shape_tuple(self, morphology, shape_override=None):

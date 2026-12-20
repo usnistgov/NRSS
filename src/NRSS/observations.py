@@ -44,3 +44,53 @@ def pose_q(result, *, energy_index=0, pose_index=0, rows=slice(None), columns=sl
     rotation = axis_rotations(geometry["sample_rotation_axis_lab"],
                               [np.deg2rad(float(result.angle_deg[pose_index]))])[0]
     return np.where(valid[:, None], q @ rotation, np.nan).reshape(iy.size, ix.size, 3)
+
+
+def _coordinate_axis(value, name):
+    axis = np.asarray(value, dtype=np.float64)
+    if (axis.ndim != 1 or not axis.size or not np.isfinite(axis).all()
+            or not (np.all(axis[:-1] < axis[1:]) or np.all(axis[:-1] > axis[1:]))):
+        raise ValueError(f"{name} must be a nonempty, finite, strictly monotone 1D coordinate array.")
+    return tuple(axis.tolist())
+
+
+def normalize_fourier_section(settings):
+    """Normalize intrinsic sample coordinates before any beam or GPU setup."""
+    from ._beam import unit_vector
+
+    detector = dict(settings)
+    plane = detector.get("plane")
+    quantity = detector.get("quantity")
+    if quantity not in ("tensor", "scalar_power", "field_power", "tensor_power"):
+        raise ValueError("A Fourier section requires quantity='tensor', 'scalar_power', 'field_power' or 'tensor_power'.")
+    keys = {"kind", "plane", "quantity"}
+    if plane == "affine":
+        position = np.asarray(detector.get("origin_q"), dtype=np.float64)
+        if position.shape != (3,) or not np.isfinite(position).all():
+            raise ValueError("origin_q must be a finite XYZ point in nm^-1.")
+        detector["origin_q"] = tuple(position.tolist())
+        u, v = (unit_vector(detector.get(key), key) for key in ("u", "v"))
+        if abs(np.dot(u, v)) > 1e-12:
+            raise ValueError("Affine Fourier axes u and v must be orthogonal.")
+        detector["u"], detector["v"] = u, v
+        axes = ("qu", "qv")
+        keys.update(("origin_q", "u", "v"))
+    elif plane in ("xy", "xz", "yz"):
+        axes = tuple("q" + c for c in plane)
+        held = next("q" + c for c in "xyz" if c not in plane)
+        value = np.asarray(detector.get(held, 0.), dtype=np.float64)
+        if value.ndim != 0 or not np.isfinite(value):
+            raise ValueError(f"{held} must be a finite scalar offset in nm^-1.")
+        detector[held] = float(value)
+        keys.add(held)
+    else:
+        raise ValueError("A Fourier section requires plane='xy', 'xz', 'yz' or 'affine'.")
+    keys.update(axes)
+    for key in axes:
+        detector[key] = _coordinate_axis(detector.get(key), key)
+    if quantity == "field_power":
+        detector["field_xyz"] = unit_vector(detector.get("field_xyz"), "field_xyz")
+        keys.add("field_xyz")
+    if unknown := sorted(detector.keys() - keys):
+        raise ValueError(f"Unsupported Fourier section option(s): {', '.join(unknown)}.")
+    return detector

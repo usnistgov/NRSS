@@ -261,11 +261,12 @@ def _native_indices(runtime, cp, shape, indices, real_transform, order="legacy_i
     return (z * ny + y) * (nx // 2 + 1) + x, reflect
 
 
-def _transform_basis(cp, field, shape, execution, *, dc_phase_aligned=False):
+def _transform_basis(cp, field, shape, execution, *, dc_phase_aligned=False, raw_dc=False):
     transformed = cp.fft.rfftn(field)
     if execution is not None:
         execution.record_fft("basis_rfftn_r2c", field)
-    _repair_r2c_dc(transformed, shape, phase_aligned=dc_phase_aligned)
+    if not raw_dc:
+        _repair_r2c_dc(transformed, shape, phase_aligned=dc_phase_aligned)
     return transformed
 
 
@@ -382,7 +383,7 @@ def _nonzero_basis_rows(runtime, cp, materials, counts, coefficients):
 def build_energy_basis(
     runtime, morphology, cp, materials, energies, window, mode, execution, *,
     shape_override=None, recorder=None, xyz_plan=None, pixel_region=None, ray_plan=None,
-    ray_support_counts=None, dc_phase_aligned=False,
+    ray_support_counts=None, dc_phase_aligned=False, raw_dc=False,
 ):
     if ray_plan is None:
         detector = runtime._detector_geometry(morphology, cp, shape_override=shape_override)
@@ -399,7 +400,7 @@ def build_energy_basis(
     region_options = {} if pixel_region is None else {"pixel_region": pixel_region}
     pair = None
     if (len(materials) == 2 and order == "physical" and window is None
-            and shape_override is None and xyz_plan is None and not dc_phase_aligned
+            and shape_override is None and xyz_plan is None and not (dc_phase_aligned or raw_dc)
             and hasattr(cp, "RawKernel") and getattr(morphology, "WindowingType", None) == 0
             and morphology.backend_options.get("interpolation") != "linear_amplitude"):
         from ._cupy_scalar_pair import plan_scalar_pair
@@ -412,7 +413,7 @@ def build_energy_basis(
         # uses only those modes. This identity does not extend to a taper or pad.
         coefficients, counts = pair.coefficients, ()
     xyz = shape_override is not None and "virtual_3d_pad_to" in morphology.backend_options
-    if xyz and morphology._backend_runtime_state.get(
+    if raw_dc or xyz and morphology._backend_runtime_state.get(
         XYZ_PRUNE_ZERO_FIELDS_KEY, xyz_plan.prune_zero_fields if xyz_plan is not None else False,
     ):
         with recorder.range("zpad_optical_prune"):
@@ -443,7 +444,8 @@ def build_energy_basis(
 
         with recorder.range("zpad_plan"):
             options = morphology.backend_options
-            stencil = dc_indices(shape_override, phase_aligned=dc_phase_aligned)
+            stencil = (np.empty(0, dtype=np.int64) if raw_dc
+                       else dc_indices(shape_override, phase_aligned=dc_phase_aligned))
             dc_phases = None
             if dc_phase_aligned:
                 logical = np.asarray(shape_override)
@@ -451,7 +453,8 @@ def build_energy_basis(
                 dc_phases = cp.asarray(np.exp(2j*np.pi*(signed @ ((logical-1)/(2*logical)))),
                                        dtype=cp.complex64)
             if ray_plan is not None:
-                indices = cp.union1d(indices, cp.asarray(stencil))
+                if not raw_dc:
+                    indices = cp.union1d(indices, cp.asarray(stencil))
             elif xyz:
                 from ._cupy_xyz_endpoints import XYZ_ENDPOINT_PLAN_KEY, xyz_endpoints
 
@@ -507,10 +510,14 @@ def build_energy_basis(
         window_scalar, window_tensor = _windowed_basis_kernels(cp)
 
     def capture(row):
-        if virtual is not None:
-            virtual.capture(cp, buffer, values[row], recorder)
+        if raw_dc and not indices.size:
             return
-        transformed = _transform_basis(cp, buffer, shape, execution, dc_phase_aligned=dc_phase_aligned)
+        if virtual is not None:
+            virtual.capture(cp, buffer, values[row], recorder, repair_dc=not raw_dc)
+            return
+        transformed = _transform_basis(
+            cp, buffer, shape, execution, dc_phase_aligned=dc_phase_aligned, raw_dc=raw_dc,
+        )
         samples = transformed.ravel()[native]
         if reflect is not None:
             samples = cp.where(reflect, samples.conj(), samples)

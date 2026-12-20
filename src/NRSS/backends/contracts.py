@@ -712,7 +712,14 @@ def normalize_backend_options(
                     raise ValueError("polarization_angle_deg must be finite.")
                 normalized_options["polarization_angle_deg"] = angle
             if "detector" in options:
-                normalized_options["detector"] = normalize_detector(options["detector"])
+                detector = options["detector"]
+                if isinstance(detector, Mapping) and detector.get("kind") == "fourier_section":
+                    from ..observations import normalize_fourier_section
+
+                    detector = normalize_fourier_section(detector)
+                else:
+                    detector = normalize_detector(detector)
+                normalized_options["detector"] = detector
             if "interpolation" in options:
                 method = options["interpolation"]
                 if method not in ("nearest", "linear_intensity", "linear_amplitude"):
@@ -739,6 +746,18 @@ def normalize_backend_options(
         except (TypeError, ValueError, OverflowError) as exc:
             raise BackendOptionError(str(exc)) from exc
         normalized_options.update(sample_rotation_axis=axis, sample_rotation_angles=tuple(angles.tolist()))
+    if normalized_options.get("detector", {}).get("kind") == "fourier_section":
+        if options.keys() & {"k_in", "polarization", "polarization_angle_deg", *pose_keys}:
+            raise BackendOptionError("A Fourier section is in specimen coordinates and cannot take ray or pose options.")
+        if (normalized_options.get("result_layout") != "detector"
+                or normalized_options.get("fourier_order") != "physical"
+                or options.get("powder", "none") != "none"):
+            raise BackendOptionError("A Fourier section requires the detector layout, physical order and no powder.")
+        if normalized_options.get("interpolation", "linear_amplitude") != "linear_amplitude":
+            raise BackendOptionError("A Fourier section requires registered linear_amplitude interpolation.")
+        if normalized_options.get("virtual_pad_material") is not None:
+            raise BackendOptionError("A Fourier section currently supports vacuum padding.")
+        normalized_options["interpolation"] = "linear_amplitude"
     return normalized_options
 
 

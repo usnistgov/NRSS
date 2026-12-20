@@ -89,7 +89,9 @@ def _allocate_result_storage(
 
 
 def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_xarray):
-    if "sample_rotation_angles" in morphology._backend_options:
+    options = morphology._backend_options
+    if ("sample_rotation_angles" in options
+            or options.get("detector", {}).get("kind") == "fourier_section"):
         from ._cupy_observations import run_observation
 
         return run_observation(runtime, morphology, cp, return_xarray=return_xarray)
