@@ -329,9 +329,54 @@ def _anisotropy(mass,area):
     return np.divide(x-y,x+y,out=np.full_like(x,np.nan),where=x+y>0.)
 
 
-def _contract_tile(xp,factors,q,projected):
-    weights = xp.stack([structure._weights(factor,q,xp) for factor in factors])
+def _planar(factor):
+    """Whether scalar positional power depends on common transverse q only."""
+    p = dict(factor.parameters)
+    if factor.kind == "coordinates":
+        return np.ptp(np.asarray(p["xyz_nm"])[:,2]) == 0.
+    if factor.kind == "lattice":
+        dz = np.asarray(p["vectors_nm"])[:,2]
+        return (not np.any(dz[np.asarray(p["repeats"])>1])
+                and np.ptp(np.asarray(p["fractional_basis"]) @ dz) == 0.)
+    return factor.kind == "unity" or (factor.kind == "table" and p["radial"] == "rho")
+
+
+def _position_plan(xp,factors):
+    grouped,other = {},[]
+    for i,factor in enumerate(factors):
+        p = dict(factor.parameters)
+        if factor.kind == "lattice" and len(p["fractional_basis"]) == 1:
+            grouped.setdefault(len(p["repeats"]),[]).append((i,p["vectors_nm"],p["repeats"]))
+        else:
+            other.append((i,factor))
+    lattices = []
+    for part in grouped.values():
+        i,vectors,repeats = zip(*part,strict=True)
+        lattices.append((xp.asarray(i),xp.asarray(vectors).transpose(0,2,1),xp.asarray(repeats)[:,None,:]))
+    return other,lattices,len(factors)
+
+
+def _contract_tile(xp,plan,q,projected):
+    other,lattices,count = plan
+    weights = xp.empty((count,len(q)),dtype=xp.float64)
+    for i,vectors,repeats in lattices:
+        weights[i] = structure._lattice_chains(xp,q @ vectors,repeats)
+    for i,factor in other:
+        weights[i] = structure._weights(factor,q,xp)
     return weights @ projected
+
+
+def _accumulate_tile(xp,plan,q,projected,stats):
+    error = MemoryError if xp is np else xp.cuda.memory.OutOfMemoryError
+    try:
+        return _contract_tile(xp,plan,q,projected)
+    except error:
+        if len(q) == 1:
+            raise
+    stats["positional_retries"] += 1
+    middle = len(q)//2
+    return (_accumulate_tile(xp,plan,q[:middle],projected[:middle],stats)
+            + _accumulate_tile(xp,plan,q[middle:],projected[middle:],stats))
 
 
 def _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,shift,stats,*,check):
@@ -358,25 +403,32 @@ def _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,shift,stats,*,check):
             joint = xp.concatenate((orbits,accepted),axis=2)*xp.asarray(dr)[:,None,None]
             channels.append(joint.reshape(-1,6))
         data.append((zq,xp.concatenate(channels,axis=1)))
-    total = xp.zeros((len(factors),len(indices),12 if check else 6),dtype=xp.float64)
+    stride = 12 if check else 6
+    total = xp.zeros((len(factors),len(indices),stride),dtype=xp.float64)
+    planar,depth = [],[]
+    for i,factor in enumerate(factors):
+        (planar if len(indices)>1 and _planar(factor) else depth).append(i)
+    tasks = []
+    if planar:
+        xy_flat = xy.reshape(-1,2)
+        q = xp.concatenate((xy_flat,xp.zeros((len(xy_flat),1))),axis=1)
+        projected = xp.concatenate([proj for _,proj in data],axis=1)
+        tasks.append((planar,slice(None),q,projected,len(indices)))
+    if depth:
+        tasks.extend((depth,slice(i,i+1),q,proj,1) for i,(q,proj) in enumerate(data))
+    tasks = [(xp.asarray(ids),group,q,proj,count,_position_plan(xp,[factors[i] for i in ids]))
+             for ids,group,q,proj,count in tasks]
     tile = 256
-    error = MemoryError if xp is np else xp.cuda.memory.OutOfMemoryError
     for first in range(0,nr*na,tile):
         last = min(nr*na,first+tile)
         sl = slice(first,last)
-        for i,(q,proj) in enumerate(data):
-            try:
-                contribution = _contract_tile(xp,factors,q[sl],proj[sl])
-            except error:
-                mid = (first+last)//2
-                if mid == first:
-                    raise
-                stats["positional_retries"] += 1
-                contribution = (_contract_tile(xp,factors,q[first:mid],proj[first:mid])
-                                + _contract_tile(xp,factors,q[mid:last],proj[mid:last]))
-            stats["position_node_evaluations"] += (last-first)*len(factors)
+        for ids,group,q,proj,count,plan in tasks:
+            contribution = _accumulate_tile(xp,plan,q[sl],proj[sl],stats)
+            evaluations = (last-first)*len(ids)
+            stats["position_node_evaluations"] += evaluations
+            stats["avoided_position_node_evaluations"] += evaluations*(count-1)
             stats["committed_tiles"] += 1
-            total[:,i] += contribution
+            total[ids,group] += contribution.reshape(len(ids),count,stride)
     result = _to_host(xp,total)
     if xp is not np:
         stats["device_to_host_transfers"] += 1
@@ -386,7 +438,8 @@ def _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,shift,stats,*,check):
 
 def _replay_stats():
     return dict(position_node_evaluations=0,interpolation_ffts=0,positional_retries=0,
-                committed_tiles=0,device_to_host_transfers=0,device_to_host_bytes=0,refinements=[])
+                avoided_position_node_evaluations=0,committed_tiles=0,device_to_host_transfers=0,
+                device_to_host_bytes=0,refinements=[])
 
 
 def _resolve(xp,meta,factors,j,pairs,stats):

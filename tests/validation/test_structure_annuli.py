@@ -103,3 +103,55 @@ def test_annulus_clipped_q_limit_and_unsupported_pairing():
     assert np.isnan(result.I[:,2]).all()
     with pytest.raises(ValueError,match="normal-incidence"):
         sf.prepare(_model(dict(sample_rotation_axis=(0.,1.,0.),sample_rotation_angles=(0.,))),host=2,annuli=spec)
+
+
+def test_positional_sharing_dispatch_preserves_harmonics_and_retry(monkeypatch):
+    from NRSS import _structure_annuli as impl
+
+    lo,hi = .35,.43
+    energies = [270.,325.,360.]
+    spec = sf.annuli([lo,hi],wedge_deg=67.,wedge_azimuth_deg=31.)
+    meta = dict(field=(1.,0.,0.),energies=energies,planes=[],annuli=spec)
+    table = dict(q_nm_inv=[0.,.6],values=[1.,11.])
+    factors = (
+        sf.triangular(spacing_nm=20.93,repeats=(15,17),azimuth_deg=12.),
+        sf.from_coordinates(xyz_nm=[(0.,0.,12.),(9.,3.,12.)]),
+        sf.table(**table,radial="rho"),
+        sf.from_coordinates(xyz_nm=[(0.,0.,0.),(0.,0.,12.)]),
+        sf.table(**table,radial="q"),
+        sf.lattice(vectors_nm=[[18.,0.,3.],[0.,14.,0.]],repeats=(2,2)),
+    )
+    rng = np.random.default_rng(24)
+    pairs = [(rng.uniform(.2,1.,(6,16,3)),rng.uniform(.2,1.,(5,12,3))) for _ in energies]
+
+    def evaluate():
+        stats = impl._replay_stats()
+        values = impl._replay_grid(np,meta,factors,[0,1,2],pairs,lo,hi,16,96,.5,stats,check=True)
+        return values,stats
+
+    shared,stats = evaluate()
+    np.testing.assert_array_equal([impl._planar(f) for f in factors],[True,True,True,False,False,False])
+    assert stats["avoided_position_node_evaluations"] == 16*96*3*2
+    with monkeypatch.context() as ctx:
+        ctx.setattr(impl,"_planar",lambda _:False)
+        separate,off = evaluate()
+    np.testing.assert_allclose(shared,separate,atol=1e-13,rtol=1e-13)
+    assert stats["position_node_evaluations"] + stats["avoided_position_node_evaluations"] == off["position_node_evaluations"]
+
+    original = impl._contract_tile
+    calls = 0
+
+    def fail_once_after_progress(*args):
+        nonlocal calls
+        contribution = original(*args)
+        calls += 1
+        if calls == 5:
+            raise MemoryError("injected after earlier tiles were committed")
+        return contribution
+
+    monkeypatch.setattr(impl,"_contract_tile",fail_once_after_progress)
+    retried,after = evaluate()
+    assert after["positional_retries"] == 1
+    for field in ("committed_tiles","position_node_evaluations","avoided_position_node_evaluations"):
+        assert after[field] == stats[field]
+    np.testing.assert_allclose(retried,shared,atol=1e-13,rtol=1e-13)

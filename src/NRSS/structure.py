@@ -196,6 +196,12 @@ def _py_hardsphere(q, radius, eta, xp):
     return 1/(1 + 24*eta*(a*terms[0] + b*terms[1] + c*terms[2]))
 
 
+def _lattice_chains(xp, angular, counts):
+    cycles = angular/(2*np.pi)
+    residual = cycles - xp.rint(cycles)
+    return (counts * (xp.sinc(counts*residual) / xp.sinc(residual))**2).prod(axis=-1)
+
+
 def _weights(factor, q, xp):
     settings = dict(factor.parameters)
     if factor.kind == "unity":
@@ -204,13 +210,8 @@ def _weights(factor, q, xp):
         return _phase_power(q, xp.asarray(settings["xyz_nm"]), xp)
     if factor.kind == "lattice":
         vectors = xp.asarray(settings["vectors_nm"])
-        angular = q @ vectors.T
-        cycles = angular/(2*np.pi)
-        residual = cycles - xp.rint(cycles)
-        counts = xp.asarray(settings["repeats"])
-        chains = counts * (xp.sinc(counts*residual) / xp.sinc(residual))**2
         basis = xp.asarray(settings["fractional_basis"]) @ vectors
-        return chains.prod(axis=1) * _phase_power(q, basis, xp)
+        return _lattice_chains(xp,q @ vectors.T,xp.asarray(settings["repeats"])) * _phase_power(q, basis, xp)
     if factor.kind == "table":
         radial = q if settings["radial"] == "q" else q[:, :2]
         rho = xp.linalg.norm(radial, axis=1)
