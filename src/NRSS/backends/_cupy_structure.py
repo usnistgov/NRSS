@@ -13,7 +13,7 @@ from ._cupy_energy_basis import build_energy_basis
 from ._cupy_observations import PosePlan
 from ._cupy_powder import PowderOutput
 from ._cupy_rays import FourierRayPlan, _cross_powers, _intensity, _polarized_field
-from ._cupy_structure_fields import occupied_tensor, signed_tensor, spatial_basis
+from ._cupy_structure_fields import occupied_tensor, signed_ring_tensor, signed_tensor, spatial_basis, tensor_rows
 from ._cupy_structure_options import check_morphology, check_options, host_coefficients
 
 
@@ -21,6 +21,7 @@ _TILE = 4096
 _COMPONENTS = tuple(range(6))
 _DEFAULT_BYTES = 256 * 2**20
 _EXACT_POINT_PAIRS = 2**22
+_EXACT_RING_PAIRS = 2**25
 
 
 @dataclass
@@ -41,8 +42,8 @@ class _Nodes:
 
 def _polar_targets(cp, output, energy):
     k = 2*np.pi*energy/HC_EV_NM
-    q, h, live, omega, *_ = output.polar_rays(cp, k)
-    return q, h, live, omega
+    q, h, live, omega, radius, _, _ = output.polar_rays(cp, k)
+    return q, h, live, omega, radius
 
 
 def _detector_targets(cp, detector, energy):
@@ -64,7 +65,7 @@ def _nodes(cp, rays, output, poses, energy, *, nodes, byte_limit):
     if limit is None:
         q, h, live, omega = _detector_targets(cp, detector, energy)
     else:
-        q, h, live, omega = _polar_targets(cp, output, energy)
+        q, h, live, omega, rings = _polar_targets(cp, output, energy)
     electric = cp.asarray(detector.beam.electric_field)
     if not detector.pixel_counts:
         omega = None
@@ -83,8 +84,13 @@ def _nodes(cp, rays, output, poses, energy, *, nodes, byte_limit):
     shape = live.shape
     if nodes:
         k = 2*np.pi*energy/HC_EV_NM
-        radius = cp.linalg.norm(q[..., :2], axis=-1)
-        rings, inverse = cp.unique(radius, return_inverse=True)
+        if bool(cp.any(live & ((h @ cp.asarray(detector.beam.k_in)) < 0.))):
+            raise ValueError("Active 2D powder requires a forward-facing exit ray for every accepted target.")
+        if limit is None:
+            radius = cp.linalg.norm(q[..., :2], axis=-1)
+            rings, inverse = cp.unique(radius, return_inverse=True)
+        else:
+            inverse = cp.broadcast_to(cp.arange(rings.size), shape)
         if rings.size*nodes*112 > byte_limit:
             raise ValueError("Powder source nodes exceed the response memory budget. Reduce the grid or request a bounded sector measurement.")
         beta = cp.arange(nodes, dtype=cp.float64) * (2*np.pi/nodes)
@@ -164,12 +170,15 @@ def _tensor(cp, basis, index, tile, q, rays, occupied, mean):
     return result
 
 
-def _local_powers(cp, basis, index, energy, endpoints, occupied, *, exact):
+def _local_powers(cp, basis, index, energy, endpoints, occupied, *, route):
     rays = endpoints.rays
     nodes = endpoints.grid[energy]
     scale = ((2*np.pi*energy/HC_EV_NM)**2/(4*np.pi))**2
-    if exact:
+    if route == "signed_sum":
         xyz, voxel_tensor = occupied_tensor(cp, basis, index, rays.voxel_nm)
+    elif route == "ring_sum":
+        ring_tensor = signed_ring_tensor(cp, nodes.q.reshape(-1, nodes.n_angles, 3),
+                                         tensor_rows(cp, basis, index), rays.voxel_nm)
     else:
         dc = cp.searchsorted(basis.indices, endpoints.center)
         mean = (basis.coefficients[index].astype(cp.complex128) @ basis.values[:, dc]) / math.prod(occupied)
@@ -178,8 +187,10 @@ def _local_powers(cp, basis, index, energy, endpoints, occupied, *, exact):
     for tile in endpoints.tiles(energy, cp):
         span = tile.span
         q = nodes.q[span]
-        if exact:
+        if route == "signed_sum":
             tensor = signed_tensor(cp, q, xyz, voxel_tensor)
+        elif route == "ring_sum":
+            tensor = ring_tensor[:, span]
         else:
             tensor = _tensor(cp, basis, index, tile, q, rays, occupied, mean)
         if nodes.n_angles:
@@ -198,9 +209,20 @@ def _local_powers(cp, basis, index, energy, endpoints, occupied, *, exact):
     return powers
 
 
+def _point_route(plan, occupied):
+    count = max(len(grid.q) for grid in plan.grid.values())
+    voxels = math.prod(occupied)
+    if count*voxels <= _EXACT_POINT_PAIRS:
+        return "signed_sum"
+    azimuth = min(grid.n_angles for grid in plan.grid.values())
+    if azimuth and count//azimuth*voxels + count*math.prod(occupied[1:]) <= _EXACT_RING_PAIRS:
+        return "ring_sum"
+    return "registered_rays"
+
+
 def _measure(cp, wavelengths, host_column, runtime, morphology, plan, occupied, virtual, recorder):
-    exact = max(len(grid.q) for grid in plan.grid.values()) * math.prod(occupied) <= _EXACT_POINT_PAIRS
-    if exact:
+    route = _point_route(plan, occupied)
+    if route != "registered_rays":
         basis = recorder.measure("basis_build", lambda: spatial_basis(
             runtime, morphology, cp, wavelengths, host_column, recorder,
         ))
@@ -214,10 +236,9 @@ def _measure(cp, wavelengths, host_column, runtime, morphology, plan, occupied, 
         ))
     if recorder.execution is not None:
         recorder.execution.record_basis(basis)
-        route = "finite_structure_signed_sum" if exact else "finite_structure_registered_rays"
-        recorder.execution.record_tile(route, wavelengths)
+        recorder.execution.record_tile("finite_structure_" + route, wavelengths)
     with recorder.range("D"):
-        return {energy: _local_powers(cp, basis, i, energy, plan, occupied, exact=exact)
+        return {energy: _local_powers(cp, basis, i, energy, plan, occupied, route=route)
                 for i, energy in enumerate(wavelengths)}
 
 

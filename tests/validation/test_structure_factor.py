@@ -138,6 +138,21 @@ def test_prepared_snapshot_public_copies(tmp_path):
         xr.testing.assert_identical(replay.apply(sf.unity()), original)
 
 
+def test_separable_signed_rings_match_voxel_sum():
+    from NRSS.backends._cupy_structure_fields import signed_ring_tensor, signed_tensor
+
+    rng = np.random.default_rng(315)
+    shape = (3, 4, 5)
+    pitch = 0.83
+    values = rng.normal(size=(6, *shape)) + 1j*rng.normal(size=(6, *shape))
+    zyx = np.indices(shape).reshape(3, -1).T
+    xyz = pitch*(zyx - (np.asarray(shape)-1)/2)[:, ::-1]
+    q = rng.uniform(-1., 1., size=(3, 17, 3))
+    q[..., 2] = q[:, :1, 2]
+    direct = signed_tensor(np, q.reshape(-1, 3), xyz, values.reshape(6, -1))
+    np.testing.assert_allclose(signed_ring_tensor(np, q, values, pitch), direct, atol=5e-14, rtol=5e-14)
+
+
 @pytest.mark.gpu
 def test_prepared_snapshot_checksums_and_ownership(tmp_path):
     opts = dict(result_layout="i_para_i_perp", powder="2d", powder_azimuth_samples=24)
