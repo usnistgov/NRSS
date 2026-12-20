@@ -8,12 +8,12 @@ import numpy as np
 from .._detector_geometry import HC_EV_NM
 from .._morphology_hdf5 import json_record
 from .. import structure
-from ._cupy_endpoints import collect_endpoints
-from ._cupy_energy_basis import build_energy_basis
 from ._cupy_observations import PosePlan
 from ._cupy_powder import PowderOutput
 from ._cupy_rays import FourierRayPlan, _cross_powers, _intensity, _polarized_field
-from ._cupy_structure_fields import occupied_tensor, signed_ring_tensor, signed_tensor, spatial_basis, tensor_rows
+from ._cupy_structure_fields import (
+    occupied_tensor, signed_ray_tensor, signed_ring_tensor, signed_tensor, spatial_basis, tensor_rows,
+)
 from ._cupy_structure_options import check_morphology, check_options, host_coefficients
 
 
@@ -21,7 +21,8 @@ _TILE = 4096
 _COMPONENTS = tuple(range(6))
 _DEFAULT_BYTES = 256 * 2**20
 _EXACT_POINT_PAIRS = 2**22
-_EXACT_RING_PAIRS = 2**25
+_MAX_SIGNED_TERMS = 2**29
+_WORKSPACE = 16 * 2**20
 
 
 @dataclass
@@ -91,7 +92,7 @@ def _nodes(cp, rays, output, poses, energy, *, nodes, byte_limit):
             rings, inverse = cp.unique(radius, return_inverse=True)
         else:
             inverse = cp.broadcast_to(cp.arange(rings.size), shape)
-        if rings.size*nodes*112 > byte_limit:
+        if 112*(count + rings.size*nodes) > byte_limit:
             raise ValueError("Powder source nodes exceed the response memory budget. Reduce the grid or request a bounded sector measurement.")
         beta = cp.arange(nodes, dtype=cp.float64) * (2*np.pi/nodes)
         e1 = cp.cross(cp.asarray(detector.beam.k_in), electric)
@@ -113,19 +114,6 @@ class _Endpoints:
     rays: FourierRayPlan
     grid: dict
 
-    @property
-    def components(self):
-        return _COMPONENTS
-
-    @property
-    def fft_shape(self):
-        return self.rays.fft_shape
-
-    @property
-    def center(self):
-        z, y, x = self.fft_shape
-        return ((z//2*y + y//2)*x + x//2)
-
     def tiles(self, energy, cp):
         source = self.grid[energy]
         for start in range(0, source.live.size, _TILE):
@@ -133,44 +121,8 @@ class _Endpoints:
             yield self.rays.tile_for_rays(source.q[span], source.outgoing[span], source.live[span],
                                           None, cp, span=span)
 
-    def endpoints(self, energies, cp, *, support_counts=None):
-        sentinel = math.prod(self.fft_shape)
 
-        def donors():
-            yield cp.asarray([self.center], dtype=cp.int64)
-            for energy in dict.fromkeys(energies):
-                for tile in self.tiles(energy, cp):
-                    for ids, _, _ in self.rays._indexed_corners(cp, tile, sentinel):
-                        yield ids
-
-        visits = 1 + 8*sum(self.grid[e].live.size for e in set(energies))
-        return collect_endpoints(cp, sentinel, donors(), maximum_visits=visits)
-
-
-def _box(q, shape, pitch, cp):
-    cycles = q * (pitch/(2*np.pi))
-    size = cp.asarray(shape[::-1])
-    return cp.prod(size*cp.sinc(size*cycles)/cp.sinc(cycles), axis=1)
-
-
-def _tensor(cp, basis, index, tile, q, rays, occupied, mean):
-    result = cp.zeros((6, len(q)), dtype=cp.complex128)
-    center = cp.asarray([n//2 for n in rays.fft_shape])
-    logical = cp.asarray(rays.fft_shape)
-    offset = cp.asarray([(m-n)//2 for m, n in zip(rays.fft_shape, occupied)])
-    phase_shift = (offset+(cp.asarray(occupied)-1)/2)/logical
-    for tensor, weight, coords in rays._tensor_corners(basis, index, cp, tile, precise=True):
-        donor = (coords-center) * (2*np.pi/(logical*rays.voxel_nm))
-        # For a physical singleton axis the donor is at q=0. Its mean
-        # transform below is still evaluated at the actual signed q.
-        constant = _box(donor[:, ::-1], occupied, rays.voxel_nm, cp)
-        registered = tensor * rays._center_phase(coords, cp, shift=phase_shift)
-        result += (registered - mean[:, None]*constant) * weight
-    result += mean[:, None]*_box(q, occupied, rays.voxel_nm, cp)
-    return result
-
-
-def _local_powers(cp, basis, index, energy, endpoints, occupied, *, route):
+def _local_powers(cp, basis, index, energy, endpoints, *, route, workspace):
     rays = endpoints.rays
     nodes = endpoints.grid[energy]
     scale = ((2*np.pi*energy/HC_EV_NM)**2/(4*np.pi))**2
@@ -178,21 +130,21 @@ def _local_powers(cp, basis, index, energy, endpoints, occupied, *, route):
         xyz, voxel_tensor = occupied_tensor(cp, basis, index, rays.voxel_nm)
     elif route == "ring_sum":
         ring_tensor = signed_ring_tensor(cp, nodes.q.reshape(-1, nodes.n_angles, 3),
-                                         tensor_rows(cp, basis, index), rays.voxel_nm)
+                                         tensor_rows(cp, basis, index), rays.voxel_nm,
+                                         workspace_bytes=workspace)
     else:
-        dc = cp.searchsorted(basis.indices, endpoints.center)
-        mean = (basis.coefficients[index].astype(cp.complex128) @ basis.values[:, dc]) / math.prod(occupied)
+        rows = cp.ascontiguousarray(tensor_rows(cp, basis, index).transpose(1, 2, 3, 0))
     powers = cp.empty((3, len(nodes.q)) if nodes.n_angles else (len(nodes.q),), dtype=cp.float64)
     nodes.reasons = cp.empty(len(nodes.q), dtype=cp.uint8)
     for tile in endpoints.tiles(energy, cp):
         span = tile.span
         q = nodes.q[span]
         if route == "signed_sum":
-            tensor = signed_tensor(cp, q, xyz, voxel_tensor)
+            tensor = signed_tensor(cp, q, xyz, voxel_tensor, workspace_bytes=workspace)
         elif route == "ring_sum":
             tensor = ring_tensor[:, span]
         else:
-            tensor = _tensor(cp, basis, index, tile, q, rays, occupied, mean)
+            tensor = signed_ray_tensor(cp, q, rows, rays.voxel_nm, workspace_bytes=workspace)
         if nodes.n_angles:
             e0 = nodes.electric
             e1 = cp.cross(cp.asarray(rays.detector.beam.k_in), e0)
@@ -215,30 +167,40 @@ def _point_route(plan, occupied):
     if count*voxels <= _EXACT_POINT_PAIRS:
         return "signed_sum"
     azimuth = min(grid.n_angles for grid in plan.grid.values())
-    if azimuth and count//azimuth*voxels + count*math.prod(occupied[1:]) <= _EXACT_RING_PAIRS:
+    nyx = math.prod(occupied[1:])
+    if azimuth and count//azimuth*voxels + count*nyx <= _MAX_SIGNED_TERMS:
         return "ring_sum"
-    return "registered_rays"
+    if count*(voxels + nyx) <= _MAX_SIGNED_TERMS:
+        return "ray_sum"
+    raise ValueError("Accurate finite point sampling exceeds the signed work limit. Reduce rays, poses, or motif size. "
+                     "For an integrated normal-incidence measurement, use transverse annuli.")
 
 
-def _measure(cp, wavelengths, host_column, runtime, morphology, plan, occupied, virtual, recorder):
+def _source_bytes(morphology, occupied):
+    # Material upload/reusable fields, up to ten real basis rows per material,
+    # and the transient complex contractions and nonzero voxel coordinates.
+    return math.prod(occupied)*(72*morphology.numMaterial + 3*6*16 + 6*8)
+
+
+def _measure(cp, wavelengths, host_column, runtime, morphology, plan, occupied, recorder, *, byte_limit):
     route = _point_route(plan, occupied)
-    if route != "registered_rays":
-        basis = recorder.measure("basis_build", lambda: spatial_basis(
-            runtime, morphology, cp, wavelengths, host_column, recorder,
-        ))
-    else:
-        materials = recorder.measure("A2", lambda: runtime._runtime_material_views(
-            morphology, cp, required_components=_COMPONENTS,
-        ))
-        basis = recorder.measure("basis_build", lambda: build_energy_basis(
-            runtime, morphology, cp, materials, wavelengths, None, "compact_r2c", recorder.execution,
-            shape_override=virtual, recorder=recorder, ray_plan=plan, raw_dc=True, host_optical=host_column,
-        ))
+    nz, ny, nx = occupied
+    min_tile = max(1024*32, 2*(32*(nx+ny+nx*ny)+96*ny*nx+32*nz))
+    available = byte_limit-_source_bytes(morphology, occupied)
+    if route == "ring_sum":
+        available -= 96*max(len(g.q) for g in plan.grid.values())
+    workspace = min(_WORKSPACE, available)
+    if workspace < min_tile:
+        raise ValueError("Accurate finite point sampling exceeds the memory budget for the basis and one signed tile. "
+                         "Increase max_bytes or reduce the motif or observation size.")
+    basis = recorder.measure("basis_build", lambda: spatial_basis(
+        runtime, morphology, cp, wavelengths, host_column, recorder,
+    ))
     if recorder.execution is not None:
         recorder.execution.record_basis(basis)
         recorder.execution.record_tile("finite_structure_" + route, wavelengths)
     with recorder.range("D"):
-        return {energy: _local_powers(cp, basis, i, energy, plan, occupied, route=route)
+        return {energy: _local_powers(cp, basis, i, energy, plan, route=route, workspace=workspace)
                 for i, energy in enumerate(wavelengths)}
 
 
@@ -290,7 +252,7 @@ class _Response:
             data = cp.asnumpy(data)
         ray_metadata = {**self.rays.metadata(), "angle_policy": "coherent_identical_motif",
                         "forward_origin": "masked_measurement_raw_basis",
-                        "occupied_origin": "voxel_center", "polynomial_mean": "analytic_finite_box"}
+                        "occupied_origin": "voxel_center", "finite_sampling": "exact_signed_voxel_sum"}
         attrs = {"structure_factor": json_record(factor.record()), "structure_normalization": "per_site"}
         if self.poses is not None:
             labels = cp.arange(len(self.rays.support_columns))
@@ -347,8 +309,13 @@ def prepare_response(runtime, morphology, cp, host, *, max_bytes=_DEFAULT_BYTES,
                 for tile in plan.tiles(energy, cp):
                     structure._weights(factor, samples.q[tile.span][tile.reason == 0], cp)
     recorder = runtime._segment_recorder(morphology, cp)
+    node_bytes = sum(value.nbytes for item in grid.values() for value in vars(item).values()
+                     if hasattr(value, "nbytes"))
+    result_bytes = sum(8*math.prod(grid[e].shape) for e in energies)
+    power_bytes = sum(len(g.q)*(25 if g.n_angles else 9) for g in grid.values())
     powers = _measure(cp, distinct, host_coefficients(morphology, host, distinct), runtime,
-                      morphology, plan, occupied, logical, recorder)
+                      morphology, plan, occupied, recorder,
+                      byte_limit=limit-node_bytes-power_bytes-3*result_bytes)
     seconds, segments, method = recorder.finalize()
     if recorder.selected_segments:
         morphology._backend_timings = dict(measurement=method, selected_segments=list(recorder.selected_segments),

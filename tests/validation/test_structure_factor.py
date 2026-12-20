@@ -139,7 +139,7 @@ def test_prepared_snapshot_public_copies(tmp_path):
 
 
 def test_separable_signed_rings_match_voxel_sum():
-    from NRSS.backends._cupy_structure_fields import signed_ring_tensor, signed_tensor
+    from NRSS.backends._cupy_structure_fields import signed_ray_tensor, signed_ring_tensor, signed_tensor
 
     rng = np.random.default_rng(315)
     shape = (3, 4, 5)
@@ -151,6 +151,68 @@ def test_separable_signed_rings_match_voxel_sum():
     q[..., 2] = q[:, :1, 2]
     direct = signed_tensor(np, q.reshape(-1, 3), xyz, values.reshape(6, -1))
     np.testing.assert_allclose(signed_ring_tensor(np, q, values, pitch), direct, atol=5e-14, rtol=5e-14)
+    q[..., 2] = rng.uniform(-.4, .2, q.shape[:2])
+    direct = signed_tensor(np, q.reshape(-1, 3), xyz, values.reshape(6, -1))
+    tiled = signed_ray_tensor(np, q.reshape(-1, 3), np.ascontiguousarray(values.transpose(1, 2, 3, 0)),
+                              pitch, workspace_bytes=8192)
+    np.testing.assert_allclose(tiled, direct, atol=5e-14, rtol=5e-14)
+
+
+def test_signed_point_work_preflight():
+    from types import SimpleNamespace
+    from NRSS.backends._cupy_structure import _point_route
+
+    grid = SimpleNamespace(q=np.empty((1000, 3)), n_angles=0)
+    plan = SimpleNamespace(grid={285.: grid})
+    with pytest.raises(ValueError, match="signed work limit"):
+        _point_route(plan, (120, 120, 120))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize(("pitch", "pad", "contrast"), [
+    (.8, None, OPTICS), (1.13, (24, 25, 26), (.003002, .000501, .003002, .000501)),
+])
+def test_fixed_panel_crop_and_poses_preserve_signed_sampling(pitch, pad, contrast):
+    sites = np.asarray(((0., 0., 0.), (6.5, -2., 1.25)))
+    field = np.zeros((23, 23, 23), dtype=np.float32)
+    field[3:7, 6:12, 6:16] = .7
+    field[8:13, 3:10, 8:11] = .21
+    factor = sf.from_coordinates(xyz_nm=sites)
+    base = dict(structure_host=2, structure_factor=factor, polarization_angle_deg=37.)
+    if pad:
+        base["virtual_3d_pad_to"] = pad
+
+    def panel(ny, nx=19, **options):
+        detector = dict(kind="physical", distance_mm=100., shape_yx=(ny,nx),
+                        pitch_mm=(3.,3.), center_px=(9.,9.))
+        m = _model(dict(base, detector=detector, **options), pitch=pitch, field=field, contrast=contrast)
+        return m.run(stdout=False, stderr=False)
+
+    small = panel(18)
+    same = panel(19)
+    repeat = panel(18, sample_rotation_axis=(0.,1.,0.), sample_rotation_angles=(0.,0.))
+    larger = panel(31, 29)
+    np.testing.assert_allclose(same.values[:, :18], small, rtol=1e-12)
+    for j in (0,1):
+        np.testing.assert_allclose(repeat.isel(pose=j), small, rtol=1e-12)
+    np.testing.assert_allclose(larger.values[:, :18,:19], small, rtol=1e-12)
+    ijk = np.argwhere(field)
+    xyz = (ijk-11)[:, ::-1]*pitch
+    amp = (1-contrast[0]+1j*contrast[1])**2-(1-HOST[0]+1j*HOST[1])**2
+    y, x = np.indices((31,29))
+    h = np.stack((3.*(x-9),3.*(y-9),np.full_like(x,100.)), axis=-1).reshape(-1, 3)
+    h /= np.linalg.norm(h,axis=1)[:, None]
+    e = np.array((np.cos(np.deg2rad(37.)),np.sin(np.deg2rad(37.)),0.))
+    for energy, actual in zip(larger.energy.values, larger.values, strict=True):
+        k = 2*np.pi*energy/HC_EV_NM
+        q = k*(h-(0.,0.,1.))
+        tensor = (np.exp(-1j*q @ xyz.T) @ field[tuple(ijk.T)])*amp
+        power = abs(tensor)**2*(1-(h @ e)**2)*(k*k/(4*np.pi))**2
+        power *= abs(np.exp(-1j*q @ sites.T).sum(axis=1))**2/len(sites)
+        assert np.array_equal(np.isfinite(actual.ravel()), np.any(q!=0.,axis=1))
+        delta = np.nan_to_num(actual.ravel()-power)
+        assert np.linalg.norm(delta) <= 1e-4*np.linalg.norm(np.where(np.any(q!=0.,axis=1),power,0.))
+        assert max(abs(delta)) <= 1e-4*max(power)
 
 
 @pytest.mark.gpu

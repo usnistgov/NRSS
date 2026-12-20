@@ -29,29 +29,52 @@ def occupied_tensor(cp, basis, index, pitch):
     return xyz, tensor[:, live]
 
 
-def signed_tensor(cp, q, xyz, voxel_tensor):
+def signed_tensor(cp, q, xyz, voxel_tensor, *, workspace_bytes=16*2**20):
     result = cp.zeros((6, len(q)), dtype=cp.complex128)
-    for first in range(0, len(q), 512):
-        p = q[first:first+512]
-        tile = result[:, first:first+512]
+    rays = min(512, max(1, workspace_bytes//(1024*32)))
+    for first in range(0, len(q), rays):
+        p = q[first:first+rays]
+        tile = result[:, first:first+rays]
         for start in range(0, len(xyz), 1024):
             donor = xyz[start:start+1024]
             tile += voxel_tensor[:, start:start+1024] @ cp.exp(-1j * (donor @ p.T))
     return result
 
 
-def signed_ring_tensor(cp, q, tensor, pitch):
+def signed_ray_tensor(cp, q, rows, pitch, *, workspace_bytes=16*2**20):
+    """Contract centered spatial rows for independent, signed Ewald rays."""
+    nz, ny, nx, components = rows.shape
+    axes = [(cp.arange(n, dtype=cp.float64) - (n-1)/2)*pitch for n in (nx, ny, nz)]
+    per_ray = 32*(nx+ny+nz)+16*components*(nx*ny+nx+1)
+    block = max(1, min(512, workspace_bytes//per_ray))
+    result = cp.empty((len(q), components), dtype=cp.complex128)
+    for first in range(0, len(q), block):
+        points = q[first:first+block]
+        px, py, pz = (cp.exp(-1j*points[:, j, None]*axis) for j,axis in enumerate(axes))
+        planes = (pz @ rows.reshape(nz, -1)).reshape(len(points), ny, -1)
+        strips = (py[:, None, :] @ planes).reshape(-1, nx, components)
+        result[first:first+len(points)] = (px[:, None, :] @ strips)[:, 0, :]
+    return result.T
+
+
+def signed_ring_tensor(cp, q, tensor, pitch, *, workspace_bytes=16*2**20):
     """Evaluate signed q in rings whose rays share an Ewald depth."""
     nz, ny, nx = tensor.shape[1:]
     z, y, x = [(cp.arange(n, dtype=cp.float64) - (n - 1)/2)*pitch for n in (nz, ny, nx)]
-    depths = cp.exp(-1j*q[:, 0, 2, None]*z)
-    planes = (depths @ tensor.transpose(1, 2, 3, 0).reshape(nz, -1)).reshape(-1, ny*nx, 6)
+    rows = cp.ascontiguousarray(tensor.transpose(1, 2, 3, 0)).reshape(nz, -1)
+    per_ray = 32*(nx+ny+nx*ny)
+    rays_per_tile = min(512, max(1, workspace_bytes//(2*per_ray)))
+    rings_per_tile = min(len(q), max(1, workspace_bytes//(32*ny*nx*6+32*nz)))
     result = cp.empty((len(q), q.shape[1], 6), dtype=cp.complex128)
-    for ring, (rays, plane) in enumerate(zip(q, planes, strict=True)):
-        for start in range(0, len(rays), 512):
-            points = rays[start:start+512]
-            px = cp.exp(-1j*points[:, 0, None]*x)
-            py = cp.exp(-1j*points[:, 1, None]*y)
-            phase = (py[:, :, None]*px[:, None, :]).reshape(len(points), ny*nx)
-            result[ring, start:start+len(points)] = phase @ plane
+    for first in range(0, len(q), rings_per_tile):
+        ring_q = q[first:first+rings_per_tile]
+        depths = cp.exp(-1j*ring_q[:, 0, 2, None]*z)
+        planes = (depths @ rows).reshape(-1, ny*nx, 6)
+        for i, (rays, plane) in enumerate(zip(ring_q, planes, strict=True)):
+            for start in range(0, len(rays), rays_per_tile):
+                points = rays[start:start+rays_per_tile]
+                px = cp.exp(-1j*points[:, 0, None]*x)
+                py = cp.exp(-1j*points[:, 1, None]*y)
+                phase = (py[:, :, None]*px[:, None, :]).reshape(len(points), ny*nx)
+                result[first+i, start:start+len(points)] = phase @ plane
     return result.reshape(-1, 6).T

@@ -108,7 +108,7 @@ class PreparedResponse:
         meta = dict(version=_VERSION, energies=source.energies, dims=dims, attrs=dict(template.attrs),
                     variables=list(template.data_vars) if isinstance(template, xr.Dataset) else [],
                     partial=bool(morph.RotMask), host=host, origin="occupied_voxel_center",
-                    source_sha256=_morphology_hash(morph), precision="float64 power from registered compact rows",
+                    source_sha256=_morphology_hash(morph), precision="float64 power from signed voxel sums",
                     pitch_nm=float(morph.PhysSize), shape_zyx=tuple(morph.NumZYX),
                     padding=source.padding, payload="fixed_ray_power_or_three_powder_terms")
         plan = None if plan is None else _ReducedResultPlan(**_freeze(vars(plan)))
