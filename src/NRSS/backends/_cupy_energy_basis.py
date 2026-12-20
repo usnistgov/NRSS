@@ -513,11 +513,15 @@ def build_energy_basis(
         if raw_dc and not indices.size:
             return
         if virtual is not None:
-            virtual.capture(cp, buffer, values[row], recorder, repair_dc=not raw_dc)
+            if raw_dc:
+                virtual.capture(cp, buffer, values[row], recorder, repair_dc=False)
+            else:
+                virtual.capture(cp, buffer, values[row], recorder)
             return
-        transformed = _transform_basis(
-            cp, buffer, shape, execution, dc_phase_aligned=dc_phase_aligned, raw_dc=raw_dc,
-        )
+        if raw_dc:
+            transformed = _transform_basis(cp, buffer, shape, execution, raw_dc=True)
+        else:
+            transformed = _transform_basis(cp, buffer, shape, execution, dc_phase_aligned=dc_phase_aligned)
         samples = transformed.ravel()[native]
         if reflect is not None:
             samples = cp.where(reflect, samples.conj(), samples)
