@@ -97,10 +97,47 @@ def rectangular(*, lengths_nm, repeats, azimuth_deg=0.):
     return lattice(vectors_nm=_rotate(((a, 0., 0.), (0., b, 0.)), azimuth_deg), repeats=repeats)
 
 
-def triangular(*, spacing_nm, repeats, azimuth_deg=0.):
-    """A finite triangular patch with the specified nearest-neighbour distance."""
+def triangular(*, spacing_nm, repeats=None, azimuth_deg=0., ideal=False):
+    """Declare a finite triangular patch or the corresponding ideal lattice."""
     d = _positive(spacing_nm, "spacing_nm")
-    return lattice(vectors_nm=_rotate(((d, 0., 0.), (.5*d, math.sqrt(3)/2*d, 0.)), azimuth_deg), repeats=repeats)
+    vectors = _rotate(((d, 0., 0.), (.5*d, math.sqrt(3)/2*d, 0.)), azimuth_deg)
+    if ideal:
+        if repeats is not None:
+            raise ValueError("Ideal lattices do not have finite repeats.")
+        return periodic_lattice(vectors_nm=vectors)
+    if repeats is None:
+        raise ValueError("Finite triangular lattices require repeats.")
+    return lattice(vectors_nm=vectors, repeats=repeats)
+
+
+def periodic_lattice(*, vectors_nm, fractional_basis=None):
+    """Declare signed orders for a planar lattice of identical external motifs."""
+    from ._structure_orders import periodic_lattice as build
+
+    return build(vectors_nm=vectors_nm, fractional_basis=fractional_basis)
+
+
+def repeat_cell(*, axes="xy", sites_per_cell=1, ideal=True):
+    """Treat the complete voxel input as a periodic fundamental cell."""
+    from ._structure_orders import repeat_cell as build
+
+    return build(axes=axes, sites_per_cell=sites_per_cell, ideal=ideal)
+
+
+def orders(morphology, periodic, *, host, q_max_nm_inv, normalization="per_site"):
+    """Return signed reciprocal orders, complex tensors and integrated masses."""
+    from ._structure_orders import orders as evaluate
+
+    return evaluate(morphology, periodic, host=host, q_max_nm_inv=q_max_nm_inv,
+                    normalization=normalization)
+
+
+def order_powder(table, *, q_edges_nm_inv, radial="rho", wedge_deg=90., density=False):
+    """Integrate order masses or densities in annuli and opposite sectors."""
+    from ._structure_orders import order_powder as reduce
+
+    return reduce(table, q_edges_nm_inv=q_edges_nm_inv, radial=radial,
+                  wedge_deg=wedge_deg, density=density)
 
 
 def table(*, q_nm_inv, values, radial="q", tail=None):
