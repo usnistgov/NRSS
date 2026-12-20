@@ -469,8 +469,12 @@ in signed nm⁻¹ coordinates. XY and YZ sections accept the corresponding
 axes and held coordinate. An affine plane takes <code class="docutils literal notranslate"><span class="pre">origin_q</span></code>, orthonormal
 directions <code class="docutils literal notranslate"><span class="pre">u</span></code> and <code class="docutils literal notranslate"><span class="pre">v</span></code>, and coordinate vectors <code class="docutils literal notranslate"><span class="pre">qu</span></code> and <code class="docutils literal notranslate"><span class="pre">qv</span></code>.
 Coordinates can increase or decrease and may be nonuniform. The gather
-interpolates complex voxel-center-registered amplitudes with Fourier sign
-<code class="docutils literal notranslate"><span class="pre">exp(-i</span> <span class="pre">q·r)</span></code>.</p>
+interpolates complex amplitudes with Fourier sign <code class="docutils literal notranslate"><span class="pre">exp(-i</span> <span class="pre">q·r)</span></code>. The
+origin is the midpoint of the input voxel centers, including any vacuum
+supplied in the input. Virtual padding refines the donor grid while
+preserving that origin. The <code class="docutils literal notranslate"><span class="pre">fourier_section</span></code> metadata records
+<code class="docutils literal notranslate"><span class="pre">origin=&quot;occupied_voxel_center&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">origin_index_zyx</span></code> in logical voxel
+indices and <code class="docutils literal notranslate"><span class="pre">pad_offsets_zyx</span></code>.</p>
 <p>The six components <code class="docutils literal notranslate"><span class="pre">xx,</span> <span class="pre">xy,</span> <span class="pre">xz,</span> <span class="pre">yy,</span> <span class="pre">yz,</span> <span class="pre">zz</span></code> are in nm³ and contain the
 raw excess at the origin. For scalar optics, <code class="docutils literal notranslate"><span class="pre">scalar_power</span></code> gives
 <span class="math notranslate nohighlight">\(|k^2 T_{xx}/(4\pi)|^2\)</span>. <code class="docutils literal notranslate"><span class="pre">field_power</span></code> gives (k²/(4π))² ‖T e‖² for a chosen unit
@@ -485,6 +489,17 @@ stencil, which can depend on the logical grid.</p>
 spacing, 2π/(N·pitch) on each axis, without adding specimen information.
 Use <code class="docutils literal notranslate"><span class="pre">virtual_z_pad_to</span></code> or <code class="docutils literal notranslate"><span class="pre">virtual_3d_pad_to=(Nz,</span> <span class="pre">Ny,</span> <span class="pre">Nx)</span></code> to refine
 that grid. Hold the panel calibration fixed for convergence comparisons.
+For a section, odd padding increments formerly registered the
+specimen to the logical box midpoint. Results saved with
+<code class="docutils literal notranslate"><span class="pre">origin=&quot;logical_voxel_center&quot;</span></code> retain that convention. Manually padding
+the input declares a new specimen grid. To compare such a literal grid
+with virtual padding, translate each signed complex donor to the same
+origin before interpolating. At an exact bin this multiplies the literal
+amplitude by <span class="math notranslate nohighlight">\(\exp(i\,q\cdot d(s-s_{\mathrm{logical}}))\)</span>, where the
+two centers are in logical voxel indices. Regenerate an off-grid result
+from its input when only interpolated values survive. Match the window on
+both grids. Native Hann applies along ZYX, and virtual Hann applies along
+the logical lateral axes at the occupied offsets.
 A peak exactly on one donor says little about the neighboring width or
 integrated intensity. Sample both sides of an expected order and compare
 the peak, area and weak shoulders on the same physical support. The
@@ -492,6 +507,30 @@ the peak, area and weak shoulders on the same physical support. The
 q including any held offset. A singleton observation axis has support at
 zero along that axis within 2×10⁻¹⁰ logical bins and cannot resolve variation
 along the absent dimension.</p>
+</section>
+<section id="continuous-depth">
+<h2>Continuous depth<a class="headerlink" href="#continuous-depth" title="Link to this heading">#</a></h2>
+<p>Set <code class="docutils literal notranslate"><span class="pre">backend_options={&quot;depth_sampling&quot;:</span> <span class="pre">&quot;continuous&quot;}</span></code> for a native
+beam-following reciprocal panel with a +Z incident wave and +X
+polarization. Use <code class="docutils literal notranslate"><span class="pre">WindowingType=0</span></code> and neutral
+<code class="docutils literal notranslate"><span class="pre">EAngleRotation=[0.,</span> <span class="pre">1.,</span> <span class="pre">0.]</span></code> in <code class="docutils literal notranslate"><span class="pre">[StartAngle,</span> <span class="pre">IncrementAngle,</span> <span class="pre">EndAngle]</span></code>
+order. The option uses the physical Fourier and projection conventions.
+It supports isotropic, Euler and Q materials and the host and device
+detector result layouts.</p>
+<p>The evaluator reuses transverse transforms of the occupied layers and
+sums their complex amplitudes at the actual Ewald depth for each energy.
+The detector powers use the voxel-sum and exit-projection conventions of
+the reciprocal panel. The exact-forward and evanescent pixels are
+reported as NaN. The other propagating pixels retain the raw axial sum.
+Padding, image windows, explicit calibration or interpolation, q caps,
+poses, powder and reduced layouts are outside this option’s domain.
+Runtime memory for the spectra scales with the number of compact real
+rows times occupied depth and transverse R2C size.</p>
+<p>Run <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">docs/source/examples/continuous_depth.py</span> <span class="pre">/path/to/film.npz</span></code>
+for a small two-energy comparison and a saved record of the exact sampling.</p>
+</section>
+<section id="examples">
+<h2>Examples<a class="headerlink" href="#examples" title="Link to this heading">#</a></h2>
 <p>Run the fixed-panel CD-SAXS migration example with
 <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">docs/source/examples/born_observations.py</span> <span class="pre">/path/to/output</span></code> from a
 configured checkout. It writes the physical frames, a masked XZ regrid with
@@ -593,6 +632,8 @@ arrays for a lossless complex result round trip.</p>
         <span class="n">reconstructed</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty_like</span><span class="p">(</span><span class="n">tensor</span><span class="p">)</span>
         <span class="n">reconstructed</span><span class="o">.</span><span class="n">real</span><span class="p">,</span> <span class="n">reconstructed</span><span class="o">.</span><span class="n">imag</span> <span class="o">=</span> <span class="n">data</span><span class="p">[</span><span class="s2">&quot;tensor_real&quot;</span><span class="p">],</span> <span class="n">data</span><span class="p">[</span><span class="s2">&quot;tensor_imag&quot;</span><span class="p">]</span>
         <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">reconstructed</span><span class="p">,</span> <span class="n">tensor</span><span class="p">)</span>
+        <span class="n">saved_section</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">data</span><span class="p">[</span><span class="s2">&quot;tensor_attrs&quot;</span><span class="p">]</span><span class="o">.</span><span class="n">item</span><span class="p">())[</span><span class="s2">&quot;fourier_section&quot;</span><span class="p">])</span>
+        <span class="k">assert</span> <span class="n">saved_section</span><span class="p">[</span><span class="s2">&quot;origin&quot;</span><span class="p">]</span> <span class="o">==</span> <span class="s2">&quot;occupied_voxel_center&quot;</span>
 
     <span class="n">step</span> <span class="o">=</span> <span class="mi">2</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">/</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">LOGICAL</span><span class="p">)</span> <span class="o">*</span> <span class="n">PITCH</span><span class="p">)</span>
     <span class="n">signed_range</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">c_</span><span class="p">[</span><span class="o">-</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">LOGICAL</span><span class="p">)</span><span class="o">//</span><span class="mi">2</span><span class="p">)</span><span class="o">*</span><span class="n">step</span><span class="p">,</span> <span class="p">((</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">LOGICAL</span><span class="p">)</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span><span class="o">//</span><span class="mi">2</span><span class="p">)</span><span class="o">*</span><span class="n">step</span><span class="p">]</span>
@@ -603,6 +644,8 @@ arrays for a lossless complex result round trip.</p>
                 <span class="n">empty_regrid_fraction</span><span class="o">=</span><span class="nb">float</span><span class="p">((</span><span class="n">hits</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()),</span>
                 <span class="n">order_qx_nm_inv</span><span class="o">=</span><span class="n">order_qx</span><span class="p">,</span>
                 <span class="n">order_distance_from_x_bin</span><span class="o">=</span><span class="nb">float</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="n">order_qx</span><span class="o">/</span><span class="n">step</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="nb">round</span><span class="p">(</span><span class="n">order_qx</span><span class="o">/</span><span class="n">step</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]))),</span>
+                <span class="n">section_origin</span><span class="o">=</span><span class="n">saved_section</span><span class="p">[</span><span class="s2">&quot;origin&quot;</span><span class="p">],</span>
+                <span class="n">section_origin_index_zyx</span><span class="o">=</span><span class="n">saved_section</span><span class="p">[</span><span class="s2">&quot;origin_index_zyx&quot;</span><span class="p">],</span>
                 <span class="n">pose_calibration</span><span class="o">=</span><span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">stack</span><span class="o">.</span><span class="n">attrs</span><span class="p">[</span><span class="s2">&quot;ray_geometry&quot;</span><span class="p">])[</span><span class="s2">&quot;detector&quot;</span><span class="p">])</span>
     <span class="p">(</span><span class="n">output</span> <span class="o">/</span> <span class="s2">&quot;sampling.json&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">write_text</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">info</span><span class="p">,</span> <span class="n">indent</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span> <span class="o">+</span> <span class="s2">&quot;</span><span class="se">\n</span><span class="s2">&quot;</span><span class="p">)</span>
 
@@ -694,6 +737,8 @@ arrays for a lossless complex result round trip.</p>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#ordered-specimen-tilts">Ordered specimen tilts</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#intrinsic-sections">Intrinsic sections</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#support-and-padding">Support and padding</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#continuous-depth">Continuous depth</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#examples">Examples</a></li>
 </ul>
   </nav></div>
 
