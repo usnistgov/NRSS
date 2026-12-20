@@ -79,12 +79,12 @@
 
 /* add menu styling for active variant */
 
-/* note: li.ntd2d_refactor_cupy-born-foundations doesn't reliably work with dotted names */
+/* note: li.ntd2d_trial_sf-sampling-F8m52fNB doesn't reliably work with dotted names */
 
-li[class~="ntd2d_refactor_cupy-born-foundations"] {
+li[class~="ntd2d_trial_sf-sampling-F8m52fNB"] {
   font-weight: bold;
 }
 
-li[class~="ntd2d_refactor_cupy-born-foundations"] a:hover {
+li[class~="ntd2d_trial_sf-sampling-F8m52fNB"] a:hover {
   text-decoration: none;
 }

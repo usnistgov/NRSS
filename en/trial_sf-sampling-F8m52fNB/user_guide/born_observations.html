@@ -685,6 +685,42 @@ arrays for a lossless complex result round trip.</p>
 </pre></div>
 </div>
 </section>
+<section id="finite-coherent-assemblies">
+<h2>Finite coherent assemblies<a class="headerlink" href="#finite-coherent-assemblies" title="Link to this heading">#</a></h2>
+<p>Pass a finite arrangement of identical, equally oriented motifs as
+<cite>structure_factor</cite> and declare the uniform <cite>structure_host</cite>. Each site
+uses the same incident laboratory field. NRSS computes the contrast inside
+the voxel box relative to that host. The default motif anchor is the
+geometric center of voxel centers. The resulting signal is per site.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">NRSS</span><span class="w"> </span><span class="kn">import</span> <span class="n">structure</span> <span class="k">as</span> <span class="n">sf</span>
+
+<span class="n">packing</span> <span class="o">=</span> <span class="n">sf</span><span class="o">.</span><span class="n">triangular</span><span class="p">(</span><span class="n">spacing_nm</span><span class="o">=</span><span class="mf">20.93</span><span class="p">,</span> <span class="n">repeats</span><span class="o">=</span><span class="p">(</span><span class="mi">12</span><span class="p">,</span> <span class="mi">12</span><span class="p">))</span>
+<span class="n">options</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">structure_factor</span><span class="o">=</span><span class="n">packing</span><span class="p">,</span> <span class="n">structure_host</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+               <span class="n">powder</span><span class="o">=</span><span class="s2">&quot;2d&quot;</span><span class="p">,</span> <span class="n">powder_axis</span><span class="o">=</span><span class="s2">&quot;beam&quot;</span><span class="p">,</span> <span class="n">result_layout</span><span class="o">=</span><span class="s2">&quot;i_para_i_perp&quot;</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>The fixed and ordered detector measurements use signed physical rays. Beam
+powder uses the three polarization terms of each source ray and applies the
+positional weight before averaging. A point grid can miss narrow diffraction
+peaks. The same-node snapshot preserves point sampling and masks.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">packings</span> <span class="o">=</span> <span class="p">[</span><span class="n">sf</span><span class="o">.</span><span class="n">triangular</span><span class="p">(</span><span class="n">spacing_nm</span><span class="o">=</span><span class="n">d</span><span class="p">,</span> <span class="n">repeats</span><span class="o">=</span><span class="p">(</span><span class="mi">12</span><span class="p">,</span> <span class="mi">12</span><span class="p">))</span>
+            <span class="k">for</span> <span class="n">d</span> <span class="ow">in</span> <span class="p">(</span><span class="mf">19.5</span><span class="p">,</span> <span class="mf">20.93</span><span class="p">,</span> <span class="mf">22.0</span><span class="p">)]</span>
+<span class="k">with</span> <span class="n">sf</span><span class="o">.</span><span class="n">prepare</span><span class="p">(</span><span class="n">morph</span><span class="p">,</span> <span class="n">host</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">for_factors</span><span class="o">=</span><span class="n">packings</span><span class="p">)</span> <span class="k">as</span> <span class="n">response</span><span class="p">:</span>
+    <span class="n">first</span> <span class="o">=</span> <span class="n">response</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">packings</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+    <span class="n">response</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="s2">&quot;cube_response.h5&quot;</span><span class="p">)</span>
+
+<span class="k">with</span> <span class="n">sf</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;cube_response.h5&quot;</span><span class="p">)</span> <span class="k">as</span> <span class="n">response</span><span class="p">:</span>
+    <span class="n">another</span> <span class="o">=</span> <span class="n">response</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">packings</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
+</pre></div>
+</div>
+<p>The snapshot owns the prepared response. A subsequent morphology edit or
+runtime release leaves that snapshot usable. Applying a factor takes place at
+the recorded rays, with zero new morphology transforms or optical
+projections. Table declarations with insufficient support raise an error.
+Active rays require one incident field and a rectangular untapered motif.
+The continuous-depth and intrinsic section diagnostics remain available
+through ordinary observation calls.</p>
+</section>
 </section>
 
 
@@ -739,6 +775,7 @@ arrays for a lossless complex result round trip.</p>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#support-and-padding">Support and padding</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#continuous-depth">Continuous depth</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#examples">Examples</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#finite-coherent-assemblies">Finite coherent assemblies</a></li>
 </ul>
   </nav></div>
 

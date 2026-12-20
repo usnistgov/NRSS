@@ -114,3 +114,44 @@ arrays for a lossless complex result round trip.
 
 .. literalinclude:: ../examples/born_observations.py
    :language: python
+
+Finite coherent assemblies
+--------------------------
+
+Pass a finite arrangement of identical, equally oriented motifs as
+`structure_factor` and declare the uniform `structure_host`. Each site
+uses the same incident laboratory field. NRSS computes the contrast inside
+the voxel box relative to that host. The default motif anchor is the
+geometric center of voxel centers. The resulting signal is per site.
+
+.. code-block:: python
+
+   from NRSS import structure as sf
+
+   packing = sf.triangular(spacing_nm=20.93, repeats=(12, 12))
+   options = dict(structure_factor=packing, structure_host=2,
+                  powder="2d", powder_axis="beam", result_layout="i_para_i_perp")
+
+The fixed and ordered detector measurements use signed physical rays. Beam
+powder uses the three polarization terms of each source ray and applies the
+positional weight before averaging. A point grid can miss narrow diffraction
+peaks. The same-node snapshot preserves point sampling and masks.
+
+.. code-block:: python
+
+   packings = [sf.triangular(spacing_nm=d, repeats=(12, 12))
+               for d in (19.5, 20.93, 22.0)]
+   with sf.prepare(morph, host=2, for_factors=packings) as response:
+       first = response.apply(packings[0])
+       response.save("cube_response.h5")
+
+   with sf.load("cube_response.h5") as response:
+       another = response.apply(packings[1])
+
+The snapshot owns the prepared response. A subsequent morphology edit or
+runtime release leaves that snapshot usable. Applying a factor takes place at
+the recorded rays, with zero new morphology transforms or optical
+projections. Table declarations with insufficient support raise an error.
+Active rays require one incident field and a rectangular untapered motif.
+The continuous-depth and intrinsic section diagnostics remain available
+through ordinary observation calls.
