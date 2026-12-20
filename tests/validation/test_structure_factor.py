@@ -109,6 +109,35 @@ def test_ordered_finite_scan_against_translated_voxel(physical):
             np.testing.assert_allclose(values[live], reference[live], rtol=2e-5, atol=1e-11)
 
 
+def test_prepared_snapshot_public_copies(tmp_path):
+    from NRSS._structure_response import PreparedResponse
+
+    meta = dict(version=1, energies=[285.], dims=["energy", "ray"], variables=[],
+                attrs={"geometry": {"angles": [10., 20.]}}, partial=False,
+                origin="occupied_voxel_center", payload="fixed_ray_power_or_three_powder_terms")
+    bank = dict(q=np.array([[.12, .1, -.02], [.21, .2, -.08]]), shape=[2],
+                n_angles=0, power=np.array([1., 2.]))
+    coords = {"q": (["ray"], np.array([.12, .21]), {"calibration": {"pitch": [0.8, 0.9]}})}
+    response = PreparedResponse(meta, [bank], coords)
+    original = response.apply(sf.unity())
+
+    view = response.describe()
+    view["energies"].clear()
+    view["variables"].append("unexpected")
+    view["attrs"]["geometry"]["angles"][0] = -30.
+    altered = response.apply(sf.unity())
+    altered.attrs["geometry"]["angles"].clear()
+    altered.q.attrs["calibration"]["pitch"][0] = -1.
+    altered.q.values[0] = -1.
+    altered.values[0, 0] = -1.
+    xr.testing.assert_identical(response.apply(sf.unity()), original)
+
+    path = tmp_path/"owned.h5"
+    response.save(path)
+    with sf.load(path) as replay:
+        xr.testing.assert_identical(replay.apply(sf.unity()), original)
+
+
 @pytest.mark.gpu
 def test_prepared_snapshot_checksums_and_ownership(tmp_path):
     opts = dict(result_layout="i_para_i_perp", powder="2d", powder_azimuth_samples=24)

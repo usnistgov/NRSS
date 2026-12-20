@@ -1,5 +1,6 @@
 """Owned same-node structure-factor snapshots."""
 
+from copy import deepcopy
 from dataclasses import fields, replace
 import hashlib
 import json
@@ -140,7 +141,7 @@ class PreparedResponse:
     def describe(self):
         self._live()
         nbytes = sum(v.nbytes for bank in self._payloads for v in bank.values() if isinstance(v, np.ndarray))
-        return dict(self._meta, retained_bytes=nbytes, replay_morphology_ffts=0, replay_optical_projections=0,
+        return dict(deepcopy(self._meta), retained_bytes=nbytes, replay_morphology_ffts=0, replay_optical_projections=0,
                     measurement="fixed physical point nodes with recorded support")
 
     def apply(self, factor):
@@ -159,8 +160,9 @@ class PreparedResponse:
                 panel = (self._window.select(result, i, np) if self._window else result)[0]
             panels.append(panel)
         result = np.stack(panels)
-        attrs = dict(self._meta["attrs"], structure_factor=json_record(factor.record()))
-        coords = {name: xr.Variable(dims, data.copy(), attrs=dict(metadata))
+        attrs = deepcopy(self._meta["attrs"])
+        attrs["structure_factor"] = json_record(factor.record())
+        coords = {name: xr.Variable(dims, data.copy(), attrs=deepcopy(metadata))
                   for name, (dims, data, metadata) in self._coords.items()}
         dims = self._meta["dims"]
         if self._meta["variables"]:
