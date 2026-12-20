@@ -77,6 +77,33 @@ q including any held offset. A singleton observation axis has support at
 zero along that axis within 2×10⁻¹⁰ logical bins and cannot resolve variation
 along the absent dimension.
 
+Continuous depth
+----------------
+
+Set ``backend_options={"depth_sampling": "continuous"}`` for a native
+beam-following reciprocal panel with a +Z incident wave and +X
+polarization. Use ``WindowingType=0`` and neutral
+``EAngleRotation=[0., 1., 0.]`` in ``[StartAngle, IncrementAngle, EndAngle]``
+order. The option uses the physical Fourier and projection conventions.
+It supports isotropic, Euler and Q materials and the host and device
+detector result layouts.
+
+The evaluator reuses transverse transforms of the occupied layers and
+sums their complex amplitudes at the actual Ewald depth for each energy.
+The detector powers use the voxel-sum and exit-projection conventions of
+the reciprocal panel. The exact-forward and evanescent pixels are
+reported as NaN. The other propagating pixels retain the raw axial sum.
+Padding, image windows, explicit calibration or interpolation, q caps,
+poses, powder and reduced layouts are outside this option's domain.
+Runtime memory for the spectra scales with the number of compact real
+rows times occupied depth and transverse R2C size.
+
+Run ``python docs/source/examples/continuous_depth.py /path/to/film.npz``
+for a small two-energy comparison and a saved record of the exact sampling.
+
+Examples
+--------
+
 Run the fixed-panel CD-SAXS migration example with
 ``python docs/source/examples/born_observations.py /path/to/output`` from a
 configured checkout. It writes the physical frames, a masked XZ regrid with

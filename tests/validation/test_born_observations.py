@@ -453,3 +453,112 @@ def test_intrinsic_rotated_and_shifted_tensor_preserves_coherent_field():
     assert np.max(abs(((a + phased*(turn @ b))@incident) - truth)) > .01*np.max(abs(truth))
     coherent = np.sum(abs(truth)**2, axis=1)
     assert np.max(abs(coherent - incoherent)) > .01*np.max(coherent)
+
+
+@pytest.mark.cpu
+@pytest.mark.parametrize("options", [
+    {"powder": "3d"},
+    {"interpolation": "linear_amplitude"},
+    {"fourier_order": "legacy_igor"},
+    {"virtual_z_pad_to": 8},
+    {"q_max": 0.8},
+    {"k_in": (0.1, 0., 1.)},
+    {"polarization": (0., 1., 0.)},
+    {"result_layout": "i_only"},
+    {"sample_rotation_axis": (0, 1, 0), "sample_rotation_angles": [0]},
+    {"detector": {"kind": "fourier_section", "plane": "xy", "qx": [0.], "qy": [0.],
+                  "quantity": "tensor"}},
+])
+def test_continuous_depth_rejects_incompatible_options(options):
+    with pytest.raises(BackendOptionError, match="Continuous depth"):
+        normalize_backend_options("cupy-rsoxs", {"depth_sampling": "continuous", **options})
+
+
+@pytest.mark.gpu
+@pytest.mark.physics_validation
+@pytest.mark.parametrize("depth", [1, 5])
+def test_continuous_depth_matches_voxel_sums_and_omits_only_forward(depth):
+    from NRSS._detector_geometry import HC_EV_NM
+
+    shape = (depth, 7, 9)
+    model = sample({"depth_sampling": "continuous"}, shape=shape)
+    material = model.materials[1]
+    pitch = model.PhysSize
+    xyz = ((np.indices(shape).reshape(3, -1).T - (np.asarray(shape)-1)/2)*pitch)[:, ::-1]
+    model._set_private_backend_timing_segments(("basis_build", "energy"))
+    try:
+        observed = model.run(stdout=False, stderr=False)
+        geometry = json.loads(observed.attrs["ray_geometry"])
+        raw_dc = model.backend_timings["raw_forward_power"]
+        trace = model.backend_timings["execution"]
+        assert trace["basis_builds"] == 1
+    finally:
+        model.release_runtime()
+    assert observed.dims == ("energy", "qy", "qx")
+    assert observed.dtype == np.float32
+    assert geometry["forward_origin"] == "omitted_exact_forward"
+    np.testing.assert_allclose(observed.qx, (np.arange(shape[2])-shape[2]//2)*2*np.pi/(shape[2]*pitch))
+    np.testing.assert_allclose(observed.qy, (np.arange(shape[1])-shape[1]//2)*2*np.pi/(shape[1]*pitch))
+    x, y = np.meshgrid(observed.qx, observed.qy)
+    r2 = x*x+y*y
+    direction = np.stack((np.sin(material.theta)*np.cos(material.psi),
+                          np.sin(material.theta)*np.sin(material.psi), np.cos(material.theta)), axis=-1)
+    for i, e in enumerate(model.Energies):
+        npar, nperp = (complex(1-a, b) for a, b in np.asarray(material.opt_constants[e]).reshape(2, 2))
+        navg = (npar+2*nperp)/3
+        scalar = navg**2 - 1 + material.S*(nperp**2-navg**2)
+        response = scalar[..., None]*[1, 0, 0]
+        response += ((npar**2-nperp**2)*material.S*direction[..., 0])[..., None]*direction
+        response *= material.Vfrac[..., None]
+        k = 2*np.pi*e/HC_EV_NM
+        valid = r2 <= k*k
+        qz = np.sqrt(k*k-r2[valid])-k
+        q = np.stack((x[valid], y[valid], qz), axis=1)
+        field = np.exp(-1j*(q@xyz.T)) @ response.reshape(-1, 3)
+        h = q/k + [0, 0, 1]
+        transverse = field - h*np.sum(field*h, axis=-1, keepdims=True)
+        powers = np.sum(abs(transverse)**2, axis=-1)*(k*k/(4*np.pi))**2
+        np.testing.assert_allclose(raw_dc[i], powers[r2[valid] == 0][0], rtol=3e-6)
+        expected = np.full(r2.shape, np.nan)
+        expected[valid] = powers
+        expected[r2 == 0] = np.nan
+        np.testing.assert_array_equal(np.isfinite(observed[i]), np.isfinite(expected))
+        np.testing.assert_allclose(observed[i], expected, rtol=1e-5, atol=2e-7)
+
+
+@pytest.mark.gpu
+def test_continuous_depth_replay_and_single_energy_tile_retry(monkeypatch, tmp_path):
+    from NRSS.backends import _cupy_continuous_depth as depth
+
+    cp = pytest.importorskip("cupy")
+    options = {"depth_sampling": "continuous"}
+    model = sample(options)
+    path = tmp_path / "depth.h5"
+    model.write_to_file(path)
+    restored = Morphology.load_morph_hdf5(path)
+    assert restored.backend_options == model.backend_options
+    expected = model.run(stdout=False, stderr=False)
+    saved = expected.copy(deep=True)
+    model.release_runtime()
+    original = depth._try_basis
+    attempts = []
+
+    def fail_double_tile(fn, argument, xp):
+        if fn.__name__ == "allocate_tile":
+            attempts.append(argument)
+            if argument == 2:
+                return None
+        return original(fn, argument, xp)
+
+    monkeypatch.setattr(depth, "_try_basis", fail_double_tile)
+    try:
+        actual = restored.run(stdout=False, stderr=False)
+        np.testing.assert_array_equal(actual, saved)
+    finally:
+        restored.release_runtime()
+    assert attempts == [2, 1]
+    device = sample({**options, "result_residency": "device"})
+    result = device.run(stdout=False, stderr=False, return_xarray=False).to_backend_array()
+    device.release_runtime()
+    np.testing.assert_array_equal(cp.asnumpy(result), saved)
+    np.testing.assert_array_equal(expected, saved)

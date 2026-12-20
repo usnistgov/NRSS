@@ -90,6 +90,10 @@ def _allocate_result_storage(
 
 def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_xarray):
     options = morphology._backend_options
+    if "depth_sampling" in options:
+        from ._cupy_continuous_depth import run_continuous_depth
+
+        return run_continuous_depth(runtime, morphology, cp, return_xarray=return_xarray)
     if ("sample_rotation_angles" in options
             or options.get("detector", {}).get("kind") == "fourier_section"):
         from ._cupy_observations import run_observation

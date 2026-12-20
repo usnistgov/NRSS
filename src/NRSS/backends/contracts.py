@@ -119,6 +119,7 @@ _BACKEND_ARRAY_CONTRACTS = {
             "sample_rotation_axis",
             "sample_rotation_angles",
             "interpolation",
+            "depth_sampling",
             "powder",
             "powder_axis",
             "powder_normal",
@@ -599,11 +600,11 @@ def normalize_backend_options(
         normalized_options["result_residency"] = result_residency
 
     if "result_chunk_size" in spec["supported_backend_options"]:
-        result_chunk_size = normalize_result_chunk_size(
-            options.get("result_chunk_size", spec.get("default_result_chunk_size"))
-        )
+        default_chunk = (2 if options.get("depth_sampling") == "continuous"
+                         else int(spec.get("default_result_chunk_size", 1)))
+        result_chunk_size = normalize_result_chunk_size(options.get("result_chunk_size", default_chunk))
         if result_chunk_size is None:
-            result_chunk_size = int(spec.get("default_result_chunk_size", 1))
+            result_chunk_size = default_chunk
         normalized_options["result_chunk_size"] = result_chunk_size
 
     if "result_layout" in spec["supported_backend_options"]:
@@ -758,6 +759,25 @@ def normalize_backend_options(
         if normalized_options.get("virtual_pad_material") is not None:
             raise BackendOptionError("A Fourier section currently supports vacuum padding.")
         normalized_options["interpolation"] = "linear_amplitude"
+    if "depth_sampling" in options:
+        if options["depth_sampling"] != "continuous":
+            raise BackendOptionError("depth_sampling must be 'continuous' when specified.")
+        if (normalized_options.get("fourier_order") != "physical"
+                or normalized_options.get("projection_convention") != "physical"
+                or normalized_options.get("result_layout") != "detector"
+                or normalized_options.get("powder", "none") != "none"
+                or normalized_options.get("q_max") is not None
+                or options.keys() & {"detector", "interpolation", "virtual_z_pad_to",
+                                     "virtual_z_method", "virtual_3d_pad_to", "virtual_pad_material", *pose_keys}):
+            raise BackendOptionError(
+                "Continuous depth requires the native physical reciprocal detector with no explicit "
+                "detector, padding, interpolation, powder, pose scan, q_max or reduced result layout."
+            )
+        if (normalized_options.get("k_in", (0., 0., 1.)) != (0., 0., 1.)
+                or normalized_options.get("polarization", (1., 0., 0.)) != (1., 0., 0.)
+                or normalized_options.get("polarization_angle_deg", 0.) != 0.):
+            raise BackendOptionError("Continuous depth requires a +Z beam and +X polarization.")
+        normalized_options["depth_sampling"] = "continuous"
     return normalized_options
 
 

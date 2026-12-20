@@ -383,9 +383,11 @@ def _nonzero_basis_rows(runtime, cp, materials, counts, coefficients):
 def build_energy_basis(
     runtime, morphology, cp, materials, energies, window, mode, execution, *,
     shape_override=None, recorder=None, xyz_plan=None, pixel_region=None, ray_plan=None,
-    ray_support_counts=None, dc_phase_aligned=False, raw_dc=False,
+    ray_support_counts=None, dc_phase_aligned=False, raw_dc=False, layer_spectra=False,
 ):
-    if ray_plan is None:
+    if layer_spectra:
+        components = (0, 1, 2)
+    elif ray_plan is None:
         detector = runtime._detector_geometry(morphology, cp, shape_override=shape_override)
         components = runtime._angle_family_plan(morphology).required_nt_components
     else:
@@ -431,7 +433,9 @@ def build_energy_basis(
         indices = ray_plan.endpoints(energies, cp, support_counts=ray_support_counts)
         endpoint_plan = {"layout": "tiled_ray_union", "planner_arrays_bytes": math.prod(ray_plan.fft_shape) + 1}
 
-    if shape_override is None:
+    if layer_spectra:
+        indices = cp.empty(0, dtype=cp.int64)
+    elif shape_override is None:
         if ray_plan is None:
             indices = _detector_endpoint_union(
                 runtime, morphology, cp, energies, detector, **region_options,
@@ -503,13 +507,14 @@ def build_energy_basis(
                     cp, shape[0], shape_override, native, reflect, dc_positions,
                     options.get("virtual_z_method", "sum"), dc_phases=dc_phases,
                 )
-    values = cp.empty((field_count, indices.size), dtype=cp.complex64)
+    spectral_shape = (*shape[:2], shape[2]//2 + 1) if layer_spectra else (indices.size,)
+    values = cp.empty((field_count, *spectral_shape), dtype=cp.complex64)
     buffer = cp.empty(shape, dtype=cp.float32) if field_count else None
     fused_window = window is not None
     if fused_window:
         window_scalar, window_tensor = _windowed_basis_kernels(cp)
 
-    def capture(row):
+    def capture_general(row):
         if raw_dc and not indices.size:
             return
         if virtual is not None:
@@ -526,6 +531,13 @@ def build_energy_basis(
         if reflect is not None:
             samples = cp.where(reflect, samples.conj(), samples)
         values[row] = samples
+
+    def capture_layers(row):
+        values[row] = cp.fft.rfft2(buffer, axes=(-2, -1))
+        if execution is not None:
+            execution.record_fft("basis_layer_rfft2", buffer)
+
+    capture = capture_layers if layer_spectra else capture_general
 
     fill_material = morphology.backend_options.get("virtual_pad_material") if virtual is not None else None
 
