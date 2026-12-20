@@ -396,6 +396,10 @@ class Morphology:
         self._backend_runtime = get_backend_runtime(self._backend)
         self._resident_mode = _validate_resident_mode(resident_mode, self._backend)
         backend_options = {} if backend_options is None else dict(backend_options)
+        if "structure_factor" in backend_options or "structure_host" in backend_options:
+            from .structure import _normalize_options
+
+            _normalize_options(backend_options)
         self._requested_backend_options = dict(backend_options)
         for key in ("k_in", "polarization", "detector", "sample_rotation_axis", "sample_rotation_angles"):
             if key in backend_options:
@@ -787,6 +791,8 @@ class Morphology:
         options = dict(self._backend_options)
         if "detector" in options:
             options["detector"] = dict(options["detector"])
+        if "structure_factor" in options:
+            options["structure_factor"] = dict(options["structure_factor"])
         return options
 
     @property

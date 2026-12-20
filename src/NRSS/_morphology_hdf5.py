@@ -14,6 +14,7 @@ OBSERVATIONS_GROUP = "Morphology_Parameters/NRSS_Observations"
 METADATA_ATTR = "nrss_metadata"
 SCHEMA_VERSION = 1
 _OPTION_RECORDS = ("backend_options_requested", "backend_options_effective")
+_STRUCTURE_ARRAYS = {"xyz_nm": (2, "nm"), "q_nm_inv": (1, "nm^-1"), "values": (1, "1")}
 
 
 def json_record(value):
@@ -59,6 +60,15 @@ def _store_observation_vectors(f, metadata):
                 ds = f.create_dataset(path, data=values, dtype="<f8")
                 ds.attrs["units"] = "degree" if name == "sample_rotation_angles" else "nm^-1"
                 record[name] = {"dataset": path}
+        if options.get("structure_factor"):
+            factor = options["structure_factor"] = dict(options["structure_factor"])
+            for name, (ndim, units) in _STRUCTURE_ARRAYS.items():
+                values = np.asarray(factor.get(name), dtype="<f8")
+                if values.ndim == ndim and values.size > 256:
+                    path = f"{OBSERVATIONS_GROUP}/{key}/structure_{name}"
+                    ds = f.create_dataset(path, data=values)
+                    ds.attrs["units"] = units
+                    factor[name] = {"dataset": path, "sha256": optical_table_id(values)}
     return records
 
 
@@ -98,6 +108,19 @@ def read_metadata(f):
                 continue
             options = metadata[key]
             for name, vector in group.items():
+                if name.startswith("structure_"):
+                    field = name.removeprefix("structure_")
+                    factor = options.get("structure_factor", {})
+                    reference = factor.get(field)
+                    if (field not in _STRUCTURE_ARRAYS or not isinstance(reference, dict)
+                            or reference.get("dataset") != vector.name.lstrip("/")
+                            or vector.ndim != _STRUCTURE_ARRAYS[field][0]):
+                        raise ValueError(f"Invalid structure factor dataset {vector.name}.")
+                    values = np.asarray(vector[()], dtype="<f8")
+                    if optical_table_id(values) != reference.get("sha256"):
+                        raise ValueError(f"Structure factor checksum mismatch for {vector.name}.")
+                    factor[field] = values.tolist()
+                    continue
                 record = options if name == "sample_rotation_angles" else options["detector"]
                 if record.get(name) != {"dataset": vector.name.lstrip("/")} or vector.ndim != 1:
                     raise ValueError(f"Invalid observation coordinate dataset {vector.name}.")

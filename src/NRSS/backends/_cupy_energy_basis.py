@@ -8,7 +8,7 @@ import numpy as np
 
 from .._detector_geometry import HC_EV_NM
 
-from ._optical_coefficients import q_coefficients
+from ._optical_coefficients import euler_coefficients, q_coefficients
 
 
 _TENSOR_AXES = ((0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2))  # xx, xy, xz, yy, yz, zz
@@ -320,7 +320,7 @@ def _basis_row_count(material, components):
     return 1 if material.is_full_isotropic else 2 + len(components)
 
 
-def _basis_coefficients(runtime, materials, energies, components):
+def _basis_coefficients(runtime, materials, energies, components, host_optical=None):
     diagonal_rows = [row for row, component in enumerate(components) if component in (0, 3, 5)]
     counts = [_basis_row_count(material, components) for material in materials]
     coefficients = np.zeros((len(energies), len(components), sum(counts)), dtype=np.complex64)
@@ -328,7 +328,12 @@ def _basis_coefficients(runtime, materials, energies, components):
     for material, count in zip(materials, counts):
         is_q = material.q_components is not None
         optics = _q_optical_scalars if is_q else runtime._material_optical_scalars
-        optical = np.asarray([optics(material, energy) for energy in energies])
+        if host_optical is None or is_q:
+            optical = np.asarray([optics(material, energy) for energy in energies])
+        else:
+            optical = np.asarray([euler_coefficients(material.opt_constants[energy]) for energy in energies])
+        if host_optical is not None:
+            optical[:, 0] -= host_optical
         coefficients[:, diagonal_rows, start] = optical[:, 0, None]
         if count > 1:
             has_fraction = material.fraction_basis if is_q else True
@@ -383,10 +388,13 @@ def _nonzero_basis_rows(runtime, cp, materials, counts, coefficients):
 def build_energy_basis(
     runtime, morphology, cp, materials, energies, window, mode, execution, *,
     shape_override=None, recorder=None, xyz_plan=None, pixel_region=None, ray_plan=None,
-    ray_support_counts=None, dc_phase_aligned=False, raw_dc=False, layer_spectra=False,
+    ray_support_counts=None, dc_phase_aligned=False, raw_dc=False, layer_spectra=False, host_optical=None,
+    spatial_rows=False, layer_components=(0, 1, 2),
 ):
-    if layer_spectra:
-        components = (0, 1, 2)
+    if spatial_rows:
+        components = tuple(range(6))
+    elif layer_spectra:
+        components = layer_components
     elif ray_plan is None:
         detector = runtime._detector_geometry(morphology, cp, shape_override=shape_override)
         components = runtime._angle_family_plan(morphology).required_nt_components
@@ -409,7 +417,7 @@ def build_energy_basis(
 
         pair = plan_scalar_pair(cp, materials, energies, components, shape)
     if pair is None:
-        coefficients, counts = _basis_coefficients(runtime, materials, energies, components)
+        coefficients, counts = _basis_coefficients(runtime, materials, energies, components, host_optical)
     else:
         # Constants disappear at every nonzero mode. The existing DC stencil
         # uses only those modes. This identity does not extend to a taper or pad.
@@ -433,7 +441,7 @@ def build_energy_basis(
         indices = ray_plan.endpoints(energies, cp, support_counts=ray_support_counts)
         endpoint_plan = {"layout": "tiled_ray_union", "planner_arrays_bytes": math.prod(ray_plan.fft_shape) + 1}
 
-    if layer_spectra:
+    if layer_spectra or spatial_rows:
         indices = cp.empty(0, dtype=cp.int64)
     elif shape_override is None:
         if ray_plan is None:
@@ -507,8 +515,12 @@ def build_energy_basis(
                     cp, shape[0], shape_override, native, reflect, dc_positions,
                     options.get("virtual_z_method", "sum"), dc_phases=dc_phases,
                 )
-    spectral_shape = (*shape[:2], shape[2]//2 + 1) if layer_spectra else (indices.size,)
-    values = cp.empty((field_count, *spectral_shape), dtype=cp.complex64)
+    if spatial_rows:
+        field_shape, field_dtype = shape, cp.float32
+    else:
+        field_shape = (*shape[:2], shape[2]//2 + 1) if layer_spectra else (indices.size,)
+        field_dtype = cp.complex64
+    values = cp.empty((field_count, *field_shape), dtype=field_dtype)
     buffer = cp.empty(shape, dtype=cp.float32) if field_count else None
     fused_window = window is not None
     if fused_window:
@@ -537,7 +549,13 @@ def build_energy_basis(
         if execution is not None:
             execution.record_fft("basis_layer_rfft2", buffer)
 
-    capture = capture_layers if layer_spectra else capture_general
+    def capture_spatial(row):
+        values[row] = buffer
+
+    if spatial_rows:
+        capture = capture_spatial
+    else:
+        capture = capture_layers if layer_spectra else capture_general
 
     fill_material = morphology.backend_options.get("virtual_pad_material") if virtual is not None else None
 

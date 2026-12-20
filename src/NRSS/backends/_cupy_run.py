@@ -90,6 +90,10 @@ def _allocate_result_storage(
 
 def run_projection(runtime, morphology, cp, ndimage, *, stdout, stderr, return_xarray):
     options = morphology._backend_options
+    if "structure_factor" in options:
+        from ._cupy_structure import run_structure
+
+        return run_structure(runtime, morphology, cp, return_xarray=return_xarray)
     if "depth_sampling" in options:
         from ._cupy_continuous_depth import run_continuous_depth
 

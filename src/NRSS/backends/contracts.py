@@ -120,6 +120,8 @@ _BACKEND_ARRAY_CONTRACTS = {
             "sample_rotation_angles",
             "interpolation",
             "depth_sampling",
+            "structure_factor",
+            "structure_host",
             "powder",
             "powder_axis",
             "powder_normal",
@@ -778,6 +780,15 @@ def normalize_backend_options(
                 or normalized_options.get("polarization_angle_deg", 0.) != 0.):
             raise BackendOptionError("Continuous depth requires a +Z beam and +X polarization.")
         normalized_options["depth_sampling"] = "continuous"
+    if "structure_factor" in options or "structure_host" in options:
+        from ..structure import _normalize_options
+        from ._cupy_structure_options import check_options
+
+        selected = {key: options[key] for key in ("structure_factor", "structure_host") if key in options}
+        _normalize_options(selected)
+        normalized_options.update(selected)
+        if selected:
+            check_options(normalized_options)
     return normalized_options
 
 

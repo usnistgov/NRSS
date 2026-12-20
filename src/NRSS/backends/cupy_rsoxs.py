@@ -1114,6 +1114,10 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         if increment_angle and (not math.isfinite(span := (end_angle - start_angle) / increment_angle) or span < 0):
             raise ValueError("EAngleRotation increment must advance from the start angle toward the end angle.")
         options = morphology._backend_options
+        if "structure_factor" in options:
+            from ._cupy_structure_options import check_morphology
+
+            check_morphology(morphology, options["structure_host"])
         if "depth_sampling" in options and (morphology.WindowingType != 0 or start_angle != 0 or end_angle != 0):
             raise ValueError("Continuous depth requires WindowingType=0 and neutral EAngleRotation=[0, 1, 0].")
         if "sample_rotation_angles" in options and self._num_angles(morphology) != 1:

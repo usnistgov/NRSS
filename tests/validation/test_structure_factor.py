@@ -1,0 +1,143 @@
+"""Independent finite translations, host excess, and same-node replay."""
+
+import numpy as np
+import pytest
+import xarray as xr
+
+from NRSS import SFieldMode, structure as sf
+from NRSS._detector_geometry import DetectorGeometry, HC_EV_NM
+from NRSS.morphology import Material, Morphology
+from NRSS.observations import axis_rotations
+
+
+ENERGIES = (285., 310.)
+OPTICS = (.013, .002, .013, .002)
+HOST = (.003, .0005, .003, .0005)
+
+
+def _model(options, *, contrast=OPTICS, pitch=1., field=None):
+    shape = (5, 7, 9)
+    if field is None:
+        field = np.zeros(shape, dtype=np.float32)
+        field[3, 2, 6] = 1
+    materials = {
+        i: Material(i, data, S=SFieldMode.ISOTROPIC, energies=ENERGIES,
+                    opt_constants={energy: row for energy in ENERGIES})
+        for i, data, row in ((1, field, contrast), (2, 1-field, HOST))
+    }
+    return Morphology(2, materials=materials, PhysSize=pitch, backend="cupy-rsoxs",
+                      config={"Energies": ENERGIES, "EAngleRotation": [0., 1., 0.]},
+                      backend_options={"energy_progress_bar": False, **options})
+
+
+def test_finite_geometry_and_radial_bounds():
+    vectors = np.array([[7, 0, 0], [1, 6, .5]])
+    basis = np.array([[0, 0], [.25, .75]])
+    factor = sf.lattice(vectors_nm=vectors, repeats=(4, 3), fractional_basis=basis)
+    sites = ((np.indices((4, 3)).reshape(2, -1).T[:, None] + basis) @ vectors).reshape(-1, 3)
+    rng = np.random.default_rng(22)
+    q = rng.uniform(-1, 1, (51, 3))
+    exact = np.abs(np.exp(-1j*(q @ sites.T)).sum(axis=1))**2 / len(sites)
+    np.testing.assert_allclose(factor.evaluate(q), exact, rtol=1e-12, atol=1e-13)
+    np.testing.assert_allclose(sf.from_coordinates(xyz_nm=sites + 2.**20).evaluate(q),
+                               exact, rtol=1e-12, atol=1e-13)
+    assert sf.line(spacing_nm=5, repeats=30).evaluate([0, 0, 0]) == 30
+    with pytest.raises(ValueError, match="table lacks"):
+        sf.table(q_nm_inv=[0, .5], values=[1, 1]).evaluate([.5, .5, 0])
+    assert sf.table(q_nm_inv=[0, .5], values=[1, 2], radial="rho").evaluate([.5, 0, 4]) == 2
+
+
+def test_hardsphere_direct_correlation():
+    from numpy.polynomial.legendre import leggauss
+    q = np.geomspace(.0001, 30, 124)
+    eta = .331
+    nodes, weights = leggauss(256)
+    r = (nodes+1)/2
+    a = (1+2*eta)**2/(1-eta)**4
+    b = -6*eta*(1+eta/2)**2/(1-eta)**4
+    c = eta*a/2
+    s = 1/(1 + 24*eta * (np.sinc(6*q[:, None]*r/np.pi) @ (weights/2*r*r*(a+b*r+c*r**3))))
+    f = sf.hardsphere(radius_nm=3., volume_fraction=eta)
+    np.testing.assert_allclose(f.evaluate(np.stack([q, 0*q, 0*q], axis=1)), s, rtol=1e-10)
+    np.testing.assert_allclose(f.evaluate([0, 0, 0]), (1-eta)**4/(1+2*eta)**2)
+
+
+@pytest.mark.gpu
+def test_inactive_unity_and_early_bo_guard():
+    base = _model({}).run(stdout=False, stderr=False)
+    unity = _model({"structure_factor": sf.unity(), "structure_host": "vacuum"}).run(stdout=False, stderr=False)
+    xr.testing.assert_identical(base, unity)
+    with pytest.raises(ValueError, match="requires rays"):
+        _model(dict(depth_sampling="continuous", structure_factor=sf.line(spacing_nm=7, repeats=2), structure_host=2))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("physical", (False, True))
+def test_ordered_finite_scan_against_translated_voxel(physical):
+    from NRSS._beam import BeamFrame
+
+    axis = (0., 1., 0.)
+    angles = (-33., 0., 19., -33.)
+    detector = dict(kind="physical", distance_mm=100., shape_yx=(3, 5),
+                    pitch_mm=(7., 4.), center_px=(1.65, .85)) if physical else dict(kind="reciprocal")
+    factor = sf.line(spacing_nm=20.93, repeats=5)
+    options = dict(detector=detector, structure_factor=factor, structure_host=2,
+                   sample_rotation_angles=angles, sample_rotation_axis=axis, polarization_angle_deg=37.)
+    pitch = .4 if physical else .8
+    morph = _model(options, pitch=pitch)
+    actual = morph.run(stdout=False, stderr=False)
+    np.testing.assert_array_equal(actual.isel(pose=0), actual.isel(pose=3))
+
+    beam = BeamFrame.build(angle_deg=37.)
+    panel = DetectorGeometry.build(beam, morph.NumZYX, pitch, morph.backend_options["detector"])
+    rotations = axis_rotations(axis, np.deg2rad(angles))
+    motif = np.array((2., -1., 1.))*pitch
+    placements = np.arange(5)[:, None]*np.array((20.93, 0., 0.)) + motif
+    dielectric = (1-OPTICS[0]+1j*OPTICS[1])**2 - (1-HOST[0]+1j*HOST[1])**2
+    for i, energy in enumerate(actual.energy.values):
+        q, h, _, _ = panel.rays(energy, np.arange(np.prod(panel.shape)), np)
+        for j, rotation in enumerate(rotations):
+            phase = np.exp(-1j * (q @ rotation @ placements.T)).sum(axis=1)
+            electric = np.asarray(beam.electric_field)
+            outgoing = electric - (h @ electric)[:, None]*h
+            amplitudes = phase[:, None]*outgoing*dielectric
+            k = 2*np.pi*energy/HC_EV_NM
+            reference = np.sum(np.abs(amplitudes)**2, axis=1)/5 * (k*k/(4*np.pi))**2
+            values = actual.values[i, j].ravel()
+            live = np.isfinite(values)
+            assert live.any()
+            np.testing.assert_allclose(values[live], reference[live], rtol=2e-5, atol=1e-11)
+
+
+@pytest.mark.gpu
+def test_prepared_snapshot_checksums_and_ownership(tmp_path):
+    opts = dict(result_layout="i_para_i_perp", powder="2d", powder_azimuth_samples=24)
+    f1 = sf.line(spacing_nm=19.5, repeats=2)
+    f2 = sf.line(spacing_nm=22., repeats=2)
+    morph = _model(opts)
+    baseline = _model(dict(**opts, structure_factor=f1, structure_host=2)).run(stdout=False, stderr=False)
+    path = tmp_path/"response.h5"
+    with sf.prepare(morph, host=2, for_factors=(f1, f2)) as response:
+        original = response.apply(f1)
+        np.testing.assert_allclose(original.I_para, baseline.I_para, rtol=1e-12)
+        assert response.describe()["replay_optical_projections"] == 0
+        response.save(path)
+        morph.materials[1].Vfrac.fill(0)
+        morph.release_runtime()
+        xr.testing.assert_identical(response.apply(f1), original)
+        altered = response.apply(f2)
+        assert not np.array_equal(original.I_para, altered.I_para, equal_nan=True)
+    with pytest.raises(RuntimeError, match="closed"):
+        response.apply(f1)
+    with sf.load(path) as replay:
+        xr.testing.assert_identical(replay.apply(f1), original)
+        xr.testing.assert_identical(replay.apply(f2), altered)
+    with pytest.raises(ValueError, match="max_bytes"):
+        sf.load(path, max_bytes=1)
+
+    import h5py
+    with h5py.File(path, "r+") as f:
+        ds = f["payload/0/q"]
+        ds[0, 0] += 1.
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        sf.load(path)
