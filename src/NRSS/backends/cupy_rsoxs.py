@@ -1164,7 +1164,10 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
             raise ValueError("virtual_3d_pad_to must contain the occupied morphology on every ZYX axis.")
         if target == occupied:
             return None
-        if min(target[1:]) < 2:
+        section = (options.get("detector") or {}).get("kind") == "fourier_section"
+        observation = section or "sample_rotation_angles" in options
+        invariant_amplitude = observation and options.get("interpolation") == "linear_amplitude"
+        if min(target[1:]) < 2 and not invariant_amplitude:
             raise ValueError("Virtual padding requires full-depth float32 compact tensor and two non-singleton XY axes.")
         if options.get("virtual_z_method") == "residues" and target[0] % occupied[0]:
             raise ValueError("The residues method requires virtual_z_pad_to to be a multiple of the occupied depth.")

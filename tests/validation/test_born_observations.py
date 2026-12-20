@@ -217,3 +217,40 @@ def test_intrinsic_origin_q_cap_and_vacuum_padding():
         padded = solve({**opt, **pad}, scalar=True)
         np.testing.assert_allclose(padded.values[:, 0, 0], native.values[:, 0, 0], rtol=2e-6, atol=2e-7)
         assert padded.attrs["forward_origin"] == "raw"
+
+
+@pytest.mark.gpu
+@pytest.mark.physics_validation
+@pytest.mark.parametrize("shape,singleton", [((5, 1, 9), "y"), ((5, 7, 1), "x")])
+def test_virtual_singleton_sections_match_literal_padding(shape, singleton):
+    lateral = "x" if singleton == "y" else "y"
+    detector = dict(kind="fourier_section", plane=lateral + "z", quantity="tensor",
+                    **{"q" + lateral: [-.3, 0., .3], "qz": [-.2, 0., .2]})
+    options = {"detector": detector}
+    occupied = sample(options, scalar=True, shape=shape)
+    for target, virtual in (
+        ((15, *shape[1:]), {"virtual_z_pad_to": 15}),
+        ((15, *shape[1:]), {"virtual_z_pad_to": 15, "virtual_z_method": "residues"}),
+        ((10, 1, 14) if singleton == "y" else (10, 12, 1),
+         {"virtual_3d_pad_to": (10, 1, 14) if singleton == "y" else (10, 12, 1)}),
+    ):
+        before = [(m-n)//2 for n, m in zip(shape, target)]
+        widths = tuple((b, m-n-b) for n, m, b in zip(shape, target, before))
+        material = occupied.materials[1]
+        phi = np.pad(material.Vfrac, widths)
+        energies = occupied.Energies
+        literal = Morphology(
+            2, {1: Material(1, phi, SFieldMode.ISOTROPIC, energies=energies,
+                           opt_constants=material.opt_constants),
+                2: Material(2, 1-phi, name="vacuum", energies=energies)},
+            PhysSize=occupied.PhysSize, config=dict(Energies=energies, WindowingType=0),
+            backend_options=options,
+        )
+        try:
+            expected = literal.run(stdout=False, stderr=False)
+        finally:
+            literal.release_runtime()
+        actual = solve({**options, **virtual}, scalar=True, shape=shape)
+        np.testing.assert_allclose(actual, expected, rtol=6e-6, atol=2e-7)
+        displaced = solve({"detector": {**detector, "q" + singleton: .01}, **virtual}, scalar=True, shape=shape)
+        assert np.isnan(displaced.values).all()

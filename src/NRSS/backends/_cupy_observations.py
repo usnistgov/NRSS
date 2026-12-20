@@ -61,6 +61,7 @@ class PosePlan:
         options = morphology._backend_options
         rays = FourierRayPlan.build(morphology, runtime, shape)
         rays.components = tuple(range(6))
+        rays.invariant_axes = tuple(i for i in (1, 2) if shape[i] == 1)
         rays.omit_forward = (rays.detector.beam_aligned and rays.detector.beam.k_in == (0., 0., 1.)
                              and rays.interpolation == "linear_intensity")
         axis, angles = options["sample_rotation_axis"], options["sample_rotation_angles"]
@@ -130,6 +131,7 @@ class PosePlan:
         origin = "phase_aligned_axial_mean" if self.rays.interpolation == "linear_amplitude" else "axial_mean"
         ray_metadata = {**self.rays.metadata(), "angle_policy": "ordered_specimen_poses",
                         "sample_rotation_axis_lab": self.axis, "forward_fourier_sample": origin,
+                        "invariant_axes_zyx": self.rays.invariant_axes,
                         "q_coordinates": "laboratory_detector_plane",
                         "support_counts": {"columns": self.rays.support_columns,
                                            "by_energy_pose": counts.tolist()}}
