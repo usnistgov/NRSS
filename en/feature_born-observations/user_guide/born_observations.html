@@ -1,0 +1,771 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Born observations &#8212; NRSS 0.1.0 documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/ntd2d.css?v=525a25f0" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="../_static/documentation_options.js?v=01f34227"></script>
+    <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/design-tabs.js?v=f930bc37"></script>
+    <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'user_guide/born_observations';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Powder averaging and particle ensembles" href="powder_and_ensembles.html" />
+    <link rel="prev" title="Oblique incidence and calibrated detectors" href="cupy_rsoxs_oblique_detector.html" />
+  
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+
+  <link rel="stylesheet" href="https://pages.nist.gov/nist-header-footer/css/nist-combined.css">
+  <script src="https://code.jquery.com/jquery-3.6.2.min.js" type="text/javascript" defer="defer"></script>
+  <script src="https://pages.nist.gov/nist-header-footer/js/nist-header-footer.js" type="text/javascript" defer="defer"></script>
+
+
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search the docs ..."
+         aria-label="Search the docs ..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/Logo_NRSS.svg" class="logo__image only-light" alt="NRSS 0.1.0 documentation - Home"/>
+    <img src="../_static/Logo_NRSS.svg" class="logo__image only-dark pst-js-only" alt="NRSS 0.1.0 documentation - Home"/>
+  
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    <div class="me-auto navbar-header-items__center">
+      
+        <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../getting_started/idx_getting_started.html">
+    Getting Started
+  </a>
+</li>
+
+
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="idx_user_guide.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../api/idx_api.html">
+    Software Reference
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../development/idx_development.html">
+    Development and Contributing:
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-external" href="https://www.nist.gov/programs-projects/resonant-soft-x-ray-scattering-rsoxs">
+    NIST RSoXS project
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+      
+    </div>
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+        <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/usnistgov/NRSS" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+</ul></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+      <div class="sidebar-header-items__center">
+        
+          
+          
+            <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../getting_started/idx_getting_started.html">
+    Getting Started
+  </a>
+</li>
+
+
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="idx_user_guide.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../api/idx_api.html">
+    Software Reference
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../development/idx_development.html">
+    Development and Contributing:
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-external" href="https://www.nist.gov/programs-projects/resonant-soft-x-ray-scattering-rsoxs">
+    NIST RSoXS project
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+          
+        
+      </div>
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+          <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/usnistgov/NRSS" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+</ul></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item pst-sidebar-collapse"><button id="pst-collapse-sidebar-button" aria-expanded="true" aria-controls="pst-primary-sidebar">
+  <svg class="pst-icon" role="img" aria-hidden="true" focusable="false" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+    <path fill="currentColor" d="M3 15.5C2.36232 15.5 1.74874 15.2564 1.28478 14.8189C0.820828 14.3815 0.541576 13.7832 0.504167 13.1467L0.5 13L0.5 3C0.499965 2.36232 0.743605 1.74874 1.18107 1.28478C1.61854 0.820828 2.21676 0.541576 2.85333 0.504167L3 0.5L13 0.5C13.6377 0.499965 14.2513 0.743605 14.7152 1.18107C15.1792 1.61854 15.4584 2.21676 15.4958 2.85333L15.5 3L15.5 13C15.5 13.6377 15.2564 14.2513 14.8189 14.7152C14.3815 15.1792 13.7832 15.4584 13.1467 15.4958L13 15.5L3 15.5ZM3 13.8333L10.5 13.8333L10.5 2.16667L3 2.16667C2.79589 2.16669 2.59889 2.24163 2.44636 2.37726C2.29383 2.5129 2.19638 2.69979 2.1725 2.9025L2.16667 3L2.16667 13C2.16669 13.2041 2.24163 13.4011 2.37726 13.5536C2.5129 13.7062 2.69979 13.8036 2.9025 13.8275L3 13.8333ZM6.65583 10.325L6.5775 10.2558L4.91083 8.58917C4.76735 8.44567 4.68116 8.25476 4.66843 8.05223C4.65569 7.84971 4.71729 7.6495 4.84167 7.48917L4.91083 7.41083L6.5775 5.74417C6.72747 5.59471 6.9287 5.50794 7.14032 5.50148C7.35194 5.49502 7.55809 5.56935 7.7169 5.70937C7.8757 5.8494 7.97525 6.04463 7.99533 6.25539C8.01541 6.46616 7.95451 6.67667 7.825 6.84417L7.75583 6.9225L6.67917 8L7.75583 9.0775C7.89931 9.22099 7.98551 9.41191 7.99824 9.61443C8.01097 9.81695 7.94938 10.0172 7.825 10.1775L7.75583 10.2558C7.61234 10.3993 7.42142 10.4855 7.2189 10.4982C7.01638 10.511 6.81617 10.4494 6.65583 10.325Z"/>
+  </svg>
+  <span class="pst-collapse-sidebar-label">Collapse Sidebar</span>
+  <span class="pst-expand-sidebar-label">Expand Sidebar</span>
+</button></div>
+        <div class="sidebar-primary-item">
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Section Navigation">
+  <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
+  <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="compact_born_migration.html">Migrating to the compact Born solver</a></li>
+<li class="toctree-l1"><a class="reference internal" href="detector_reduction.html">Native detector reduction</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html"><code class="docutils literal notranslate"><span class="pre">cupy-rsoxs</span></code> Reduced-Result q Grids</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_oblique_detector.html">Oblique incidence and calibrated detectors</a></li>
+<li class="toctree-l1 current active"><a class="current reference internal" href="#">Born observations</a></li>
+<li class="toctree-l1"><a class="reference internal" href="powder_and_ensembles.html">Powder averaging and particle ensembles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_memory.html">CuPy GPU memory and material count</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="idx_user_guide.html" class="nav-link">User Guide</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Born observations</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="born-observations">
+<h1>Born observations<a class="headerlink" href="#born-observations" title="Link to this heading">#</a></h1>
+<section id="ordered-specimen-tilts">
+<h2>Ordered specimen tilts<a class="headerlink" href="#ordered-specimen-tilts" title="Link to this heading">#</a></h2>
+<p>Use a fixed laboratory panel with a signed, right-handed sequence of active
+specimen rotations about its voxel midpoint. The order of the input angles,
+including duplicates and a one-angle schedule, is preserved along the
+<code class="docutils literal notranslate"><span class="pre">pose</span></code> dimension. The incident wave and electric field stay fixed in the lab.
+<code class="docutils literal notranslate"><span class="pre">polarization=(0.,</span> <span class="pre">1.,</span> <span class="pre">0.)</span></code> is S for an incidence plane in laboratory XZ.
+One exposure produces one intensity sample per energy and pixel. For a single
+field specify neutral <code class="docutils literal notranslate"><span class="pre">EAngleRotation=[0.,</span> <span class="pre">1.,</span> <span class="pre">0.]</span></code>, in
+<code class="docutils literal notranslate"><span class="pre">[StartAngle,</span> <span class="pre">IncrementAngle,</span> <span class="pre">EndAngle]</span></code> order. Powder and reduced result
+layouts have separate execution paths.</p>
+<p>Set <code class="docutils literal notranslate"><span class="pre">sample_rotation_axis</span></code> and <code class="docutils literal notranslate"><span class="pre">sample_rotation_angles</span></code> in
+<code class="docutils literal notranslate"><span class="pre">Morphology(...,</span> <span class="pre">backend_options=...)</span></code>. A physical panel reports fixed
+<code class="docutils literal notranslate"><span class="pre">u_mm</span></code> and <code class="docutils literal notranslate"><span class="pre">v_mm</span></code>. A reciprocal panel reports laboratory transverse
+<code class="docutils literal notranslate"><span class="pre">qx</span></code> and <code class="docutils literal notranslate"><span class="pre">qy</span></code>. Use <code class="docutils literal notranslate"><span class="pre">NRSS.observations.pose_q</span></code> with a selected
+energy, pose and pixel region to reconstruct body-frame XYZ q in nm⁻¹.
+Physical panels can report per-solid-angle intensity or multiply once by the
+calibrated pixel solid angle through <code class="docutils literal notranslate"><span class="pre">pixel_counts=True</span></code>.</p>
+<p>A measured regrid only covers the sampled rays. Keep the finite, unblocked
+pixels, select a narrow signed-q slab, and store the hit count or exposure
+weight per bin. Keep empty or inaccessible bins masked. An intensity average
+within a bin can also average distinct outgoing directions and projections.</p>
+</section>
+<section id="intrinsic-sections">
+<h2>Intrinsic sections<a class="headerlink" href="#intrinsic-sections" title="Link to this heading">#</a></h2>
+<p>Set <code class="docutils literal notranslate"><span class="pre">detector=dict(kind=&quot;fourier_section&quot;,</span> <span class="pre">plane=&quot;xz&quot;,</span> <span class="pre">qx=qx,</span> <span class="pre">qz=qz,</span>
+<span class="pre">qy=0.,</span> <span class="pre">quantity=&quot;tensor&quot;)</span></code> to sample the specimen’s complex susceptibility
+in signed nm⁻¹ coordinates. XY and YZ sections accept the corresponding
+axes and held coordinate. An affine plane takes <code class="docutils literal notranslate"><span class="pre">origin_q</span></code>, orthonormal
+directions <code class="docutils literal notranslate"><span class="pre">u</span></code> and <code class="docutils literal notranslate"><span class="pre">v</span></code>, and coordinate vectors <code class="docutils literal notranslate"><span class="pre">qu</span></code> and <code class="docutils literal notranslate"><span class="pre">qv</span></code>.
+Coordinates can increase or decrease and may be nonuniform. The gather
+interpolates complex voxel-center-registered amplitudes with Fourier sign
+<code class="docutils literal notranslate"><span class="pre">exp(-i</span> <span class="pre">q·r)</span></code>.</p>
+<p>The six components <code class="docutils literal notranslate"><span class="pre">xx,</span> <span class="pre">xy,</span> <span class="pre">xz,</span> <span class="pre">yy,</span> <span class="pre">yz,</span> <span class="pre">zz</span></code> are in nm³ and contain the
+raw excess at the origin. For scalar optics, <code class="docutils literal notranslate"><span class="pre">scalar_power</span></code> gives
+<span class="math notranslate nohighlight">\(|k^2 T_{xx}/(4\pi)|^2\)</span>. <code class="docutils literal notranslate"><span class="pre">field_power</span></code> gives (k²/(4π))² ‖T e‖² for a chosen unit
+<code class="docutils literal notranslate"><span class="pre">field_xyz</span></code>. <code class="docutils literal notranslate"><span class="pre">tensor_power</span></code> gives (k²/(4π))² ‖T‖² with the Frobenius
+norm. The three powers are in nm². There is no exit-direction projection
+for a section. A physical scan uses its own ray projection and forward
+stencil, which can depend on the logical grid.</p>
+</section>
+<section id="support-and-padding">
+<h2>Support and padding<a class="headerlink" href="#support-and-padding" title="Link to this heading">#</a></h2>
+<p>The voxel pitch sets the Nyquist scale. The logical grid sets the donor
+spacing, 2π/(N·pitch) on each axis, without adding specimen information.
+Use <code class="docutils literal notranslate"><span class="pre">virtual_z_pad_to</span></code> or <code class="docutils literal notranslate"><span class="pre">virtual_3d_pad_to=(Nz,</span> <span class="pre">Ny,</span> <span class="pre">Nx)</span></code> to refine
+that grid. Hold the panel calibration fixed for convergence comparisons.
+A peak exactly on one donor says little about the neighboring width or
+integrated intensity. Sample both sides of an expected order and compare
+the peak, area and weak shoulders on the same physical support. The
+<code class="docutils literal notranslate"><span class="pre">q_max</span></code> cap applies to the magnitude of the requested three-dimensional
+q including any held offset. A singleton observation axis has support at
+zero along that axis within 2×10⁻¹⁰ logical bins and cannot resolve variation
+along the absent dimension.</p>
+<p>Run the fixed-panel CD-SAXS migration example with
+<code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">docs/source/examples/born_observations.py</span> <span class="pre">/path/to/output</span></code> from a
+configured checkout. It writes the physical frames, a masked XZ regrid with
+hit counts, separate intrinsic XY and XZ sections, and a sampling report.
+Morphology HDF5 preserves the observation settings and uses datasets for
+long coordinate vectors. The example saves paired real and imaginary
+arrays for a lossless complex result round trip.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="sd">&quot;&quot;&quot;Run a fixed-panel tilt scan and intrinsic Fourier sections of one specimen.&quot;&quot;&quot;</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">argparse</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib.pyplot</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">plt</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">matplotlib.colors</span><span class="w"> </span><span class="kn">import</span> <span class="n">LogNorm</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">NRSS</span><span class="w"> </span><span class="kn">import</span> <span class="n">SFieldMode</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">NRSS.morphology</span><span class="w"> </span><span class="kn">import</span> <span class="n">Material</span><span class="p">,</span> <span class="n">Morphology</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">NRSS.observations</span><span class="w"> </span><span class="kn">import</span> <span class="n">pose_q</span>
+
+<span class="n">ENERGY</span> <span class="o">=</span> <span class="mf">285.</span>
+<span class="n">PITCH</span> <span class="o">=</span> <span class="mf">2.</span>
+<span class="n">OCCUPIED</span> <span class="o">=</span> <span class="p">(</span><span class="mi">17</span><span class="p">,</span> <span class="mi">31</span><span class="p">,</span> <span class="mi">49</span><span class="p">)</span>
+<span class="n">LOGICAL</span> <span class="o">=</span> <span class="p">(</span><span class="mi">68</span><span class="p">,</span> <span class="mi">31</span><span class="p">,</span> <span class="mi">98</span><span class="p">)</span>
+<span class="n">STOP_MM</span> <span class="o">=</span> <span class="mf">.75</span>
+<span class="n">SLAB_HALF_WIDTH</span> <span class="o">=</span> <span class="mf">.035</span>
+<span class="n">EDGES</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="o">-</span><span class="mf">.38</span><span class="p">,</span> <span class="mf">.38</span><span class="p">,</span> <span class="mi">77</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">materials</span><span class="p">():</span>
+    <span class="n">z</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">indices</span><span class="p">(</span><span class="n">OCCUPIED</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+    <span class="n">blade</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">x</span> <span class="o">-</span> <span class="mi">10</span> <span class="o">-</span> <span class="mf">.5</span><span class="o">*</span><span class="n">z</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">2.5</span>
+    <span class="n">short_blade</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">x</span> <span class="o">-</span> <span class="mi">34</span> <span class="o">+</span> <span class="mf">.25</span><span class="o">*</span><span class="n">z</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">3.</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">z</span> <span class="o">&lt;</span> <span class="mf">12.</span><span class="p">)</span>
+    <span class="n">fraction</span> <span class="o">=</span> <span class="p">(</span><span class="mf">.8</span> <span class="o">*</span> <span class="p">(</span><span class="n">blade</span> <span class="o">|</span> <span class="n">short_blade</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">((</span><span class="n">y</span><span class="o">-</span><span class="mi">17</span><span class="p">)</span><span class="o">/</span><span class="mi">9</span><span class="p">)</span><span class="o">**</span><span class="mi">2</span><span class="p">))</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+    <span class="k">return</span> <span class="p">{</span>
+        <span class="mi">1</span><span class="p">:</span> <span class="n">Material</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">fraction</span><span class="p">,</span> <span class="n">SFieldMode</span><span class="o">.</span><span class="n">ISOTROPIC</span><span class="p">,</span> <span class="n">energies</span><span class="o">=</span><span class="p">[</span><span class="n">ENERGY</span><span class="p">],</span>
+                    <span class="n">opt_constants</span><span class="o">=</span><span class="p">{</span><span class="n">ENERGY</span><span class="p">:</span> <span class="p">[</span><span class="mf">.01</span><span class="p">,</span> <span class="mf">.002</span><span class="p">,</span> <span class="mf">.01</span><span class="p">,</span> <span class="mf">.002</span><span class="p">]}),</span>
+        <span class="mi">2</span><span class="p">:</span> <span class="n">Material</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">1</span><span class="o">-</span><span class="n">fraction</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">&quot;vacuum&quot;</span><span class="p">,</span> <span class="n">energies</span><span class="o">=</span><span class="p">[</span><span class="n">ENERGY</span><span class="p">]),</span>
+    <span class="p">}</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">expose</span><span class="p">(</span><span class="n">fields</span><span class="p">,</span> <span class="o">**</span><span class="n">options</span><span class="p">):</span>
+    <span class="n">m</span> <span class="o">=</span> <span class="n">Morphology</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">fields</span><span class="p">,</span> <span class="n">PhysSize</span><span class="o">=</span><span class="n">PITCH</span><span class="p">,</span> <span class="n">backend_options</span><span class="o">=</span><span class="p">{</span>
+        <span class="s2">&quot;virtual_3d_pad_to&quot;</span><span class="p">:</span> <span class="n">LOGICAL</span><span class="p">,</span> <span class="s2">&quot;interpolation&quot;</span><span class="p">:</span> <span class="s2">&quot;linear_amplitude&quot;</span><span class="p">,</span> <span class="o">**</span><span class="n">options</span><span class="p">,</span>
+    <span class="p">},</span> <span class="n">config</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;Energies&quot;</span><span class="p">:</span> <span class="p">[</span><span class="n">ENERGY</span><span class="p">],</span> <span class="s2">&quot;EAngleRotation&quot;</span><span class="p">:</span> <span class="p">[</span><span class="mf">0.</span><span class="p">,</span> <span class="mf">1.</span><span class="p">,</span> <span class="mf">0.</span><span class="p">],</span> <span class="s2">&quot;WindowingType&quot;</span><span class="p">:</span> <span class="mi">0</span><span class="p">})</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">m</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">stdout</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">stderr</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+    <span class="k">finally</span><span class="p">:</span>
+        <span class="n">m</span><span class="o">.</span><span class="n">release_runtime</span><span class="p">()</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">measured_xz</span><span class="p">(</span><span class="n">stack</span><span class="p">,</span> <span class="n">edges</span><span class="o">=</span><span class="n">EDGES</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Average uniform-weight hits in a signed specimen qy slab, keeping the counts.&quot;&quot;&quot;</span>
+    <span class="n">shape</span> <span class="o">=</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">edges</span><span class="p">)</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">edges</span><span class="p">)</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span>
+    <span class="n">summed</span><span class="p">,</span> <span class="n">hits</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">shape</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">shape</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+    <span class="n">u</span><span class="p">,</span> <span class="n">v</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">meshgrid</span><span class="p">(</span><span class="n">stack</span><span class="o">.</span><span class="n">u_mm</span><span class="p">,</span> <span class="n">stack</span><span class="o">.</span><span class="n">v_mm</span><span class="p">)</span>
+    <span class="n">unblocked</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">hypot</span><span class="p">(</span><span class="n">u</span><span class="p">,</span> <span class="n">v</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="n">STOP_MM</span>
+    <span class="k">for</span> <span class="n">index</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">stack</span><span class="o">.</span><span class="n">sizes</span><span class="p">[</span><span class="s2">&quot;pose&quot;</span><span class="p">]):</span>
+        <span class="n">q</span> <span class="o">=</span> <span class="n">pose_q</span><span class="p">(</span><span class="n">stack</span><span class="p">,</span> <span class="n">pose_index</span><span class="o">=</span><span class="n">index</span><span class="p">)</span>
+        <span class="n">image</span> <span class="o">=</span> <span class="n">stack</span><span class="o">.</span><span class="n">isel</span><span class="p">(</span><span class="n">energy</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">pose</span><span class="o">=</span><span class="n">index</span><span class="p">)</span><span class="o">.</span><span class="n">values</span>
+        <span class="n">select</span> <span class="o">=</span> <span class="n">unblocked</span> <span class="o">&amp;</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">image</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">q</span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="mi">1</span><span class="p">])</span> <span class="o">&lt;=</span> <span class="n">SLAB_HALF_WIDTH</span><span class="p">)</span>
+        <span class="n">points</span> <span class="o">=</span> <span class="n">q</span><span class="p">[</span><span class="n">select</span><span class="p">]</span>
+        <span class="n">step</span><span class="p">,</span> <span class="o">*</span><span class="n">_</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">histogram2d</span><span class="p">(</span><span class="n">points</span><span class="p">[:,</span> <span class="mi">2</span><span class="p">],</span> <span class="n">points</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">bins</span><span class="o">=</span><span class="p">(</span><span class="n">edges</span><span class="p">,</span> <span class="n">edges</span><span class="p">),</span> <span class="n">weights</span><span class="o">=</span><span class="n">image</span><span class="p">[</span><span class="n">select</span><span class="p">])</span>
+        <span class="n">count</span><span class="p">,</span> <span class="o">*</span><span class="n">_</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">histogram2d</span><span class="p">(</span><span class="n">points</span><span class="p">[:,</span> <span class="mi">2</span><span class="p">],</span> <span class="n">points</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">bins</span><span class="o">=</span><span class="p">(</span><span class="n">edges</span><span class="p">,</span> <span class="n">edges</span><span class="p">))</span>
+        <span class="n">summed</span> <span class="o">+=</span> <span class="n">step</span>
+        <span class="n">hits</span> <span class="o">+=</span> <span class="n">count</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+    <span class="n">mean</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">shape</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+    <span class="n">np</span><span class="o">.</span><span class="n">divide</span><span class="p">(</span><span class="n">summed</span><span class="p">,</span> <span class="n">hits</span><span class="p">,</span> <span class="n">out</span><span class="o">=</span><span class="n">mean</span><span class="p">,</span> <span class="n">where</span><span class="o">=</span><span class="n">hits</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">mean</span><span class="p">,</span> <span class="n">hits</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">output</span><span class="p">):</span>
+    <span class="n">fields</span> <span class="o">=</span> <span class="n">materials</span><span class="p">()</span>
+    <span class="n">degrees</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="o">-</span><span class="mf">65.</span><span class="p">,</span> <span class="mf">65.</span><span class="p">,</span> <span class="mi">53</span><span class="p">)</span>
+    <span class="n">stack</span> <span class="o">=</span> <span class="n">expose</span><span class="p">(</span><span class="n">fields</span><span class="p">,</span> <span class="n">sample_rotation_axis</span><span class="o">=</span><span class="p">(</span><span class="mf">0.</span><span class="p">,</span> <span class="mf">1.</span><span class="p">,</span> <span class="mf">0.</span><span class="p">),</span> <span class="n">sample_rotation_angles</span><span class="o">=</span><span class="n">degrees</span><span class="p">,</span>
+                   <span class="n">polarization</span><span class="o">=</span><span class="p">(</span><span class="mf">0.</span><span class="p">,</span> <span class="mf">1.</span><span class="p">,</span> <span class="mf">0.</span><span class="p">),</span> <span class="n">detector</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">kind</span><span class="o">=</span><span class="s2">&quot;physical&quot;</span><span class="p">,</span> <span class="n">pointing</span><span class="o">=</span><span class="s2">&quot;fixed&quot;</span><span class="p">,</span>
+                   <span class="n">distance_mm</span><span class="o">=</span><span class="mf">100.</span><span class="p">,</span> <span class="n">pitch_mm</span><span class="o">=</span><span class="p">(</span><span class="mf">.75</span><span class="p">,</span> <span class="mf">.35</span><span class="p">),</span> <span class="n">shape_yx</span><span class="o">=</span><span class="p">(</span><span class="mi">19</span><span class="p">,</span> <span class="mi">93</span><span class="p">)))</span>
+    <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">array_equal</span><span class="p">(</span><span class="n">stack</span><span class="o">.</span><span class="n">angle_deg</span><span class="p">,</span> <span class="n">degrees</span><span class="p">)</span>
+    <span class="n">measured</span><span class="p">,</span> <span class="n">hits</span> <span class="o">=</span> <span class="n">measured_xz</span><span class="p">(</span><span class="n">stack</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="p">(</span><span class="n">hits</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">()</span> <span class="ow">and</span> <span class="p">(</span><span class="n">hits</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">()</span>
+    <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">array_equal</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">measured</span><span class="p">),</span> <span class="n">hits</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="c1"># Mask a large-qz point inaccessible to these rays even though the</span>
+    <span class="c1"># intrinsic section can sample it.</span>
+    <span class="k">assert</span> <span class="n">hits</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="n">hits</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">//</span><span class="mi">2</span><span class="p">]</span> <span class="o">==</span> <span class="mi">0</span>
+    <span class="n">q</span> <span class="o">=</span> <span class="p">(</span><span class="n">EDGES</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span> <span class="o">+</span> <span class="n">EDGES</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span> <span class="o">/</span> <span class="mi">2</span>
+    <span class="n">xz</span> <span class="o">=</span> <span class="n">expose</span><span class="p">(</span><span class="n">fields</span><span class="p">,</span> <span class="n">detector</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">kind</span><span class="o">=</span><span class="s2">&quot;fourier_section&quot;</span><span class="p">,</span> <span class="n">plane</span><span class="o">=</span><span class="s2">&quot;xz&quot;</span><span class="p">,</span> <span class="n">qx</span><span class="o">=</span><span class="n">q</span><span class="p">,</span> <span class="n">qz</span><span class="o">=</span><span class="n">q</span><span class="p">,</span> <span class="n">quantity</span><span class="o">=</span><span class="s2">&quot;tensor&quot;</span><span class="p">))</span>
+    <span class="n">xy</span> <span class="o">=</span> <span class="n">expose</span><span class="p">(</span><span class="n">fields</span><span class="p">,</span> <span class="n">detector</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">kind</span><span class="o">=</span><span class="s2">&quot;fourier_section&quot;</span><span class="p">,</span> <span class="n">plane</span><span class="o">=</span><span class="s2">&quot;xy&quot;</span><span class="p">,</span> <span class="n">qx</span><span class="o">=</span><span class="n">q</span><span class="p">,</span> <span class="n">qy</span><span class="o">=</span><span class="n">q</span><span class="p">,</span> <span class="n">quantity</span><span class="o">=</span><span class="s2">&quot;scalar_power&quot;</span><span class="p">))</span>
+    <span class="c1"># Pack real and imaginary parts separately for a portable lossless tensor export.</span>
+    <span class="n">tensor</span> <span class="o">=</span> <span class="n">xz</span><span class="o">.</span><span class="n">values</span>
+    <span class="n">output</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">path</span> <span class="o">=</span> <span class="n">output</span> <span class="o">/</span> <span class="s2">&quot;born_observations.npz&quot;</span>
+    <span class="n">np</span><span class="o">.</span><span class="n">savez_compressed</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">energy</span><span class="o">=</span><span class="n">xz</span><span class="o">.</span><span class="n">energy</span><span class="o">.</span><span class="n">values</span><span class="p">,</span> <span class="n">qx</span><span class="o">=</span><span class="n">q</span><span class="p">,</span> <span class="n">qz</span><span class="o">=</span><span class="n">q</span><span class="p">,</span> <span class="n">component</span><span class="o">=</span><span class="n">xz</span><span class="o">.</span><span class="n">component</span><span class="o">.</span><span class="n">values</span><span class="p">,</span>
+                        <span class="n">tensor_real</span><span class="o">=</span><span class="n">tensor</span><span class="o">.</span><span class="n">real</span><span class="p">,</span> <span class="n">tensor_imag</span><span class="o">=</span><span class="n">tensor</span><span class="o">.</span><span class="n">imag</span><span class="p">,</span>
+                        <span class="n">tensor_attrs</span><span class="o">=</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">xz</span><span class="o">.</span><span class="n">attrs</span><span class="p">),</span> <span class="n">measured_xz</span><span class="o">=</span><span class="n">measured</span><span class="p">,</span> <span class="n">hits</span><span class="o">=</span><span class="n">hits</span><span class="p">,</span>
+                        <span class="n">xy_power</span><span class="o">=</span><span class="n">xy</span><span class="o">.</span><span class="n">values</span><span class="p">,</span> <span class="n">xy_qy</span><span class="o">=</span><span class="n">xy</span><span class="o">.</span><span class="n">qy</span><span class="o">.</span><span class="n">values</span><span class="p">,</span> <span class="n">edges</span><span class="o">=</span><span class="n">EDGES</span><span class="p">,</span> <span class="n">poses</span><span class="o">=</span><span class="n">degrees</span><span class="p">,</span>
+                        <span class="n">u_mm</span><span class="o">=</span><span class="n">stack</span><span class="o">.</span><span class="n">u_mm</span><span class="o">.</span><span class="n">values</span><span class="p">,</span> <span class="n">v_mm</span><span class="o">=</span><span class="n">stack</span><span class="o">.</span><span class="n">v_mm</span><span class="o">.</span><span class="n">values</span><span class="p">,</span> <span class="n">detector</span><span class="o">=</span><span class="n">stack</span><span class="o">.</span><span class="n">values</span><span class="p">,</span>
+                        <span class="n">ray_geometry</span><span class="o">=</span><span class="n">stack</span><span class="o">.</span><span class="n">attrs</span><span class="p">[</span><span class="s2">&quot;ray_geometry&quot;</span><span class="p">])</span>
+    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">allow_pickle</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span> <span class="k">as</span> <span class="n">data</span><span class="p">:</span>
+        <span class="n">reconstructed</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty_like</span><span class="p">(</span><span class="n">tensor</span><span class="p">)</span>
+        <span class="n">reconstructed</span><span class="o">.</span><span class="n">real</span><span class="p">,</span> <span class="n">reconstructed</span><span class="o">.</span><span class="n">imag</span> <span class="o">=</span> <span class="n">data</span><span class="p">[</span><span class="s2">&quot;tensor_real&quot;</span><span class="p">],</span> <span class="n">data</span><span class="p">[</span><span class="s2">&quot;tensor_imag&quot;</span><span class="p">]</span>
+        <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">reconstructed</span><span class="p">,</span> <span class="n">tensor</span><span class="p">)</span>
+
+    <span class="n">step</span> <span class="o">=</span> <span class="mi">2</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">/</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">LOGICAL</span><span class="p">)</span> <span class="o">*</span> <span class="n">PITCH</span><span class="p">)</span>
+    <span class="n">signed_range</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">c_</span><span class="p">[</span><span class="o">-</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">LOGICAL</span><span class="p">)</span><span class="o">//</span><span class="mi">2</span><span class="p">)</span><span class="o">*</span><span class="n">step</span><span class="p">,</span> <span class="p">((</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">LOGICAL</span><span class="p">)</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span><span class="o">//</span><span class="mi">2</span><span class="p">)</span><span class="o">*</span><span class="n">step</span><span class="p">]</span>
+    <span class="n">order_qx</span> <span class="o">=</span> <span class="mf">.14</span>
+    <span class="n">info</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">energy_eV</span><span class="o">=</span><span class="n">ENERGY</span><span class="p">,</span> <span class="n">occupied_zyx</span><span class="o">=</span><span class="n">OCCUPIED</span><span class="p">,</span> <span class="n">logical_zyx</span><span class="o">=</span><span class="n">LOGICAL</span><span class="p">,</span>
+                <span class="n">dq_zyx_nm_inv</span><span class="o">=</span><span class="n">step</span><span class="o">.</span><span class="n">tolist</span><span class="p">(),</span> <span class="n">axes_range_zyx_nm_inv</span><span class="o">=</span><span class="n">signed_range</span><span class="o">.</span><span class="n">tolist</span><span class="p">(),</span>
+                <span class="n">mask_fraction</span><span class="o">=</span><span class="nb">float</span><span class="p">((</span><span class="o">~</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">stack</span><span class="o">.</span><span class="n">values</span><span class="p">))</span><span class="o">.</span><span class="n">mean</span><span class="p">()),</span>
+                <span class="n">empty_regrid_fraction</span><span class="o">=</span><span class="nb">float</span><span class="p">((</span><span class="n">hits</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()),</span>
+                <span class="n">order_qx_nm_inv</span><span class="o">=</span><span class="n">order_qx</span><span class="p">,</span>
+                <span class="n">order_distance_from_x_bin</span><span class="o">=</span><span class="nb">float</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="n">order_qx</span><span class="o">/</span><span class="n">step</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="nb">round</span><span class="p">(</span><span class="n">order_qx</span><span class="o">/</span><span class="n">step</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]))),</span>
+                <span class="n">pose_calibration</span><span class="o">=</span><span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">stack</span><span class="o">.</span><span class="n">attrs</span><span class="p">[</span><span class="s2">&quot;ray_geometry&quot;</span><span class="p">])[</span><span class="s2">&quot;detector&quot;</span><span class="p">])</span>
+    <span class="p">(</span><span class="n">output</span> <span class="o">/</span> <span class="s2">&quot;sampling.json&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">write_text</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">info</span><span class="p">,</span> <span class="n">indent</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span> <span class="o">+</span> <span class="s2">&quot;</span><span class="se">\n</span><span class="s2">&quot;</span><span class="p">)</span>
+
+    <span class="n">plt</span><span class="o">.</span><span class="n">style</span><span class="o">.</span><span class="n">use</span><span class="p">(</span><span class="s2">&quot;dark_background&quot;</span><span class="p">)</span>
+    <span class="n">plt</span><span class="o">.</span><span class="n">rcParams</span><span class="o">.</span><span class="n">update</span><span class="p">({</span><span class="s2">&quot;font.size&quot;</span><span class="p">:</span> <span class="mi">15</span><span class="p">})</span>
+    <span class="n">fig</span><span class="p">,</span> <span class="n">axs</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mf">19.2</span><span class="p">,</span> <span class="mf">10.8</span><span class="p">),</span> <span class="n">layout</span><span class="o">=</span><span class="s2">&quot;constrained&quot;</span><span class="p">)</span>
+    <span class="n">arrays</span> <span class="o">=</span> <span class="p">[</span><span class="n">stack</span><span class="o">.</span><span class="n">isel</span><span class="p">(</span><span class="n">energy</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">pose</span><span class="o">=</span><span class="n">i</span><span class="p">)</span><span class="o">.</span><span class="n">values</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">degrees</span><span class="p">)</span><span class="o">//</span><span class="mi">2</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">degrees</span><span class="p">)</span><span class="o">-</span><span class="mi">1</span><span class="p">)]</span>
+    <span class="n">extent</span> <span class="o">=</span> <span class="p">[</span><span class="n">stack</span><span class="o">.</span><span class="n">u_mm</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">item</span><span class="p">(),</span> <span class="n">stack</span><span class="o">.</span><span class="n">u_mm</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">item</span><span class="p">(),</span>
+              <span class="n">stack</span><span class="o">.</span><span class="n">v_mm</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">item</span><span class="p">(),</span> <span class="n">stack</span><span class="o">.</span><span class="n">v_mm</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">item</span><span class="p">()]</span>
+    <span class="n">panel_peak</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="n">stack</span><span class="o">.</span><span class="n">values</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">ax</span><span class="p">,</span> <span class="n">image</span><span class="p">,</span> <span class="n">theta</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">axs</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">arrays</span><span class="p">,</span> <span class="n">degrees</span><span class="p">[[</span><span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">degrees</span><span class="p">)</span><span class="o">//</span><span class="mi">2</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]]):</span>
+        <span class="n">p</span> <span class="o">=</span> <span class="n">ax</span><span class="o">.</span><span class="n">imshow</span><span class="p">(</span><span class="n">image</span><span class="p">,</span> <span class="n">extent</span><span class="o">=</span><span class="n">extent</span><span class="p">,</span> <span class="n">origin</span><span class="o">=</span><span class="s2">&quot;lower&quot;</span><span class="p">,</span> <span class="n">aspect</span><span class="o">=</span><span class="s2">&quot;auto&quot;</span><span class="p">,</span> <span class="n">cmap</span><span class="o">=</span><span class="s2">&quot;magma&quot;</span><span class="p">,</span>
+                      <span class="n">norm</span><span class="o">=</span><span class="n">LogNorm</span><span class="p">(</span><span class="n">panel_peak</span><span class="o">*</span><span class="mf">1e-5</span><span class="p">,</span> <span class="n">panel_peak</span><span class="p">))</span>
+        <span class="n">ax</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">title</span><span class="o">=</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">theta</span><span class="si">:</span><span class="s2">+.1f</span><span class="si">}</span><span class="s2">° about Y&quot;</span><span class="p">,</span> <span class="n">xlabel</span><span class="o">=</span><span class="s2">&quot;u (mm)&quot;</span><span class="p">,</span> <span class="n">ylabel</span><span class="o">=</span><span class="s2">&quot;v (mm)&quot;</span><span class="p">)</span>
+    <span class="n">fig</span><span class="o">.</span><span class="n">colorbar</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="n">ax</span><span class="o">=</span><span class="n">axs</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">label</span><span class="o">=</span><span class="s2">&quot;Detector intensity (NRSS ray units)&quot;</span><span class="p">)</span>
+    <span class="n">k</span> <span class="o">=</span> <span class="mi">2</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="o">*</span><span class="n">ENERGY</span><span class="o">/</span><span class="mf">1239.84197</span>
+    <span class="n">tensor_power</span> <span class="o">=</span> <span class="p">(</span><span class="n">k</span><span class="o">*</span><span class="n">k</span><span class="o">/</span><span class="p">(</span><span class="mi">4</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">))</span><span class="o">**</span><span class="mi">2</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">xz</span><span class="o">.</span><span class="n">sel</span><span class="p">(</span><span class="n">component</span><span class="o">=</span><span class="s2">&quot;xx&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span><span class="o">**</span><span class="mi">2</span>
+    <span class="n">intrinsic_peak</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="n">tensor_power</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="n">xy</span><span class="o">.</span><span class="n">values</span><span class="p">))</span>
+    <span class="n">labels</span> <span class="o">=</span> <span class="p">[(</span><span class="s2">&quot;Measured XZ&quot;</span><span class="p">,</span> <span class="s2">&quot;$q_z$&quot;</span><span class="p">),</span> <span class="p">(</span><span class="s2">&quot;Intrinsic XZ&quot;</span><span class="p">,</span> <span class="s2">&quot;$q_z$&quot;</span><span class="p">),</span> <span class="p">(</span><span class="s2">&quot;Intrinsic XY&quot;</span><span class="p">,</span> <span class="s2">&quot;$q_y$&quot;</span><span class="p">)]</span>
+    <span class="k">for</span> <span class="n">ax</span><span class="p">,</span> <span class="n">image</span><span class="p">,</span> <span class="p">(</span><span class="n">title</span><span class="p">,</span> <span class="n">ordinate</span><span class="p">),</span> <span class="n">peak</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span>
+        <span class="n">axs</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="p">(</span><span class="n">measured</span><span class="p">,</span> <span class="n">tensor_power</span><span class="p">,</span> <span class="n">xy</span><span class="o">.</span><span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span> <span class="n">labels</span><span class="p">,</span>
+        <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="n">measured</span><span class="p">),</span> <span class="n">intrinsic_peak</span><span class="p">,</span> <span class="n">intrinsic_peak</span><span class="p">),</span>
+    <span class="p">):</span>
+        <span class="n">p</span> <span class="o">=</span> <span class="n">ax</span><span class="o">.</span><span class="n">pcolormesh</span><span class="p">(</span><span class="n">EDGES</span><span class="p">,</span> <span class="n">EDGES</span><span class="p">,</span> <span class="n">image</span><span class="p">,</span> <span class="n">cmap</span><span class="o">=</span><span class="s2">&quot;magma&quot;</span><span class="p">,</span> <span class="n">norm</span><span class="o">=</span><span class="n">LogNorm</span><span class="p">(</span><span class="n">peak</span><span class="o">*</span><span class="mf">1e-5</span><span class="p">,</span> <span class="n">peak</span><span class="p">))</span>
+        <span class="n">ax</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">title</span><span class="o">=</span><span class="n">title</span><span class="p">,</span> <span class="n">xlabel</span><span class="o">=</span><span class="s2">&quot;$q_x$ (nm$^{-1}$)&quot;</span><span class="p">,</span> <span class="n">ylabel</span><span class="o">=</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">ordinate</span><span class="si">}</span><span class="s2"> (nm$^</span><span class="se">{{</span><span class="s2">-1</span><span class="se">}}</span><span class="s2">$)&quot;</span><span class="p">)</span>
+        <span class="n">fig</span><span class="o">.</span><span class="n">colorbar</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="n">ax</span><span class="o">=</span><span class="n">ax</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">&quot;NRSS ray units&quot;</span> <span class="k">if</span> <span class="n">title</span> <span class="o">==</span> <span class="s2">&quot;Measured XZ&quot;</span> <span class="k">else</span> <span class="s2">&quot;Scalar power (nm²)&quot;</span><span class="p">)</span>
+    <span class="n">fig</span><span class="o">.</span><span class="n">suptitle</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Fixed-panel tilt scan · </span><span class="si">{</span><span class="n">ENERGY</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> eV · laboratory $E$ along Y&quot;</span><span class="p">,</span> <span class="n">fontsize</span><span class="o">=</span><span class="mi">19</span><span class="p">)</span>
+    <span class="n">fig</span><span class="o">.</span><span class="n">savefig</span><span class="p">(</span><span class="n">output</span> <span class="o">/</span> <span class="s2">&quot;pose_and_intrinsic.png&quot;</span><span class="p">,</span> <span class="n">dpi</span><span class="o">=</span><span class="mi">100</span><span class="p">)</span>
+    <span class="n">plt</span><span class="o">.</span><span class="n">close</span><span class="p">(</span><span class="n">fig</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">info</span><span class="p">))</span>
+
+
+<span class="k">if</span> <span class="vm">__name__</span> <span class="o">==</span> <span class="s2">&quot;__main__&quot;</span><span class="p">:</span>
+    <span class="n">parser</span> <span class="o">=</span> <span class="n">argparse</span><span class="o">.</span><span class="n">ArgumentParser</span><span class="p">(</span><span class="n">description</span><span class="o">=</span><span class="vm">__doc__</span><span class="p">)</span>
+    <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span><span class="s2">&quot;output&quot;</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="n">Path</span><span class="p">)</span>
+    <span class="n">main</span><span class="p">(</span><span class="n">parser</span><span class="o">.</span><span class="n">parse_args</span><span class="p">()</span><span class="o">.</span><span class="n">output</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="cupy_rsoxs_oblique_detector.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Oblique incidence and calibrated detectors</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="powder_and_ensembles.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Powder averaging and particle ensembles</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#ordered-specimen-tilts">Ordered specimen tilts</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#intrinsic-sections">Intrinsic sections</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#support-and-padding">Support and padding</a></li>
+</ul>
+  </nav></div>
+
+  <div class="sidebar-secondary-item">
+
+  <div class="tocsection sourcelink">
+    <a href="../_sources/user_guide/born_observations.rst.txt">
+      <i class="fa-solid fa-file-lines"></i> Show Source
+    </a>
+  </div>
+</div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+
+  
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+
+  <p class="copyright">
+    
+      © Copyright : Official Contribution of the US Government.  Not subject to copyright in the United States.
+      <br/>
+    
+  </p>
+</div>
+      
+        <div class="footer-item">
+
+  <p class="sphinx-version">
+    Created using <a href="https://www.sphinx-doc.org/">Sphinx</a> 9.1.0.
+    <br/>
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+    <div class="footer-items__end">
+      
+        <div class="footer-item">
+<p class="theme-version">
+  <!-- # L10n: Setting the PST URL as an argument as this does not need to be localized -->
+  Built with the <a href="https://pydata-sphinx-theme.readthedocs.io/en/stable/index.html">PyData Sphinx Theme</a> 0.20.0.
+</p></div>
+      
+    </div>
+  
+</div>
+
+  </footer>
+
+  <!-- Taken from https://www.filamentgroup.com/lab/html-includes/#another-demo%3A-including-another-html-file -->
+  <iframe src="../_static/ntd2d_menu.html" onload="this.before((this.contentDocument.body||this.contentDocument).children[0]);this.remove()"></iframe>
+  </body>
+</html>

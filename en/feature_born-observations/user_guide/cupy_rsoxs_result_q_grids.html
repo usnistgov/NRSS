@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>User Guide &#8212; NRSS 0.1.0 documentation</title>
+    <title>cupy-rsoxs Reduced-Result q Grids &#8212; NRSS 0.1.0 documentation</title>
   
   
   
@@ -44,12 +44,13 @@
     <script src="../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/design-tabs.js?v=f930bc37"></script>
-    <script>DOCUMENTATION_OPTIONS.pagename = 'user_guide/idx_user_guide';</script>
+    <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'user_guide/cupy_rsoxs_result_q_grids';</script>
     <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
-    <link rel="next" title="Migrating to the compact Born solver" href="compact_born_migration.html" />
-    <link rel="prev" title="Getting Started" href="../getting_started/idx_getting_started.html" />
+    <link rel="next" title="Oblique incidence and calibrated detectors" href="cupy_rsoxs_oblique_detector.html" />
+    <link rel="prev" title="Native detector reduction" href="detector_reduction.html" />
   
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
@@ -155,7 +156,7 @@
 
 
 <li class="nav-item current active">
-  <a class="nav-link nav-internal" href="#">
+  <a class="nav-link nav-internal" href="idx_user_guide.html">
     User Guide
   </a>
 </li>
@@ -284,7 +285,7 @@
 
 
 <li class="nav-item current active">
-  <a class="nav-link nav-internal" href="#">
+  <a class="nav-link nav-internal" href="idx_user_guide.html">
     User Guide
   </a>
 </li>
@@ -367,11 +368,12 @@
 <nav class="bd-docs-nav bd-links"
      aria-label="Section Navigation">
   <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
-  <div class="bd-toc-item navbar-nav"><ul class="nav bd-sidenav">
+  <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="compact_born_migration.html">Migrating to the compact Born solver</a></li>
 <li class="toctree-l1"><a class="reference internal" href="detector_reduction.html">Native detector reduction</a></li>
-<li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html"><code class="docutils literal notranslate"><span class="pre">cupy-rsoxs</span></code> Reduced-Result q Grids</a></li>
+<li class="toctree-l1 current active"><a class="current reference internal" href="#"><code class="docutils literal notranslate"><span class="pre">cupy-rsoxs</span></code> Reduced-Result q Grids</a></li>
 <li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_oblique_detector.html">Oblique incidence and calibrated detectors</a></li>
+<li class="toctree-l1"><a class="reference internal" href="born_observations.html">Born observations</a></li>
 <li class="toctree-l1"><a class="reference internal" href="powder_and_ensembles.html">Powder averaging and particle ensembles</a></li>
 <li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_memory.html">CuPy GPU memory and material count</a></li>
 </ul>
@@ -414,7 +416,10 @@
         <i class="fa-solid fa-home"></i>
       </a>
     </li>
-    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">User Guide</span></li>
+    
+    <li class="breadcrumb-item"><a href="idx_user_guide.html" class="nav-link">User Guide</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis"><code class="docutils literal notranslate"><span class="pre">cupy-rsoxs</span></code> Reduced-Result q Grids</span></li>
   </ul>
 </nav>
 </div>
@@ -431,115 +436,118 @@
 <div id="searchbox"></div>
                 <article class="bd-article">
                   
-  <section id="user-guide">
-<span id="id1"></span><h1>User Guide<a class="headerlink" href="#user-guide" title="Link to this heading">#</a></h1>
-<section id="nrss-model-usage">
-<h2>NRSS Model Usage<a class="headerlink" href="#nrss-model-usage" title="Link to this heading">#</a></h2>
-<p>The NRSS (Neutron and Resonant Soft X-ray Scattering) model is a powerful tool for simulating and analyzing scattering data. This guide covers the key aspects of using NRSS effectively.</p>
-<section id="core-components">
-<h3>Core Components<a class="headerlink" href="#core-components" title="Link to this heading">#</a></h3>
-<ol class="arabic simple">
-<li><p>Morphology Definition
-- Use the <code class="docutils literal notranslate"><span class="pre">Morphology</span></code> class to define your system structure
-- Support for various geometries including disks, spheres, and custom shapes
-- Define material properties and spatial arrangements</p></li>
-<li><p>Material Properties
-- Complex refractive indices from experimental data or theoretical calculations
-- Support for both scalar and tensor (uniaxial) optical constants
-- Integration with KKcalc for optical constant determination</p></li>
-<li><p>Simulation Parameters
-- Energy range selection for resonant scattering
-- Q-range configuration for scattering profiles
-- Resolution and accuracy settings</p></li>
-</ol>
-</section>
-<section id="common-workflows">
-<h3>Common Workflows<a class="headerlink" href="#common-workflows" title="Link to this heading">#</a></h3>
-<ol class="arabic simple">
-<li><p>Basic Simulation
-- Define system morphology
-- Set material properties
-- Configure simulation parameters
-- Run simulation and analyze results</p></li>
-<li><p>Parameter Sweeps
-- Systematic variation of model parameters
-- Analysis of parameter effects on scattering
-- Optimization of model parameters</p></li>
-<li><p>Data Analysis
-- Comparison with experimental data
-- Model refinement and validation
-- Extraction of structural parameters</p></li>
-</ol>
-</section>
-<section id="advanced-features">
-<h3>Advanced Features<a class="headerlink" href="#advanced-features" title="Link to this heading">#</a></h3>
-<ol class="arabic simple">
-<li><p>Custom Model Development
-- Creating specialized geometric models
-- Implementing new material property calculations
-- Advanced parameter sweep strategies</p></li>
-<li><p>Visualization Tools
-- 2D and 3D structure visualization
-- Scattering pattern analysis
-- Parameter sweep result visualization</p></li>
-</ol>
-</section>
-<section id="best-practices">
-<h3>Best Practices<a class="headerlink" href="#best-practices" title="Link to this heading">#</a></h3>
-<ol class="arabic simple">
-<li><p>Model Selection
-- Choose appropriate geometric models
-- Consider computational efficiency
-- Validate assumptions</p></li>
-<li><p>Parameter Optimization
-- Start with reasonable initial guesses
-- Use systematic parameter sweeps
-- Validate results against physical constraints</p></li>
-<li><p>Performance Considerations
-- Optimize mesh resolution
-- Use efficient parameter sweep strategies
-- Balance accuracy and computation time</p></li>
-</ol>
-<p>For detailed examples and implementations, refer to the tutorial notebooks in the documentation.</p>
-<div class="toctree-wrapper compound">
-<ul>
-<li class="toctree-l1"><a class="reference internal" href="compact_born_migration.html">Migrating to the compact Born solver</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="compact_born_migration.html#fourier-and-azimuth-conventions">Fourier and azimuth conventions</a></li>
-<li class="toctree-l2"><a class="reference internal" href="compact_born_migration.html#field-representations-and-updates">Field representations and updates</a></li>
-<li class="toctree-l2"><a class="reference internal" href="compact_born_migration.html#tilted-beams-and-a-calibrated-detector">Tilted beams and a calibrated detector</a></li>
-<li class="toctree-l2"><a class="reference internal" href="compact_born_migration.html#sector-intensities-powder-and-particle-populations">Sector intensities, powder and particle populations</a></li>
-<li class="toctree-l2"><a class="reference internal" href="compact_born_migration.html#performance-and-memory">Performance and memory</a></li>
-</ul>
-</li>
-<li class="toctree-l1"><a class="reference internal" href="detector_reduction.html">Native detector reduction</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="detector_reduction.html#signed-coordinates">Signed coordinates</a></li>
-<li class="toctree-l2"><a class="reference internal" href="detector_reduction.html#diffuse-forward-sample">Diffuse forward sample</a></li>
-</ul>
-</li>
-<li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html"><code class="docutils literal notranslate"><span class="pre">cupy-rsoxs</span></code> Reduced-Result q Grids</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html#grid-modes">Grid modes</a></li>
-<li class="toctree-l2"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html#optional-q-window">Optional q window</a></li>
-<li class="toctree-l2"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html#coordinates-and-metadata">Coordinates and metadata</a></li>
-<li class="toctree-l2"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html#q-resolution">q resolution</a></li>
-<li class="toctree-l2"><a class="reference internal" href="cupy_rsoxs_result_q_grids.html#compatibility-and-validation">Compatibility and validation</a></li>
-</ul>
-</li>
-<li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_oblique_detector.html">Oblique incidence and calibrated detectors</a></li>
-<li class="toctree-l1"><a class="reference internal" href="powder_and_ensembles.html">Powder averaging and particle ensembles</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="powder_and_ensembles.html#number-weighted-particle-mixtures">Number-weighted particle mixtures</a></li>
-<li class="toctree-l2"><a class="reference internal" href="powder_and_ensembles.html#forward-scattering">Forward scattering</a></li>
-</ul>
-</li>
-<li class="toctree-l1"><a class="reference internal" href="cupy_rsoxs_memory.html">CuPy GPU memory and material count</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="cupy_rsoxs_memory.html#estimating-the-retained-basis">Estimating the retained basis</a></li>
-<li class="toctree-l2"><a class="reference internal" href="cupy_rsoxs_memory.html#measured-cases">Measured cases</a></li>
-<li class="toctree-l2"><a class="reference internal" href="cupy_rsoxs_memory.html#virtual-z-padding-for-films">Virtual z padding for films</a></li>
-<li class="toctree-l2"><a class="reference internal" href="cupy_rsoxs_memory.html#virtual-xyz-padding">Virtual XYZ padding</a></li>
-</ul>
-</li>
-</ul>
+  <section id="cupy-rsoxs-reduced-result-q-grids">
+<h1><code class="docutils literal notranslate"><span class="pre">cupy-rsoxs</span></code> Reduced-Result q Grids<a class="headerlink" href="#cupy-rsoxs-reduced-result-q-grids" title="Link to this heading">#</a></h1>
+<p>The <code class="docutils literal notranslate"><span class="pre">cupy-rsoxs</span></code> backend can reduce simulated detector panels on the GPU
+before results are streamed to host memory or retained on device. Reduced
+layouts are selected through <code class="docutils literal notranslate"><span class="pre">Morphology(...,</span> <span class="pre">backend_options=...)</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">morph</span> <span class="o">=</span> <span class="n">Morphology</span><span class="p">(</span>
+    <span class="o">...</span><span class="p">,</span>
+    <span class="n">backend</span><span class="o">=</span><span class="s2">&quot;cupy-rsoxs&quot;</span><span class="p">,</span>
+    <span class="n">backend_options</span><span class="o">=</span><span class="p">{</span>
+        <span class="s2">&quot;result_layout&quot;</span><span class="p">:</span> <span class="s2">&quot;integrated&quot;</span><span class="p">,</span>
+        <span class="s2">&quot;result_q_grid_mode&quot;</span><span class="p">:</span> <span class="s2">&quot;union&quot;</span><span class="p">,</span>
+    <span class="p">},</span>
+<span class="p">)</span>
+<span class="n">result</span> <span class="o">=</span> <span class="n">morph</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">return_xarray</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</pre></div>
 </div>
+<p>The supported reduced layouts are <code class="docutils literal notranslate"><span class="pre">&quot;integrated&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;i_only&quot;</span></code>,
+<code class="docutils literal notranslate"><span class="pre">&quot;i_para_i_perp&quot;</span></code>, and <code class="docutils literal notranslate"><span class="pre">&quot;i_a&quot;</span></code>. Raw <code class="docutils literal notranslate"><span class="pre">&quot;detector&quot;</span></code> output has <code class="docutils literal notranslate"><span class="pre">qx</span></code> and
+<code class="docutils literal notranslate"><span class="pre">qy</span></code> coordinates rather than a shared radial coordinate, so it rejects
+<code class="docutils literal notranslate"><span class="pre">result_q_grid_mode=&quot;union&quot;</span></code>.</p>
+<section id="grid-modes">
+<h2>Grid modes<a class="headerlink" href="#grid-modes" title="Link to this heading">#</a></h2>
+<p>For multi-energy 3D results, detector-corrected <code class="docutils literal notranslate"><span class="pre">|q|</span></code> varies with energy.
+<code class="docutils literal notranslate"><span class="pre">result_q_grid_mode</span></code> determines how those per-energy radial coordinates are
+placed on one shared xarray <code class="docutils literal notranslate"><span class="pre">q</span></code> dimension:</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">&quot;intersection&quot;</span></code></dt><dd><p>The default. The shared q range is restricted to the overlap supported by
+every energy. This preserves the maintained <code class="docutils literal notranslate"><span class="pre">NRSSIntegrator</span></code> behavior and
+existing parity workflows.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">&quot;union&quot;</span></code></dt><dd><p>The shared q range extends from the smallest finite per-energy bound to the
+largest. Values outside an individual energy’s physical q support are
+represented by <code class="docutils literal notranslate"><span class="pre">NaN</span></code>. This permits a high-energy frame, such as Cu K-alpha
+at 8047.8 eV, to retain q values that are unavailable to soft-X-ray frames
+in the same result stack.</p>
+</dd>
+</dl>
+<p>For a single energy, there is no shared-grid interpolation. In 2D
+reciprocal-plane mode, the radial coordinate is energy-independent <code class="docutils literal notranslate"><span class="pre">q_perp</span></code>.
+Consequently, union and intersection differ only for multi-energy 3D reduced
+results.</p>
 </section>
+<section id="optional-q-window">
+<h2>Optional q window<a class="headerlink" href="#optional-q-window" title="Link to this heading">#</a></h2>
+<p>Set <code class="docutils literal notranslate"><span class="pre">backend_options={&quot;q_max&quot;:</span> <span class="pre">0.8}</span></code> to request samples at or below
+0.8 nm⁻¹. The option accepts finite, nonnegative real values. Omitting it
+or setting it to <code class="docutils literal notranslate"><span class="pre">None</span></code> uses the default accessible q range for the
+selected result layout, with the original coordinates and support mask.</p>
+<p>Detector output uses the continuous forward-Ewald magnitude at each energy,
+or the transverse radius for a singleton-Z reciprocal plane. NRSS returns
+the smallest common rectangle on the original <code class="docutils literal notranslate"><span class="pre">qy</span></code> and <code class="docutils literal notranslate"><span class="pre">qx</span></code> axes and
+sets cells outside each energy’s requested region to <code class="docutils literal notranslate"><span class="pre">NaN</span></code>. A zero
+cutoff retains the original DC pixel label. A suppressed forward sample
+has value <code class="docutils literal notranslate"><span class="pre">NaN</span></code> even when its label is retained. The attributes <code class="docutils literal notranslate"><span class="pre">q_max</span></code>,
+<code class="docutils literal notranslate"><span class="pre">q_window_offset_yx</span></code> and <code class="docutils literal notranslate"><span class="pre">q_window_logical_shape_zyx</span></code> record the
+cutoff and the crop’s location on the full logical detector.</p>
+<p>Reduced layouts select samples from their existing radial grids. Shared
+grids select by <code class="docutils literal notranslate"><span class="pre">q</span></code> and slice the auxiliary <code class="docutils literal notranslate"><span class="pre">q_abs</span></code> coordinate at the
+same positions. For <code class="docutils literal notranslate"><span class="pre">per_slice_q_abs</span></code>, NRSS retains the union of
+requested positions and masks unsupported samples separately for each energy.</p>
+<p>On the compact-tensor path, the q window also bounds the detector pixels
+needed for projection, rotation, and Fourier gathering. The planner includes
+the original interpolation neighbors. The transform grid stays at its
+configured logical size. A single off-axis E direction uses the full
+projection internally and applies the cutoff to its result.</p>
+</section>
+<section id="coordinates-and-metadata">
+<h2>Coordinates and metadata<a class="headerlink" href="#coordinates-and-metadata" title="Link to this heading">#</a></h2>
+<p>The returned xarray object uses <code class="docutils literal notranslate"><span class="pre">q</span></code> as the uniform shared coordinate. For a
+multi-energy 3D reduction, <code class="docutils literal notranslate"><span class="pre">q_abs</span></code> stores the exact detector-corrected
+per-energy radial axes before common-grid interpolation. Union output also
+contains:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">result_q_grid_mode</span> <span class="pre">=</span> <span class="pre">&quot;union&quot;</span></code></p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">radial_coordinate_mode</span> <span class="pre">=</span> <span class="pre">&quot;shared_q_grid_union_interpolated&quot;</span></code></p></li>
+<li><p>a <code class="docutils literal notranslate"><span class="pre">q_axis_note</span></code> describing the union and NaN support mask</p></li>
+</ul>
+<p>The data’s finite mask is the authoritative indication that an energy supports
+a shared q sample:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">supported</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">notnull</span><span class="p">()</span>
+<span class="n">hard_energy</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">sel</span><span class="p">(</span><span class="n">energy</span><span class="o">=</span><span class="mf">8047.8</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>For <code class="docutils literal notranslate"><span class="pre">Dataset</span></code> layouts, apply <code class="docutils literal notranslate"><span class="pre">notnull()</span></code> to the desired data variable.</p>
+</section>
+<section id="q-resolution">
+<h2>q resolution<a class="headerlink" href="#q-resolution" title="Link to this heading">#</a></h2>
+<p>The native Cartesian detector-axis increment is</p>
+<div class="math notranslate nohighlight">
+\[\Delta q_{x,y} = \frac{2\pi}{N\,\mathrm{PhysSize}}
+               = \frac{2\pi}{L_{\mathrm{sim}}}.\]</div>
+<p>The polar remesh has a fixed radial bin count determined by the detector’s
+pixel-space center-to-corner radius. Both common-grid modes retain that bin
+count and construct a uniform shared coordinate over their selected q range:</p>
+<div class="math notranslate nohighlight">
+\[\Delta q_{\mathrm{common}} =
+\frac{q_{\max}-q_{\min}}{N_q-1}.\]</div>
+<p>Union and intersection therefore generally do not have the same q increment.
+When a soft-X-ray energy supports only a small fraction of the numerical
+detector range, intersection mode can oversample the available native radial
+information because it places the full polar bin count inside the shorter
+overlap. Union mode spans the wider range with the same number of bins and can
+have a larger common-grid increment. This changes interpolation density, not
+the underlying simulated detector resolution.</p>
+</section>
+<section id="compatibility-and-validation">
+<h2>Compatibility and validation<a class="headerlink" href="#compatibility-and-validation" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">&quot;intersection&quot;</span></code> remains the default, so existing workflows and
+<code class="docutils literal notranslate"><span class="pre">NRSSIntegrator</span></code> parity are unchanged unless union mode is requested
+explicitly. NRSS validates the option during <code class="docutils literal notranslate"><span class="pre">Morphology</span></code> construction and
+raises <code class="docutils literal notranslate"><span class="pre">BackendOptionError</span></code> for unknown grid modes or for union mode combined
+with <code class="docutils literal notranslate"><span class="pre">result_layout=&quot;detector&quot;</span></code>.</p>
 </section>
 </section>
 
@@ -554,20 +562,20 @@
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="../getting_started/idx_getting_started.html"
+       href="detector_reduction.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Getting Started</p>
+        <p class="prev-next-title">Native detector reduction</p>
       </div>
     </a>
     <a class="right-next"
-       href="compact_born_migration.html"
+       href="cupy_rsoxs_oblique_detector.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">Migrating to the compact Born solver</p>
+        <p class="prev-next-title">Oblique incidence and calibrated detectors</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>
@@ -590,20 +598,18 @@
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#nrss-model-usage">NRSS Model Usage</a><ul class="nav section-nav flex-column">
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#core-components">Core Components</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#common-workflows">Common Workflows</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#advanced-features">Advanced Features</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#best-practices">Best Practices</a></li>
-</ul>
-</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#grid-modes">Grid modes</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#optional-q-window">Optional q window</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#coordinates-and-metadata">Coordinates and metadata</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#q-resolution">q resolution</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#compatibility-and-validation">Compatibility and validation</a></li>
 </ul>
   </nav></div>
 
   <div class="sidebar-secondary-item">
 
   <div class="tocsection sourcelink">
-    <a href="../_sources/user_guide/idx_user_guide.rst.txt">
+    <a href="../_sources/user_guide/cupy_rsoxs_result_q_grids.rst.txt">
       <i class="fa-solid fa-file-lines"></i> Show Source
     </a>
   </div>
