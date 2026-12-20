@@ -224,11 +224,15 @@ def _weights(factor, q, xp):
     raise ValueError(f"Unsupported structure factor {factor.kind!r}.")
 
 
-def prepare(morph, *, host, for_factors=(), max_bytes=256*2**20):
-    """Retain powers on the fixed physical observation nodes of a morphology."""
-    from .backends._cupy_structure import prepare_response
+def annuli(rho_edges_nm_inv, *, wedge_deg=90., wedge_azimuth_deg=0.):
+    """Specify a transverse-area powder measurement in inverse nanometres."""
+    from ._structure_annuli import annuli as measurement
+
+    return measurement(rho_edges_nm_inv,wedge_deg=wedge_deg,wedge_azimuth_deg=wedge_azimuth_deg)
+
+
+def _prepare_inputs(morph,host,max_bytes):
     from .backends.cupy_rsoxs import require_cupy_modules
-    from ._structure_response import PreparedResponse
 
     if morph.backend != "cupy-rsoxs":
         raise ValueError("Structure responses require the cupy-rsoxs backend.")
@@ -242,8 +246,21 @@ def prepare(morph, *, host, for_factors=(), max_bytes=256*2**20):
         raise ValueError("max_bytes must be a positive integer.")
     runtime = morph._backend_runtime
     runtime._validate_supported_config(morph)
-    factors = tuple(_decode(factor) for factor in for_factors)
     cp, _ = require_cupy_modules()
+    return runtime,cp,host
+
+
+def prepare(morph, *, host, for_factors=(), max_bytes=256*2**20, annuli=None):
+    """Retain fixed point powers or smooth transverse annulus harmonics."""
+    from .backends._cupy_structure import prepare_response
+    from ._structure_response import PreparedResponse
+
+    factors = tuple(_decode(factor) for factor in for_factors)
+    runtime,cp,host = _prepare_inputs(morph,host,max_bytes)
+    if annuli is not None:
+        from ._structure_annuli import prepare as prepare_annuli
+
+        return prepare_annuli(morph,host,cp,annuli,max_bytes,factors=factors)
     source = prepare_response(runtime, morph, cp, host, max_bytes=max_bytes, factors=factors)
     return PreparedResponse.from_source(source, host)
 
@@ -255,9 +272,16 @@ def load(path, *, max_bytes=256*2**20):
     return PreparedResponse.load(path, max_bytes=max_bytes)
 
 
-def stream(morph, *, factors, host, sink, max_bytes=256*2**20):
-    """Deliver packings in order to a sink, with one materialized result at a time."""
+def stream(morph, *, factors, host, sink, max_bytes=256*2**20, annuli=None):
+    """Deliver ordered packings. Annuli prepare one optical block at a time."""
     packings = tuple(_decode(factor) for factor in factors)
+    if annuli is not None:
+        from ._structure_annuli import stream as stream_annuli
+
+        _,cp,host = _prepare_inputs(morph,host,max_bytes)
+        if packings:
+            stream_annuli(morph,host,cp,annuli,max_bytes,packings,sink)
+        return
     with prepare(morph, host=host, for_factors=packings, max_bytes=max_bytes) as response:
         for packing, result in response.iter_apply(packings):
             sink(packing, result)

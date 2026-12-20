@@ -1,0 +1,505 @@
+"""Prepared coherent finite assemblies integrated over transverse annuli."""
+
+from collections.abc import Mapping
+from copy import deepcopy
+from dataclasses import dataclass
+from functools import lru_cache
+import math
+
+import numpy as np
+import xarray as xr
+
+from . import structure
+from ._annular_aperture import aperture_moments, detector_planes, transverse_area
+from ._beam import BeamFrame
+from ._detector_geometry import HC_EV_NM
+from ._morphology_hdf5 import json_record
+from .backends._cupy_rays import _cross_powers, _polarized_field
+from .backends._cupy_structure import _source_bytes
+from .backends._cupy_structure_fields import signed_ring_tensor, spatial_basis, tensor_rows
+from .backends._cupy_structure_options import check_morphology, check_options, host_coefficients
+
+
+PAYLOAD = "transverse_annulus_optical_harmonics"
+_COMPONENTS = tuple(range(6))
+_MAX_ANGLE = 8192
+_MAX_RADIAL = 128
+
+
+@dataclass
+class AnnularResult:
+    dataset: xr.Dataset
+
+    def to_xarray(self):
+        return self.dataset.copy(deep=True)
+
+    def to_backend_array(self):
+        return np.stack([self.dataset[name].values for name in ("I","I_para","I_perp")],axis=1)
+
+
+def annuli(rho_edges_nm_inv, *, wedge_deg=90., wedge_azimuth_deg=0.):
+    """Specify contiguous transverse edges or a list of disjoint edge pairs."""
+    edges = np.asarray(rho_edges_nm_inv, dtype=np.float64)
+    if edges.ndim == 1 and len(edges) >= 2:
+        edges = np.column_stack((edges[:-1],edges[1:]))
+    if (edges.ndim != 2 or edges.shape[1] != 2 or not len(edges)
+            or not np.isfinite(edges).all() or edges[0,0] < 0.
+            or np.any(edges[:,0] >= edges[:,1]) or np.any(edges[:-1,1] > edges[1:,0])):
+        raise ValueError("Supply increasing nonnegative transverse edges or disjoint pairs of edges in nm^-1.")
+    if not 0 < float(wedge_deg) <= 180 or not math.isfinite(float(wedge_azimuth_deg)):
+        raise ValueError("Choose opposite sector widths in (0, 180] degrees and a finite wedge azimuth.")
+    return dict(rho_edges_nm_inv=tuple(map(tuple,edges.tolist())), wedge_deg=float(wedge_deg),
+                wedge_azimuth_deg=float(wedge_azimuth_deg)%180.)
+
+
+def normalize(spec):
+    if not isinstance(spec, Mapping):
+        raise ValueError("Specify structure_annuli with NRSS.structure.annuli.")
+    return annuli(**spec)
+
+
+def validate_options(options):
+    check_options(options)
+    if (options.get("k_in",(0.,0.,1.)) != (0.,0.,1.)
+            or options.get("powder","none") not in ("none","2d")
+            or "sample_rotation_angles" in options):
+        raise ValueError("Transverse annuli require one normal-incidence lab field and beam-axis 2D powder.")
+    if any(key in options for key in ("virtual_z_pad_to","virtual_3d_pad_to")):
+        raise ValueError("Transverse annuli use the occupied motif. Remove virtual padding.")
+    detector = options.get("detector")
+    if detector is not None:
+        detector_planes(BeamFrame.build(),detector)
+
+
+@lru_cache(maxsize=16)
+def _gauss(n):
+    return np.polynomial.legendre.leggauss(n)
+
+
+@lru_cache(maxsize=64)
+def _radial_rows(source_size, target_size):
+    x,_ = _gauss(target_size)
+    g,w = _gauss(source_size)
+    weights = (-1.)**np.arange(len(g))*np.sqrt((1-g*g)*w)
+    delta = x[:,None]-g
+    hits = delta == 0.
+    rows = weights/np.where(hits,1.,delta)
+    rows[hits.any(1)] = hits[hits.any(1)]
+    return rows/rows.sum(axis=1,keepdims=True)
+
+
+def _periodic_interpolation(xp, rows, count, shift):
+    n = rows.shape[-1]
+    modes = xp.fft.rfft(rows,axis=-1)*(count/n)
+    if count > n and n%2 == 0:
+        modes[...,-1] *= .5
+    if shift:
+        modes *= xp.exp((2j*np.pi*shift/count)*xp.arange(modes.shape[-1]))
+    return xp.fft.irfft(modes,n=count,axis=-1)
+
+
+def _interpolate(xp, bank, nr, na, shift):
+    g = xp.asarray(_radial_rows(bank.shape[0],nr))
+    radial = g @ xp.asarray(bank).transpose(2,0,1)
+    return _periodic_interpolation(xp,radial,na,shift).transpose(1,2,0)
+
+
+def _radius(low, high, count):
+    return (high+low)/2+(high-low)/2*_gauss(count)[0]
+
+
+def _xy(xp, radius, count, shift, field):
+    beta = (xp.arange(count,dtype=xp.float64)+shift)*(2*np.pi/count)
+    e0 = xp.asarray(field)
+    e1 = xp.asarray((-field[1],field[0],0.))
+    xy = xp.asarray(radius)[:,None,None]*(xp.cos(beta)[:,None]*e0[:2]+xp.sin(beta)[:,None]*e1[:2])
+    return xy,beta,e0,e1
+
+
+def _signed_q(xp, xy, radius, k):
+    r = xp.asarray(radius)
+    z = -r*r/(k+xp.sqrt(xp.maximum(0.,k*k-r*r)))
+    return xp.concatenate((xy,xp.broadcast_to(z[:,None,None],(*xy.shape[:2],1))),axis=2)
+
+
+def _source(xp, tensor, pitch, radius, count, shift, k, field, workspace):
+    xy,beta,e0,e1 = _xy(xp,radius,count,shift,field)
+    q = _signed_q(xp,xy,radius,k)
+    signed = signed_ring_tensor(xp,q,tensor,pitch,workspace_bytes=workspace)
+    outgoing = q.reshape(-1,3)/k
+    outgoing[:,2] += 1.
+    a,b,c = _cross_powers(_polarized_field(signed,_COMPONENTS,e0,xp),
+                         _polarized_field(signed,_COMPONENTS,e1,xp),outgoing.T,xp)
+    a,b,c = (v.reshape(len(radius),count) for v in ((a+b)/2,(a-b)/2,c/2))
+    return xp.stack((a,b*xp.cos(2*beta)+c*xp.sin(2*beta),
+                     b*xp.sin(2*beta)-c*xp.cos(2*beta)),axis=-1)*(k*k/(4*np.pi))**2
+
+
+def _to_host(xp, array):
+    return array if xp is np else xp.asnumpy(array)
+
+
+def _banks(xp,tensor,pitch,lo,hi,k,field,workspace,stats):
+    if hi <= lo:
+        return np.empty((0,0,3)),np.empty((0,0,3))
+    _,ny,nx = tensor.shape[1:]
+    diameter = pitch*math.hypot(nx-1,ny-1)
+    nr = max(6,math.ceil((hi-lo)*diameter/2)+4)
+    na = 2**math.ceil(math.log2(max(32,hi*diameter+8)))
+    nz = tensor.shape[1]
+    while True:
+        fine_nr,fine_na = nr+4,2*na
+        nodes = (fine_nr+1)*fine_na
+        terms = (fine_nr+1)*nz*ny*nx+nodes*ny*nx
+        if fine_nr >= _MAX_RADIAL or fine_na >= _MAX_ANGLE or terms > 2**29 or nodes*256 > workspace:
+            raise ValueError("Accurate annular optical sampling exceeds its work or memory budget. "
+                             "Reduce the motif or annulus width, or increase max_bytes.")
+        def signed(a,b,c):
+            stats["optical_nodes"] += a*b
+            return _source(xp,tensor,pitch,_radius(lo,hi,a),b,c,k,field,workspace)
+        coarse = signed(nr,na,0.)
+        fine = signed(fine_nr,fine_na,0.)
+        third = signed(fine_nr+1,fine_na,.5)
+        pred = _interpolate(xp,coarse,fine_nr+1,fine_na,.5)
+        pred_fine = _interpolate(xp,fine,fine_nr+1,fine_na,.5)
+        stats["interpolation_ffts"] += 2
+        scale = xp.max(xp.abs(third),axis=(0,1))
+        scale = xp.maximum(scale,scale[0]*1e-10)
+        scale = xp.where(scale>0.,scale,1.)
+        error = xp.maximum(xp.max(xp.abs(pred-third),axis=(0,1)),
+                           xp.max(xp.abs(pred_fine-third),axis=(0,1)))/scale
+        if bool(xp.all(error <= 1e-4)):
+            stats["max_optical_node_error"] = max(stats["max_optical_node_error"],float(xp.max(error)))
+            return _to_host(xp,fine),_to_host(xp,coarse)
+        nr,na = fine_nr,fine_na
+
+
+def _cap(energy,pitch,cap):
+    k = 2*np.pi*energy/HC_EV_NM
+    limit = min(k,np.pi/pitch)
+    if cap is not None and cap < np.sqrt(2)*k:
+        limit = min(limit,cap*np.sqrt(1-(cap/(2*k))**2))
+    return limit
+
+
+def _meta(morph,host,spec,limit):
+    from ._structure_response import _morphology_hash
+
+    opts = morph._backend_options
+    beam = BeamFrame.build(polarization=opts.get("polarization"),
+                           angle_deg=opts.get("polarization_angle_deg",morph.EAngleRotation[0]))
+    planes = detector_planes(beam,opts.get("detector"))
+    field, pitch = beam.electric_field, float(morph.PhysSize)
+    energies = tuple(map(float,morph.Energies))
+    wedge,azimuth = spec["wedge_deg"],spec["wedge_azimuth_deg"]
+    bounds = spec["rho_edges_nm_inv"]
+    stops,areas,total = [],[],[]
+    for e in dict.fromkeys(energies):
+        k = 2*np.pi*e/HC_EV_NM
+        cap = _cap(e,pitch,opts.get("q_max"))
+        stops.append([min(hi,cap) for lo,hi in bounds])
+        areas.append([transverse_area(lo,min(cap,hi),k,field,planes,wedge,azimuth).tolist() for lo,hi in bounds])
+        total.append([transverse_area(lo,min(hi,k) if len(planes) else hi,k,field,planes,wedge,azimuth).tolist()
+                      for lo,hi in bounds])
+    return dict(version=1,payload=PAYLOAD,origin="occupied_voxel_center",host=host,energies=energies,
+                pitch_nm=pitch,shape_zyx=tuple(morph.NumZYX),field=tuple(field),planes=planes.reshape(-1,3).tolist(),
+                annuli=spec,stops=stops,area=areas,requested_area=total,max_bytes=limit,
+                source_sha256=_morphology_hash(morph),normalization="per_site")
+
+
+def _diagnostics():
+    return dict(optical_nodes=0,interpolation_ffts=0,max_optical_node_error=0.,
+                max_source_block_bytes=0,device_to_host_transfers=0,device_to_host_bytes=0)
+
+
+def _batches(morph,host,xp,meta,stats):
+    energies = tuple(dict.fromkeys(meta["energies"]))
+    occupied = tuple(morph.NumZYX)
+    workspace = min(16*2**20,meta["max_bytes"]-_source_bytes(morph,occupied))
+    if workspace < 2**16:
+        raise ValueError("The annulus memory budget cannot hold its optical basis and a signed tile. "
+                         "Increase max_bytes or reduce the motif.")
+    runtime = morph._backend_runtime
+    recorder = runtime._segment_recorder(morph,xp)
+    basis = spatial_basis(runtime,morph,xp,energies,host_coefficients(morph,host,energies),recorder)
+    bounds = meta["annuli"]["rho_edges_nm_inv"]
+    # Work with one annulus across energies, preserving only one live optical tensor.
+    # Cache coefficient rows, not complex per-energy voxel volumes.
+    for j,(lo,_) in enumerate(bounds):
+        block = []
+        for i,e in enumerate(energies):
+            k = 2*np.pi*e/HC_EV_NM
+            hi = meta["stops"][i][j]
+            tensor = tensor_rows(xp,basis,i)
+            pair = _banks(xp,tensor,meta["pitch_nm"],lo,hi,k,meta["field"],workspace,stats)
+            del tensor
+            block.append(pair)
+            if xp is not np and pair[0].size:
+                stats["device_to_host_transfers"] += 2
+                stats["device_to_host_bytes"] += sum(a.nbytes for a in pair)
+        size = sum(a.nbytes for pair in block for a in pair)
+        if size > workspace:
+            raise ValueError("The annulus memory budget cannot retain one optical block. Increase max_bytes.")
+        stats["max_source_block_bytes"] = max(stats["max_source_block_bytes"],size)
+        yield j,block
+        del block
+
+
+def _preflight(morph, host, xp, spec, max_bytes):
+    spec = normalize(spec)
+    validate_options(morph._backend_options)
+    check_morphology(morph,host)
+    limit = min(max_bytes,xp.cuda.runtime.memGetInfo()[0]//3)
+    if limit-_source_bytes(morph,tuple(morph.NumZYX)) < 2**16:
+        raise ValueError("The annulus memory budget cannot hold its optical basis and a signed tile. "
+                         "Increase max_bytes or reduce the motif.")
+    if isinstance(host,int):
+        morph.check_materials()
+    return _meta(morph,host,spec,limit)
+
+
+def _preflight_factors(meta,factors):
+    tables = [factor for factor in factors if factor.kind == "table"]
+    for i,energy in enumerate(dict.fromkeys(meta["energies"])):
+        k = 2*np.pi*energy/HC_EV_NM
+        for j,(low,_) in enumerate(meta["annuli"]["rho_edges_nm_inv"]):
+            hi = meta["stops"][i][j]
+            if hi > low and meta["area"][i][j][0] > 0.:
+                radius = np.array((low,hi))
+                depth = -radius**2/(k+np.sqrt(np.maximum(0.,k*k-radius**2)))
+                q = np.column_stack((radius,np.zeros(2),depth))
+                for factor in tables:
+                    structure._weights(factor,q,np)
+
+
+def prepare(morph,host,xp,spec,max_bytes,*,factors=()):
+    from ._structure_response import PreparedResponse
+
+    meta = _preflight(morph,host,xp,spec,max_bytes)
+    _preflight_factors(meta,factors)
+    stats = _diagnostics()
+    banks = [{} for _ in dict.fromkeys(meta["energies"])]
+    retained = 0
+    available = meta["max_bytes"]-_source_bytes(morph,tuple(morph.NumZYX))
+    for j,block in _batches(morph,host,xp,meta,stats):
+        retained += sum(a.nbytes for pair in block for a in pair)
+        if retained > available:
+            raise ValueError("The annulus response exceeds max_bytes. Use structure.stream for bounded source blocks.")
+        for bank,(fine,check) in zip(banks,block,strict=True):
+            bank[f"fine_{j}"],bank[f"check_{j}"] = fine,check
+    meta["preparation"] = stats
+    return PreparedResponse(meta,banks,{})
+
+
+def _extent(factor):
+    p = dict(factor.parameters)
+    if factor.kind == "coordinates":
+        return np.ptp(np.asarray(p["xyz_nm"]),axis=0)
+    if factor.kind == "lattice":
+        v = np.asarray(p["vectors_nm"])
+        basis = np.asarray(p["fractional_basis"]) @ v
+        return (np.asarray(p["repeats"])-1) @ abs(v)+np.ptp(basis,axis=0)
+    if factor.kind == "hardsphere":
+        return np.repeat(2*p["radius_nm"],3)
+    return np.zeros(3)
+
+
+def _grid(pairs, factors, low, high):
+    ext = np.max([_extent(f) for f in factors],axis=0)
+    lateral = math.hypot(*ext[:2])
+    nr = max(8,math.ceil((high-low)*(lateral+ext[2])/8)+6)
+    na = max(64,math.ceil(.35*high*lateral)+8,max(p[0].shape[1]+2 for p in pairs))
+    return nr,4*math.ceil(na/4)
+
+
+def _finite_compare(first,second,area):
+    # Ratios apply only to resolved, geometrically present powers.
+    a,b = first[...,:3],second[...,:3]
+    scale = np.maximum(abs(a),abs(b))
+    live = (area>0.) & (scale>np.max(scale,axis=-1,keepdims=True)*1e-12)
+    drift = np.divide(abs(a-b),scale,out=np.zeros_like(scale),where=live)
+    aa,ab = (_anisotropy(data[...,:3],area) for data in (first,second))
+    difference = np.where(np.isfinite(aa)&np.isfinite(ab),abs(aa-ab),0.)
+    return float(np.max(drift)),float(np.max(difference))
+
+
+def _anisotropy(mass,area):
+    means = np.divide(mass,area,out=np.full_like(mass,np.nan),where=area>0.)
+    x,y = means[...,1],means[...,2]
+    return np.divide(x-y,x+y,out=np.full_like(x,np.nan),where=x+y>0.)
+
+
+def _contract_tile(xp,factors,q,projected):
+    weights = xp.stack([structure._weights(factor,q,xp) for factor in factors])
+    return weights @ projected
+
+
+def _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,shift,stats,*,check):
+    radius = _radius(lo,hi,nr)
+    field = meta["field"]
+    xy,_,_,_ = _xy(xp,radius,na,shift,field)
+    energies = tuple(dict.fromkeys(meta["energies"]))
+    planes = np.asarray(meta["planes"]).reshape(-1,3)
+    spec = meta["annuli"]
+    dr = np.pi*(hi-lo)*_gauss(nr)[1]*radius/na
+    data = []
+    for energy_index in indices:
+        k = 2*np.pi*energies[energy_index]/HC_EV_NM
+        zq = _signed_q(xp,xy,radius,k).reshape(-1,3)
+        moments = xp.asarray(aperture_moments(radius,k,field,planes,spec["wedge_deg"],spec["wedge_azimuth_deg"]))
+        terms = [_interpolate(xp,pairs[energy_index][0],nr,na,shift)]
+        if check:
+            terms.append(_interpolate(xp,pairs[energy_index][1],nr,na,shift))
+        stats["interpolation_ffts"] += len(terms)
+        channels = []
+        for term in terms:
+            orbits = xp.einsum("rab,rsb->ras",term,moments)
+            accepted = term*moments[:,None,0,:1]
+            joint = xp.concatenate((orbits,accepted),axis=2)*xp.asarray(dr)[:,None,None]
+            channels.append(joint.reshape(-1,6))
+        data.append((zq,xp.concatenate(channels,axis=1)))
+    total = xp.zeros((len(factors),len(indices),12 if check else 6),dtype=xp.float64)
+    tile = 256
+    error = MemoryError if xp is np else xp.cuda.memory.OutOfMemoryError
+    for first in range(0,nr*na,tile):
+        last = min(nr*na,first+tile)
+        sl = slice(first,last)
+        for i,(q,proj) in enumerate(data):
+            try:
+                contribution = _contract_tile(xp,factors,q[sl],proj[sl])
+            except error:
+                mid = (first+last)//2
+                if mid == first:
+                    raise
+                stats["positional_retries"] += 1
+                contribution = (_contract_tile(xp,factors,q[first:mid],proj[first:mid])
+                                + _contract_tile(xp,factors,q[mid:last],proj[mid:last]))
+            stats["position_node_evaluations"] += (last-first)*len(factors)
+            stats["committed_tiles"] += 1
+            total[:,i] += contribution
+    result = _to_host(xp,total)
+    if xp is not np:
+        stats["device_to_host_transfers"] += 1
+        stats["device_to_host_bytes"] += result.nbytes
+    return result
+
+
+def _replay_stats():
+    return dict(position_node_evaluations=0,interpolation_ffts=0,positional_retries=0,
+                committed_tiles=0,device_to_host_transfers=0,device_to_host_bytes=0,refinements=[])
+
+
+def _resolve(xp,meta,factors,j,pairs,stats):
+    spec = meta["annuli"]
+    lo = spec["rho_edges_nm_inv"][j][0]
+    nz = len(pairs)
+    arrays = np.zeros((len(factors),nz,6))
+    uncertainty = np.zeros((len(factors),nz,2))
+    groups = {}
+    for i in range(nz):
+        hi = meta["stops"][i][j]
+        if lo < hi and meta["area"][i][j][0] > 0.:
+            groups.setdefault(hi,[]).append(i)
+    for hi,indices in groups.items():
+        selected = [pairs[i] for i in indices]
+        nr,na = _grid(selected,factors,lo,hi)
+        area = np.asarray(meta["area"])[indices,j]
+        previous = None
+        passed = 0
+        for level in range(9):
+            if (nr > _MAX_RADIAL or na > _MAX_ANGLE
+                    or nr*na*(192*len(indices)+192) > meta["max_bytes"]):
+                break
+            result = _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,.5*(level%2),stats,
+                                  check=passed>=1)
+            fine = result[...,:6]
+            event = dict(annulus=j, energies=list(indices), radial=nr, azimuth=na, half_step=bool(level%2))
+            stats["refinements"].append(event)
+            if previous is not None:
+                p,a = _finite_compare(previous,fine,area)
+                event.update(relative_power_drift=p,absolute_A_drift=a)
+                passed = passed+1 if p <= .005 and a <= .002 else 0
+                if passed >= 2:
+                    op,oa = _finite_compare(fine,result[...,6:],area)
+                    event.update(optical_relative_power_drift=op,optical_absolute_A_drift=oa)
+                    if op > .005 or oa > .002:
+                        raise ValueError("The saved optical annulus bank does not resolve this packing. "
+                                         "Prepare a more finely partitioned transverse measurement.")
+                    arrays[:,indices] = fine
+                    uncertainty[:,indices] = (max(p,prior[0],op),max(a,prior[1],oa))
+                    break
+                prior = p,a
+            previous = fine
+            nr = min(_MAX_RADIAL+1,math.ceil(1.35*nr)+1)
+            na = 4*math.ceil(1.6*na/4)
+        if passed < 2:
+            raise ValueError(f"Packing quadrature did not converge for annulus {j} in the available work and "
+                             "memory budget. Increase max_bytes or request narrower transverse annuli.")
+    return arrays,uncertainty
+
+
+def _results(meta,factors,blocks,xp,preparation):
+    stats = _replay_stats()
+    unique = tuple(dict.fromkeys(meta["energies"]))
+    idx = [unique.index(e) for e in meta["energies"]]
+    bounds = np.asarray(meta["annuli"]["rho_edges_nm_inv"])
+    area = np.asarray(meta["area"])[idx]
+    requested = np.asarray(meta["requested_area"])[idx]
+    combined = np.zeros((len(factors),len(unique),len(bounds),6))
+    uncertainty = np.zeros((*combined.shape[:-1],2))
+    # Keep only the reduced outputs and the currently yielded source block.
+    for j,pairs in blocks:
+        combined[:,:,j],uncertainty[:,:,j] = _resolve(xp,meta,factors,j,pairs,stats)
+        del pairs
+    coverage = np.clip(np.divide(area,requested,out=np.full_like(area,np.nan),where=requested>0.),0.,1.)
+    dims = ("energy","annulus")
+    channels = (*dims,"aperture")
+    for factor,group,err in zip(factors,combined[:,idx],uncertainty[:,idx],strict=True):
+        mass = group[...,:3]
+        mean = np.divide(mass,area,out=np.full_like(mass,np.nan),where=area>0.)
+        fields = {label:(dims,mean[...,n]) for n,label in enumerate(("I","I_para","I_perp"))}
+        fields.update(A=(dims,_anisotropy(mass,area)), integral=(channels,mass*meta["pitch_nm"]**6),
+                      support_fraction=(channels,coverage.copy()), transverse_area_nm_inv2=(channels,area.copy()),
+                      H=( (*dims,"harmonic"),np.divide(group[...,3:],area[:,:,:1],
+                         out=np.full_like(group[...,3:],np.nan),where=area[:,:,:1]>0.)),
+                      relative_power_drift=(dims,err[...,0]),absolute_A_drift=(dims,err[...,1]))
+        yield xr.Dataset(fields,coords=dict(energy=list(meta["energies"]),annulus=np.arange(len(bounds)),
+                    rho_lower=("annulus",bounds[:,0].copy()),rho_upper=("annulus",bounds[:,1].copy()),
+                    aperture=["all","parallel","perpendicular"],harmonic=["H0","Hc","Hs"]),
+                    attrs=dict(host=meta["host"],structure_factor=json_record(factor.record()),
+                               normalization="per_site",measurement="transverse_annuli",
+                               integral_units="dimensionless",power_units="voxel-sum power with k^4",
+                               wedge_deg=meta["annuli"]["wedge_deg"],wedge_azimuth_deg=meta["annuli"]["wedge_azimuth_deg"],
+                               sampling_counts=deepcopy(stats),preparation=deepcopy(preparation)))
+
+
+def iter_apply(meta,banks,factors,xp=np):
+    for first in range(0,len(factors),64):
+        group = factors[first:first+64]
+        count = len(meta["annuli"]["rho_edges_nm_inv"])
+        blocks = ((j,[(b[f"fine_{j}"],b[f"check_{j}"]) for b in banks]) for j in range(count))
+        yield from _results(meta,group,blocks,xp,meta["preparation"])
+
+
+def validate_banks(meta,banks):
+    spec = normalize(meta["annuli"])
+    count = len(spec["rho_edges_nm_inv"])
+    columns = {f"{kind}_{j}" for kind in ("fine","check") for j in range(count)}
+    for bank in banks:
+        if set(bank) != columns or any(
+            a.ndim != 3 or a.shape[-1] != 3 or a.dtype.kind != "f" or not np.isfinite(a).all()
+            or (a.size and (a.shape[0]<2 or a.shape[1]<2)) for a in bank.values()
+        ):
+            raise ValueError("Invalid saved transverse annulus optical bank.")
+
+
+def stream(morph,host,xp,spec,max_bytes,factors,sink):
+    meta = _preflight(morph,host,xp,spec,max_bytes)
+    _preflight_factors(meta,factors)
+    output_bytes = len(factors)*len(meta["energies"])*len(meta["annuli"]["rho_edges_nm_inv"])*64
+    if output_bytes > meta["max_bytes"]//4:
+        raise ValueError("The reduced annulus results exceed the memory budget. Split the factor sweep.")
+    stats = _diagnostics()
+    results = _results(meta,factors,_batches(morph,host,xp,meta,stats),xp,stats)
+    for factor,result in zip(factors,results,strict=True):
+        sink(factor,result)

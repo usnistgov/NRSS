@@ -24,6 +24,8 @@ from .backends.cupy_rsoxs import CupyRsoxsBackendRuntime
 
 _VERSION = 1
 _PAYLOAD = ("q", "shape", "target_map", "chi", "target_live", "target_omega", "n_angles")
+_POINT_PAYLOAD = "fixed_ray_power_or_three_powder_terms"
+_ANNULAR_PAYLOAD = "transverse_annulus_optical_harmonics"
 
 
 def _checksum(arr):
@@ -110,7 +112,7 @@ class PreparedResponse:
                     partial=bool(morph.RotMask), host=host, origin="occupied_voxel_center",
                     source_sha256=_morphology_hash(morph), precision="float64 power from signed voxel sums",
                     pitch_nm=float(morph.PhysSize), shape_zyx=tuple(morph.NumZYX),
-                    padding=source.padding, payload="fixed_ray_power_or_three_powder_terms")
+                    padding=source.padding, payload=_POINT_PAYLOAD)
         plan = None if plan is None else _ReducedResultPlan(**_freeze(vars(plan)))
         window = source.output.radial_window
         window = None if window is None else RadialQWindow(**_freeze(vars(window)))
@@ -141,12 +143,19 @@ class PreparedResponse:
     def describe(self):
         self._live()
         nbytes = sum(v.nbytes for bank in self._payloads for v in bank.values() if isinstance(v, np.ndarray))
+        if self._meta["payload"] == _ANNULAR_PAYLOAD:
+            return dict(deepcopy(self._meta),retained_bytes=nbytes,replay_morphology_ffts=0,
+                        replay_optical_projections=0,measurement="smooth transverse annulus harmonics")
         return dict(deepcopy(self._meta), retained_bytes=nbytes, replay_morphology_ffts=0, replay_optical_projections=0,
                     measurement="fixed physical point nodes with recorded support")
 
     def apply(self, factor):
         self._live()
         factor = structure._decode(factor)
+        if self._meta["payload"] == _ANNULAR_PAYLOAD:
+            from ._structure_annuli import iter_apply
+
+            return next(iter_apply(self._meta,self._payloads,(factor,)))
         runtime = CupyRsoxsBackendRuntime()
         keys = tuple(dict.fromkeys(self._meta["energies"]))
         banks = dict(zip(keys, self._payloads, strict=True))
@@ -171,6 +180,16 @@ class PreparedResponse:
         return xr.DataArray(result, dims=dims, coords=coords, attrs=attrs)
 
     def iter_apply(self, factors):
+        self._live()
+        if self._meta["payload"] == _ANNULAR_PAYLOAD:
+            from ._structure_annuli import iter_apply
+            from itertools import islice
+
+            items = iter(factors)
+            while batch := tuple(islice(items,64)):
+                decoded = tuple(structure._decode(factor) for factor in batch)
+                yield from zip(batch,iter_apply(self._meta,self._payloads,decoded),strict=True)
+            return
         for factor in factors:
             yield factor, self.apply(factor)
 
@@ -205,7 +224,7 @@ class PreparedResponse:
         with h5py.File(path, "r") as file:
             meta = _read(file["identity"], allowance)
             if (meta.get("version") != _VERSION or meta.get("origin") != "occupied_voxel_center"
-                    or meta.get("payload") != "fixed_ray_power_or_three_powder_terms"):
+                    or meta.get("payload") not in (_POINT_PAYLOAD,_ANNULAR_PAYLOAD)):
                 raise ValueError("Unsupported structure response version, origin or payload.")
             number = len(set(meta["energies"]))
             if set(file["payload"]) != {str(i) for i in range(number)}:
@@ -217,6 +236,12 @@ class PreparedResponse:
                 coords[name] = (value["dims"], value["values"], value["attrs"])
             plan = _ReducedResultPlan(**_read(file["reduction"], allowance)) if "reduction" in file else None
             window = RadialQWindow(**_read(file["selection"], allowance)) if "selection" in file else None
+        if meta["payload"] == _ANNULAR_PAYLOAD:
+            from ._structure_annuli import validate_banks
+
+            validate_banks(meta,banks)
+            meta["max_bytes"] = min(meta["max_bytes"],max_bytes)
+            return cls(meta,banks,coords)
         for bank in banks:
             if (bank["q"].ndim != 2 or bank["q"].shape[1] != 3 or bank["power"].shape[-1] != len(bank["q"])
                     or not np.isfinite(bank["q"]).all()):

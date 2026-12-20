@@ -155,3 +155,30 @@ projections. Table declarations with insufficient support raise an error.
 Active rays require one incident field and a rectangular untapered motif.
 The continuous-depth and intrinsic section diagnostics remain available
 through ordinary observation calls.
+
+Integrated transverse annuli
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use ``sf.annuli`` to describe reciprocal-space edges in nm⁻¹ and a pair of
+opposite wedges about each sector axis. The wedge azimuth is measured
+from the incident electric field. The same declaration works for a direct
+run through the ``structure_annuli`` backend option, for a saved response,
+or for a sweep delivered through ``sf.stream``.
+
+.. code-block:: python
+
+   annuli = sf.annuli([0.30, 0.38, 0.48], wedge_deg=70, wedge_azimuth_deg=25)
+   with sf.prepare(morph, host=2, annuli=annuli) as response:
+       response.save("annuli.h5")
+
+   with sf.load("annuli.h5") as response:
+       result = response.apply(packings[0])
+
+Annular replay uses saved optical harmonics on refined positional sampling
+grids and reports the refinement drift. It supports normal incidence, a
+single laboratory field and forward exit. A calibrated physical detector
+can clip the annulus. ``support_fraction`` and ``transverse_area_nm_inv2``
+give the geometric support of each aperture at each energy. ``I``,
+``I_para`` and ``I_perp`` are means over the supported transverse area.
+The dimensionless ``integral`` includes the voxel volume squared and the
+transverse area. Detector solid-angle counts use a separate measurement.

@@ -330,8 +330,15 @@ def prepare_response(runtime, morphology, cp, host, *, max_bytes=_DEFAULT_BYTES,
 def run_structure(runtime, morphology, cp, *, return_xarray):
     options = morphology._backend_options
     factor = structure._decode(options["structure_factor"])
-    response = prepare_response(runtime, morphology, cp, options["structure_host"], factors=(factor,))
-    result = response.result(factor)
+    if "structure_annuli" in options:
+        from .._structure_annuli import AnnularResult,prepare,iter_apply
+
+        with prepare(morphology,options["structure_host"],cp,options["structure_annuli"],
+                     _DEFAULT_BYTES,factors=(factor,)) as response:
+            result = AnnularResult(next(iter_apply(response._meta,response._payloads,(factor,),xp=cp)))
+    else:
+        response = prepare_response(runtime, morphology, cp, options["structure_host"], factors=(factor,))
+        result = response.result(factor)
     morphology._backend_result = result
     morphology.scatteringPattern = result
     morphology._simulated = True

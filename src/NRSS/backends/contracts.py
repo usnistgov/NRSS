@@ -122,6 +122,7 @@ _BACKEND_ARRAY_CONTRACTS = {
             "depth_sampling",
             "structure_factor",
             "structure_host",
+            "structure_annuli",
             "powder",
             "powder_axis",
             "powder_normal",
@@ -789,6 +790,13 @@ def normalize_backend_options(
         normalized_options.update(selected)
         if selected:
             check_options(normalized_options)
+    if "structure_annuli" in options:
+        from .._structure_annuli import normalize,validate_options
+
+        if "structure_factor" not in normalized_options:
+            raise BackendOptionError("structure_annuli requires an active finite structure factor.")
+        normalized_options["structure_annuli"] = normalize(options["structure_annuli"])
+        validate_options(normalized_options)
     return normalized_options
 
 
