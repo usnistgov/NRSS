@@ -1,0 +1,74 @@
+Born observations
+=================
+
+Ordered specimen tilts
+----------------------
+
+Use a fixed laboratory panel with a signed, right-handed sequence of active
+specimen rotations about its voxel midpoint. The order of the input angles,
+including duplicates and a one-angle schedule, is preserved along the
+``pose`` dimension. The incident wave and electric field stay fixed in the lab.
+``polarization=(0., 1., 0.)`` is S for an incidence plane in laboratory XZ.
+One exposure produces one intensity sample per energy and pixel. For a single
+field specify neutral ``EAngleRotation=[0., 1., 0.]``, in
+``[StartAngle, IncrementAngle, EndAngle]`` order. Powder and reduced result
+layouts have separate execution paths.
+
+Set ``sample_rotation_axis`` and ``sample_rotation_angles`` in
+``Morphology(..., backend_options=...)``. A physical panel reports fixed
+``u_mm`` and ``v_mm``. A reciprocal panel reports laboratory transverse
+``qx`` and ``qy``. Use ``NRSS.observations.pose_q`` with a selected
+energy, pose and pixel region to reconstruct body-frame XYZ q in nm⁻¹.
+Physical panels can report per-solid-angle intensity or multiply once by the
+calibrated pixel solid angle through ``pixel_counts=True``.
+
+A measured regrid only covers the sampled rays. Keep the finite, unblocked
+pixels, select a narrow signed-q slab, and store the hit count or exposure
+weight per bin. Keep empty or inaccessible bins masked. An intensity average
+within a bin can also average distinct outgoing directions and projections.
+
+Intrinsic sections
+------------------
+
+Set ``detector=dict(kind="fourier_section", plane="xz", qx=qx, qz=qz,
+qy=0., quantity="tensor")`` to sample the specimen's complex susceptibility
+in signed nm⁻¹ coordinates. XY and YZ sections accept the corresponding
+axes and held coordinate. An affine plane takes ``origin_q``, orthonormal
+directions ``u`` and ``v``, and coordinate vectors ``qu`` and ``qv``.
+Coordinates can increase or decrease and may be nonuniform. The gather
+interpolates complex voxel-center-registered amplitudes with Fourier sign
+``exp(-i q·r)``.
+
+The six components ``xx, xy, xz, yy, yz, zz`` are in nm³ and contain the
+raw excess at the origin. For scalar optics, ``scalar_power`` gives
+|k²Txx/(4π)|². ``field_power`` gives (k²/(4π))² ‖T e‖² for a chosen unit
+``field_xyz``. ``tensor_power`` gives (k²/(4π))² ‖T‖² with the Frobenius
+norm. The three powers are in nm². There is no exit-direction projection
+for a section. A physical scan uses its own ray projection and forward
+stencil, which can depend on the logical grid.
+
+Support and padding
+-------------------
+
+The voxel pitch sets the Nyquist scale. The logical grid sets the donor
+spacing, 2π/(N·pitch) on each axis, without adding specimen information.
+Use ``virtual_z_pad_to`` or ``virtual_3d_pad_to=(Nz, Ny, Nx)`` to refine
+that grid. Hold the panel calibration fixed for convergence comparisons.
+A peak exactly on one donor says little about the neighboring width or
+integrated intensity. Sample both sides of an expected order and compare
+the peak, area and weak shoulders on the same physical support. The
+``q_max`` cap applies to the magnitude of the requested three-dimensional
+q including any held offset. A singleton observation axis has support at
+zero along that axis within 2×10⁻¹⁰ logical bins and cannot resolve variation
+along the absent dimension.
+
+Run the fixed-panel CD-SAXS migration example with
+``python docs/source/examples/born_observations.py /path/to/output`` from a
+configured checkout. It writes the physical frames, a masked XZ regrid with
+hit counts, separate intrinsic XY and XZ sections, and a sampling report.
+Morphology HDF5 preserves the observation settings and uses datasets for
+long coordinate vectors. The example saves paired real and imaginary
+arrays for a lossless complex result round trip.
+
+.. literalinclude:: ../examples/born_observations.py
+   :language: python

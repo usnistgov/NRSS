@@ -397,7 +397,7 @@ class Morphology:
         self._resident_mode = _validate_resident_mode(resident_mode, self._backend)
         backend_options = {} if backend_options is None else dict(backend_options)
         self._requested_backend_options = dict(backend_options)
-        for key in ("k_in", "polarization", "detector"):
+        for key in ("k_in", "polarization", "detector", "sample_rotation_axis", "sample_rotation_angles"):
             if key in backend_options:
                 self._requested_backend_options[key] = copy.deepcopy(backend_options[key])
         self._requested_legacy_config = {}
@@ -1215,6 +1215,9 @@ class Morphology:
             record["averaging"].update(rule=ray_metadata["angle_policy"])
             if "powder_axis" in ray_metadata:
                 record["averaging"]["axis"] = ray_metadata["powder_axis"]
+        observation = ("sample_rotation_angles" in options
+                       or options.get("detector", {}).get("kind") == "fourier_section")
+        encode_options = json_record if observation else lambda value: json.dumps(value, default=str, sort_keys=True)
         if result_geometry is not None:
             record["detector"].update(result_geometry)
         record["conventions"] = {
@@ -1230,8 +1233,8 @@ class Morphology:
             "projection_convention": options["projection_convention"],
             "backend_requested": self._requested_backend or "default",
             "legacy_config_requested": json.dumps(self._requested_legacy_config, sort_keys=True),
-            "backend_options_requested": json.dumps(self._requested_backend_options, default=str, sort_keys=True),
-            "backend_options_effective": json.dumps(options, default=str, sort_keys=True),
+            "backend_options_requested": encode_options(self._requested_backend_options),
+            "backend_options_effective": encode_options(options),
         }
 
     def check_materials(self, quiet=True):

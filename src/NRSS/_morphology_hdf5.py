@@ -10,8 +10,10 @@ from .qfield import QField
 
 Q_GROUP = "Morphology_Parameters/NRSS_Q"
 OPTICS_GROUP = "Morphology_Parameters/NRSS_Optics"
+OBSERVATIONS_GROUP = "Morphology_Parameters/NRSS_Observations"
 METADATA_ATTR = "nrss_metadata"
 SCHEMA_VERSION = 1
+_OPTION_RECORDS = ("backend_options_requested", "backend_options_effective")
 
 
 def json_record(value):
@@ -39,6 +41,27 @@ def to_host(arr):
     return arr.get() if hasattr(arr, "__cuda_array_interface__") else arr
 
 
+def _store_observation_vectors(f, metadata):
+    records = dict(metadata)
+    for key in _OPTION_RECORDS:
+        if key not in records:
+            continue
+        options = records[key] = dict(records[key])
+        vectors = [(options, "sample_rotation_angles")]
+        detector = options.get("detector") or {}
+        if detector.get("kind") == "fourier_section":
+            section = options["detector"] = dict(detector)
+            vectors.extend((section, axis) for axis in ("qx", "qy", "qz", "qu", "qv"))
+        for record, name in vectors:
+            values = np.asarray(record.get(name))
+            if values.ndim == 1 and values.size > 256:
+                path = f"{OBSERVATIONS_GROUP}/{key}/{name}"
+                ds = f.create_dataset(path, data=values, dtype="<f8")
+                ds.attrs["units"] = "degree" if name == "sample_rotation_angles" else "nm^-1"
+                record[name] = {"dataset": path}
+    return records
+
+
 def write_extensions(f, q_materials, metadata, optics):
     if q_materials:
         group = f.create_group(Q_GROUP)
@@ -56,7 +79,7 @@ def write_extensions(f, q_materials, metadata, optics):
             if q.f_A is not None and np.isscalar(q.f_A):
                 group_mat.create_dataset("f_A", data=q.f_A)
     if metadata is not None:
-        f["Morphology_Parameters"].attrs[METADATA_ATTR] = json_record(metadata)
+        f["Morphology_Parameters"].attrs[METADATA_ATTR] = json_record(_store_observation_vectors(f, metadata))
     for material_id, table in (optics or {}).items():
         if table is not None:
             ds = f.create_dataset(f"{OPTICS_GROUP}/Mat_{material_id}", data=table)
@@ -68,6 +91,17 @@ def read_metadata(f):
     metadata = json.loads(attrs[METADATA_ATTR]) if METADATA_ATTR in attrs else {}
     if metadata and metadata.get("schema_version") != SCHEMA_VERSION:
         raise ValueError("Unsupported NRSS morphology metadata version.")
+    if OBSERVATIONS_GROUP in f:
+        for key in _OPTION_RECORDS:
+            group = f.get(f"{OBSERVATIONS_GROUP}/{key}")
+            if group is None:
+                continue
+            options = metadata[key]
+            for name, vector in group.items():
+                record = options if name == "sample_rotation_angles" else options["detector"]
+                if record.get(name) != {"dataset": vector.name.lstrip("/")} or vector.ndim != 1:
+                    raise ValueError(f"Invalid observation coordinate dataset {vector.name}.")
+                record[name] = vector[()].tolist()
     return metadata
 
 

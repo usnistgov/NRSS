@@ -3,10 +3,6 @@ import json
 
 import numpy as np
 
-from ._beam import BeamFrame
-from ._detector_geometry import DetectorGeometry
-
-
 def axis_rotations(axis, radians):
     """Active right-handed rotations, applied as row-vector inverse maps."""
     x, y, z = axis
@@ -26,17 +22,11 @@ def pose_q(result, *, energy_index=0, pose_index=0, rows=slice(None), columns=sl
     """
     if "pose" not in result.dims or "ray_geometry" not in result.attrs:
         raise ValueError("pose_q requires an NRSS ordered pose scan.")
+    from .reduction import _saved_detector
+
     geometry = json.loads(result.attrs["ray_geometry"])
-    beam = geometry["beam"]
-    frame = BeamFrame(tuple(beam["k_in"]), tuple(beam["u_lab"]), tuple(beam["v_lab"]),
-                      tuple(beam["electric_field_lab"]), beam["field_angle_deg"], beam["field_source"])
-    cal = geometry["detector"]
-    ny, nx = cal["shape_yx"]
-    detector = DetectorGeometry(
-        cal["kind"], (ny, nx), tuple(cal["pitch_xy"]), tuple(cal["center_px_xy"]),
-        cal["center_mm_lab"], tuple(cal["u_lab"]), tuple(cal["v_lab"]), tuple(cal["normal_lab"]),
-        frame, cal["intensity_measure"] == "per_pixel_solid_angle", cal["pointing"],
-    )
+    detector = _saved_detector(result)
+    ny, nx = detector.shape
     iy = np.atleast_1d(np.arange(ny)[rows])
     ix = np.atleast_1d(np.arange(nx)[columns])
     pixels = (iy[:, None] * nx + ix).ravel()

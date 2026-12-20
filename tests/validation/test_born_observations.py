@@ -1,6 +1,7 @@
-"""Pose observations use one laboratory field and preserve individual exposures."""
+"""Independent controls for pose scans and intrinsic Born observations."""
 import json
 
+import h5py
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -119,6 +120,29 @@ def test_pose_chunk_and_single_exposure_lifecycle(monkeypatch):
     np.testing.assert_array_equal(converted.isel(pose=0), expected.isel(pose=1))
 
 
+@pytest.mark.gpu
+def test_observation_reuses_only_the_current_spatial_rows():
+    options = dict(sample_rotation_axis=(0., 1., 0.), sample_rotation_angles=[-21., 9., -21.],
+                   interpolation="linear_amplitude")
+    model = sample(options)
+    original = model.run(stdout=False, stderr=False)
+    saved = original.values.copy()
+    model.release_runtime()
+    update = np.full(model.NumZYX, .81, dtype=np.float32)
+    model.update_S(1, update)
+    fresh = sample(options)
+    fresh.update_S(1, update)
+    try:
+        changed = model.run(stdout=False, stderr=False)
+        expected = fresh.run(stdout=False, stderr=False)
+    finally:
+        model.release_runtime()
+        fresh.release_runtime()
+    np.testing.assert_array_equal(changed, expected)
+    np.testing.assert_array_equal(original, saved)
+    assert np.nanmax(abs(changed.values-saved)) > 1e-3*np.nanmax(saved)
+
+
 @pytest.mark.cpu
 @pytest.mark.parametrize("extra", [
     {"interpolation": "linear_intensity"},
@@ -130,6 +154,70 @@ def test_intrinsic_section_rejects_ray_and_fill_options(extra):
     options = dict(detector=dict(kind="fourier_section", plane="xz", qx=[0.], qz=[0.], quantity="tensor"))
     with pytest.raises(BackendOptionError):
         normalize_backend_options("cupy-rsoxs", {**options, **extra})
+
+
+@pytest.mark.cpu
+@pytest.mark.parametrize("kind", ["pose", "section"])
+def test_hdf5_observation_coordinates_round_trip(kind, tmp_path):
+    from NRSS._morphology_hdf5 import OBSERVATIONS_GROUP, read_metadata
+
+    axis = np.array([0., 3., 0.])
+    angles = np.resize(np.array([31., -9., 0., 360., -9.]), 9000)
+    qx = np.linspace(.5, -.4, angles.size)
+    if kind == "pose":
+        options = dict(sample_rotation_axis=axis, sample_rotation_angles=angles,
+                       detector=dict(kind="physical", shape_yx=(3, 7), distance_mm=100., pitch_mm=.2))
+        key, reference = "sample_rotation_angles", angles.copy()
+    else:
+        options = dict(detector=dict(kind="fourier_section", plane="xz", quantity="tensor",
+                                     qx=qx, qz=[-.1, .2], qy=-.07))
+        key, reference = "qx", qx.copy()
+    model = sample(options)
+    axis[:] = 0.
+    angles[:] = 0.
+    qx[:] = 0.
+    path = tmp_path / "observations.h5"
+    model.write_to_file(path)
+    with h5py.File(path) as f:
+        dataset = f[f"{OBSERVATIONS_GROUP}/backend_options_effective/{key}"]
+        np.testing.assert_array_equal(dataset[()], reference)
+        requested = read_metadata(f)["backend_options_requested"]
+        requested = requested if kind == "pose" else requested["detector"]
+        np.testing.assert_array_equal(requested[key], reference)
+    restored = Morphology.load_morph_hdf5(path)
+    assert restored.backend_options == model.backend_options
+    effective = restored.backend_options
+    effective = effective if kind == "pose" else effective["detector"]
+    np.testing.assert_array_equal(effective[key], reference)
+
+
+@pytest.mark.gpu
+@pytest.mark.physics_validation
+@pytest.mark.parametrize("rot_mask", [0, 1])
+def test_ordered_poses_reconstruct_sample_normal_powder(rot_mask):
+    count = 24
+    axis = [0., 0., 1.]
+    panel = dict(kind="physical", shape_yx=(21, 31), distance_mm=20., pitch_mm=(6., 6.),
+                 center_px=(14.25, 8.9))
+    options = dict(detector=panel, k_in=(.17, 0., 1.), polarization_angle_deg=31.,
+                   interpolation="linear_amplitude")
+    stack = solve(dict(**options, sample_rotation_axis=axis,
+                       sample_rotation_angles=np.arange(count) * (360. / count)), shape=(5, 3, 9))
+    powder = sample(dict(**options, powder="2d", powder_axis="sample_normal",
+                         powder_normal=axis, powder_azimuth_samples=count), shape=(5, 3, 9))
+    powder.RotMask = rot_mask
+    try:
+        result = powder.run(stdout=False, stderr=False)
+    finally:
+        powder.release_runtime()
+    valid = np.isfinite(stack.values).sum(axis=1)
+    assert np.any(valid == count) and np.any((valid > 0) & (valid < count))
+    cutoff = 1 if rot_mask else count
+    expected = np.full(result.shape, np.nan, dtype=np.float64)
+    np.divide(np.nansum(stack.values, axis=1, dtype=np.float64), valid,
+              where=valid >= cutoff, out=expected)
+    np.testing.assert_array_equal(np.isfinite(result), np.isfinite(expected))
+    np.testing.assert_allclose(result, expected, rtol=8e-6)
 
 
 def direct_scalar_section(model, points):

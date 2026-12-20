@@ -85,5 +85,6 @@ For detailed examples and implementations, refer to the tutorial notebooks in th
    detector_reduction
    cupy_rsoxs_result_q_grids
    cupy_rsoxs_oblique_detector
+   born_observations
    powder_and_ensembles
    cupy_rsoxs_memory
