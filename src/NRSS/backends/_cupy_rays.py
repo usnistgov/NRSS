@@ -301,10 +301,11 @@ class FourierRayPlan:
         visits = corners * len(energies) * math.prod(self.detector.shape)
         return collect_endpoints(xp, sentinel, blocks(), maximum_visits=visits)
 
-    def _center_phase(self, coords, xp):
+    def _center_phase(self, coords, xp, *, shift=None):
         # Rephase to the voxel-center origin before interpolating amplitudes.
         # Uncorrected index-zero FFT phases can cancel adjacent endpoints.
-        shift = xp.asarray([(n-1)/(2*n) for n in self.fft_shape])
+        if shift is None:
+            shift = xp.asarray([(n-1)/(2*n) for n in self.fft_shape])
         midpoint = xp.asarray([n//2 for n in self.fft_shape])
         sign = 1 if self.fourier_order == "physical" else -1
         return xp.exp(sign * 2j * np.pi * ((coords-midpoint) @ shift)).astype(xp.complex64)

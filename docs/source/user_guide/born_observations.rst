@@ -36,8 +36,12 @@ in signed nm⁻¹ coordinates. XY and YZ sections accept the corresponding
 axes and held coordinate. An affine plane takes ``origin_q``, orthonormal
 directions ``u`` and ``v``, and coordinate vectors ``qu`` and ``qv``.
 Coordinates can increase or decrease and may be nonuniform. The gather
-interpolates complex voxel-center-registered amplitudes with Fourier sign
-``exp(-i q·r)``.
+interpolates complex amplitudes with Fourier sign ``exp(-i q·r)``. The
+origin is the midpoint of the input voxel centers, including any vacuum
+supplied in the input. Virtual padding refines the donor grid while
+preserving that origin. The ``fourier_section`` metadata records
+``origin="occupied_voxel_center"``, ``origin_index_zyx`` in logical voxel
+indices and ``pad_offsets_zyx``.
 
 The six components ``xx, xy, xz, yy, yz, zz`` are in nm³ and contain the
 raw excess at the origin. For scalar optics, ``scalar_power`` gives
@@ -54,6 +58,17 @@ The voxel pitch sets the Nyquist scale. The logical grid sets the donor
 spacing, 2π/(N·pitch) on each axis, without adding specimen information.
 Use ``virtual_z_pad_to`` or ``virtual_3d_pad_to=(Nz, Ny, Nx)`` to refine
 that grid. Hold the panel calibration fixed for convergence comparisons.
+For a section, odd padding increments formerly registered the
+specimen to the logical box midpoint. Results saved with
+``origin="logical_voxel_center"`` retain that convention. Manually padding
+the input declares a new specimen grid. To compare such a literal grid
+with virtual padding, translate each signed complex donor to the same
+origin before interpolating. At an exact bin this multiplies the literal
+amplitude by :math:`\exp(i\,q\cdot d(s-s_{\mathrm{logical}}))`, where the
+two centers are in logical voxel indices. Regenerate an off-grid result
+from its input when only interpolated values survive. Match the window on
+both grids. Native Hann applies along ZYX, and virtual Hann applies along
+the logical lateral axes at the occupied offsets.
 A peak exactly on one donor says little about the neighboring width or
 integrated intensity. Sample both sides of an expected order and compare
 the peak, area and weak shoulders on the same physical support. The

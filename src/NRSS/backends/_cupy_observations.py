@@ -157,6 +157,9 @@ class FourierSectionPlan:
     origin: object
     u: object
     v: object
+    pad_offsets_zyx: tuple
+    origin_index_zyx: tuple
+    center_fraction_zyx: object
 
     route = "compact_r2c_fourier_section"
     raw_dc = True
@@ -179,7 +182,12 @@ class FourierSectionPlan:
             invariant_axes=tuple(i for i, n in enumerate(shape) if n == 1),
         )
         x, y = (cp.asarray(settings[name]) for name in names)
-        return cls(rays, settings, names, x, y, *(cp.asarray(vec) for vec in (origin, u, v)))
+        occupied = tuple(map(int, morphology.NumZYX))
+        offsets = tuple((m - n) // 2 for n, m in zip(occupied, shape))
+        center = tuple(a + (n - 1) / 2 for a, n in zip(offsets, occupied))
+        shift = cp.asarray([c / m for c, m in zip(center, shape)], dtype=cp.float64)
+        return cls(rays, settings, names, x, y,
+                   *(cp.asarray(vec) for vec in (origin, u, v)), offsets, center, shift)
 
     @property
     def fft_shape(self):
@@ -230,7 +238,7 @@ class FourierSectionPlan:
             tensor = cp.zeros((6, tile.reason.size), dtype=cp.complex64)
             if basis.indices.size:
                 for part, weight, coords in self.rays._tensor_corners(basis, index, cp, tile):
-                    phase = self.rays._center_phase(coords, cp)
+                    phase = self.rays._center_phase(coords, cp, shift=self.center_fraction_zyx)
                     tensor += part * (weight * phase)
             good = tile.reason == 0
             if quantity == "tensor":
@@ -266,11 +274,13 @@ class FourierSectionPlan:
         section = {key: value for key, value in self.settings.items() if key not in self.names}
         section.update(
             interpolation=self.rays.interpolation, fourier_sign="exp(-i q.r)",
-            origin="logical_voxel_center", forward_fourier_sample="raw",
+            origin="occupied_voxel_center", origin_index_zyx=self.origin_index_zyx,
+            pad_offsets_zyx=self.pad_offsets_zyx, forward_fourier_sample="raw",
             q_unit="nm^-1", q_max_nm_inv=self.rays.q_max, quantity_definition=definitions[quantity],
             support_counts={"columns": self.rays.support_columns, "by_energy": counts.tolist()},
         )
-        attrs = {**morphology._backend_provenance(), **(padding or {}),
+        window = "hann" if morphology.WindowingType == 1 else "none"
+        attrs = {**morphology._backend_provenance(), "window_xy": window, "window_z": window, **(padding or {}),
                  "phys_size_nm": float(morphology.PhysSize), "forward_origin": "raw",
                  "occupied_shape_zyx": tuple(morphology.NumZYX), "transform_shape_zyx": self.fft_shape,
                  "units": "nm^3" if quantity == "tensor" else "nm^2",

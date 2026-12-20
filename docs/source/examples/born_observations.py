@@ -92,6 +92,8 @@ def main(output):
         reconstructed = np.empty_like(tensor)
         reconstructed.real, reconstructed.imag = data["tensor_real"], data["tensor_imag"]
         np.testing.assert_array_equal(reconstructed, tensor)
+        saved_section = json.loads(json.loads(data["tensor_attrs"].item())["fourier_section"])
+        assert saved_section["origin"] == "occupied_voxel_center"
 
     step = 2*np.pi / (np.asarray(LOGICAL) * PITCH)
     signed_range = np.c_[-(np.asarray(LOGICAL)//2)*step, ((np.asarray(LOGICAL)-1)//2)*step]
@@ -102,6 +104,8 @@ def main(output):
                 empty_regrid_fraction=float((hits == 0).mean()),
                 order_qx_nm_inv=order_qx,
                 order_distance_from_x_bin=float(abs(order_qx/step[-1] - round(order_qx/step[-1]))),
+                section_origin=saved_section["origin"],
+                section_origin_index_zyx=saved_section["origin_index_zyx"],
                 pose_calibration=json.loads(stack.attrs["ray_geometry"])["detector"])
     (output / "sampling.json").write_text(json.dumps(info, indent=2) + "\n")
 

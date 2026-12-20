@@ -220,11 +220,15 @@ def test_ordered_poses_reconstruct_sample_normal_powder(rot_mask):
     np.testing.assert_allclose(result, expected, rtol=8e-6)
 
 
-def direct_scalar_section(model, points):
+def direct_scalar_section(model, points, *, logical_shape=None, origin_index=None):
     """Explicit sums at each signed interpolation donor, including raw DC."""
-    shape = np.asarray(model.NumZYX)
+    occupied = np.asarray(model.NumZYX)
+    shape = occupied if logical_shape is None else np.asarray(logical_shape)
     pitch = model.PhysSize
-    xyz = ((np.indices(shape).reshape(3, -1).T - (shape - 1) / 2) * pitch)[:, ::-1]
+    offset = (shape - occupied) // 2
+    center = offset + (occupied - 1) / 2 if origin_index is None else origin_index
+    positions = np.indices(occupied).reshape(3, -1).T + offset - center
+    xyz = (positions * pitch)[:, ::-1]
     material = model.materials[1]
     logical = points[:, ::-1]*shape*pitch/(2*np.pi) + shape//2
     legal = ((logical >= 0) & (logical <= shape - 1)).all(axis=-1)
@@ -268,6 +272,10 @@ def test_intrinsic_affine_section_registered_tensor_and_quantities():
         model.release_runtime()
     assert tensor.dims == ("energy", "qv", "qu", "component")
     assert tensor.attrs["units"] == "nm^3"
+    meta = json.loads(tensor.attrs["fourier_section"])
+    assert meta["origin"] == "occupied_voxel_center"
+    assert meta["origin_index_zyx"] == [2., 3., 4.]
+    assert meta["pad_offsets_zyx"] == [0, 0, 0]
     np.testing.assert_array_equal(tensor.qu, qu)
     np.testing.assert_array_equal(tensor.qv, qv)
     for key in ("xx", "yy", "zz"):
@@ -339,6 +347,109 @@ def test_virtual_singleton_sections_match_literal_padding(shape, singleton):
         finally:
             literal.release_runtime()
         actual = solve({**options, **virtual}, scalar=True, shape=shape)
-        np.testing.assert_allclose(actual, expected, rtol=6e-6, atol=2e-7)
+        if all((m - n) % 2 == 0 for m, n in zip(target, shape)):
+            np.testing.assert_allclose(actual, expected, rtol=6e-6, atol=2e-7)
+        else:
+            lateral_q, qz = np.meshgrid(detector["q" + lateral], detector["qz"])
+            zero = np.zeros_like(lateral_q)
+            qx, qy = (lateral_q, zero) if lateral == "x" else (zero, lateral_q)
+            points = np.stack((qx, qy, qz), axis=-1).reshape(-1, 3)
+            anchor = np.asarray(before) + (np.asarray(shape) - 1) / 2
+            for output, ref in (
+                (expected, direct_scalar_section(literal, points)),
+                (actual, direct_scalar_section(occupied, points, logical_shape=target)),
+                (actual, direct_scalar_section(literal, points, origin_index=anchor)),
+            ):
+                np.testing.assert_allclose(output.sel(component="xx").values.reshape(ref.shape),
+                                           ref, rtol=6e-6, atol=2e-7)
+            meta = json.loads(actual.attrs["fourier_section"])
+            assert meta["origin"] == "occupied_voxel_center"
+            assert meta["origin_index_zyx"] == anchor.tolist()
+            assert meta["pad_offsets_zyx"] == before
         displaced = solve({"detector": {**detector, "q" + singleton: .01}, **virtual}, scalar=True, shape=shape)
         assert np.isnan(displaced.values).all()
+
+
+@pytest.mark.gpu
+@pytest.mark.physics_validation
+@pytest.mark.parametrize("occupied,logical", [(5, 8), (6, 9)])
+def test_intrinsic_centered_voxels_keep_phase_on_odd_padding(occupied, logical):
+    pitch = 1.5
+    shape = (3, 3, occupied)
+    phi = np.zeros(shape, dtype=np.float32)
+    phi[1, 1, (occupied-1)//2 : occupied//2+1] = 1
+    energy = 285.
+    step = 2*np.pi/(logical*pitch)
+    bins = np.array([-1.5, -1., 0., 1., 1.5])
+    section = dict(kind="fourier_section", plane="xy", qx=bins*step, qy=[0.], quantity="tensor")
+    mats = {
+        1: Material(1, phi, SFieldMode.ISOTROPIC, energies=[energy],
+                    opt_constants={energy: [.003, .002]*2}),
+        2: Material(2, 1-phi, name="vacuum", energies=[energy]),
+    }
+    model = Morphology(2, mats, PhysSize=pitch, config=dict(Energies=[energy], WindowingType=0),
+                       backend_options=dict(detector=section, virtual_3d_pad_to=(3, 3, logical)))
+    try:
+        values = model.run(stdout=False, stderr=False).sel(component="xx").values.ravel()
+    finally:
+        model.release_runtime()
+    distances = (np.flatnonzero(phi[1, 1]) - (occupied-1)/2)*pitch
+    nodes = np.arange(-2, 3)
+    donors = np.mean(np.exp(-1j*step*nodes[:, None]*distances), axis=1)
+    normalized = values / values[2]
+    np.testing.assert_allclose(normalized, np.interp(bins, nodes, donors.real), atol=3e-6, rtol=0)
+    if occupied == 5:
+        assert abs(normalized[3] - 1)**2/4 <= 1e-10
+        np.testing.assert_allclose(abs(normalized[3] + 1)**2/4, 1, rtol=3e-6)
+
+
+@pytest.mark.gpu
+@pytest.mark.physics_validation
+def test_intrinsic_rotated_and_shifted_tensor_preserves_coherent_field():
+    model = sample({}, shape=(5, 5, 5))
+    mat = model.materials[1]
+    pitch = model.PhysSize
+    turn = np.array([[0., 0., 1.], [0., 1., 0.], [-1., 0., 0.]])
+    shift = np.array([1.3, -.5, 2.0])*pitch
+    q = (2*np.pi/(8*pitch))*np.array([1., 0., -1.])
+    incident = np.array([1., 0., 0.])
+    xyz = ((np.indices((5, 5, 5)).reshape(3, -1).T - 2) * pitch)[:, ::-1]
+    direction = np.stack((np.sin(mat.theta)*np.cos(mat.psi), np.sin(mat.theta)*np.sin(mat.psi),
+                          np.cos(mat.theta)), axis=-1)
+    pair = ((0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2))
+
+    def field_solve(point):
+        det = dict(kind="fourier_section", plane="xz", qx=[point[0]], qz=[point[2]],
+                   quantity="tensor")
+        vals = solve(dict(detector=det, virtual_3d_pad_to=(8, 8, 8)), shape=(5, 5, 5)).values
+        tensor = np.empty((len(model.Energies), 3, 3), dtype=vals.dtype)
+        for component, (i, j) in enumerate(pair):
+            tensor[:, i, j] = tensor[:, j, i] = vals[:, 0, 0, component]
+        return tensor
+
+    a = field_solve(q)
+    b = field_solve(turn.T @ q)
+    phased = np.exp(-1j*q@shift)
+    observed = (a + phased*(turn @ b @ turn.T)) @ incident
+    direct, incoherent = [], []
+    for energy in model.Energies:
+        dp, bp, ds, bs = mat.opt_constants[energy]
+        ne, no = complex(1-dp, bp), complex(1-ds, bs)
+        avg = (ne+2*no)/3
+        order = mat.S.astype(float)
+        isotropic = (avg**2 - 1 + order*(no**2 - avg**2))[..., None, None] * np.eye(3)
+        axis_product = direction[..., :, None]*direction[..., None, :]
+        chi = (isotropic + (ne**2-no**2)*order[..., None, None]*axis_product)
+        chi = (chi*mat.Vfrac[..., None, None]).reshape(-1, 3, 3)
+        first = np.exp(-1j*(xyz@q)) @ (chi @ incident)
+        second = np.exp(-1j*((xyz@turn.T + shift)@q)) @ (turn @ chi @ turn.T @ incident)
+        direct.append((first+second)*pitch**3)
+        incoherent.append((np.linalg.norm(first)**2 + np.linalg.norm(second)**2)*pitch**6)
+    truth = np.asarray(direct)
+    np.testing.assert_allclose(observed, truth, atol=2e-7, rtol=7e-6)
+    np.testing.assert_allclose(np.abs(observed)**2, np.abs(truth)**2, atol=2e-7, rtol=1e-5)
+    assert np.max(abs(observed[:, 1])) > 1e-3
+    assert np.max(abs(((a + phased*b)@incident) - truth)) > .01*np.max(abs(truth))
+    assert np.max(abs(((a + phased*(turn @ b))@incident) - truth)) > .01*np.max(abs(truth))
+    coherent = np.sum(abs(truth)**2, axis=1)
+    assert np.max(abs(coherent - incoherent)) > .01*np.max(coherent)
