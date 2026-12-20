@@ -116,6 +116,8 @@ _BACKEND_ARRAY_CONTRACTS = {
             "polarization",
             "polarization_angle_deg",
             "detector",
+            "sample_rotation_axis",
+            "sample_rotation_angles",
             "interpolation",
             "powder",
             "powder_axis",
@@ -719,6 +721,24 @@ def normalize_backend_options(
         except (TypeError, ValueError, OverflowError) as exc:
             raise BackendOptionError(str(exc)) from exc
 
+    pose_keys = {"sample_rotation_axis", "sample_rotation_angles"}
+    if pose_keys & options.keys():
+        from .._beam import unit_vector
+
+        if not pose_keys <= options.keys():
+            raise BackendOptionError("Provide both sample_rotation_axis and sample_rotation_angles.")
+        if normalized_options.get("result_layout") != "detector" or options.get("powder", "none") != "none":
+            raise BackendOptionError("A pose scan requires result_layout='detector' and powder='none'.")
+        if normalized_options.get("fourier_order") != "physical":
+            raise BackendOptionError("A pose scan requires fourier_order='physical'.")
+        try:
+            axis = unit_vector(options["sample_rotation_axis"], "sample_rotation_axis")
+            angles = np.asarray(options["sample_rotation_angles"], dtype=np.float64)
+            if angles.ndim != 1 or not angles.size or not np.isfinite(angles).all():
+                raise ValueError("sample_rotation_angles must be a nonempty 1D sequence of finite degrees.")
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise BackendOptionError(str(exc)) from exc
+        normalized_options.update(sample_rotation_axis=axis, sample_rotation_angles=tuple(angles.tolist()))
     return normalized_options
 
 

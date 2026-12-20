@@ -84,5 +84,5 @@ def use_ray_geometry(options):
     """Route beam and detector options that require sampling general 3D rays."""
     return (
         options.get("k_in", DEFAULT_DIRECTION) != DEFAULT_DIRECTION
-        or any(key in options for key in ("detector", "polarization", "polarization_angle_deg", "interpolation"))
+        or any(key in options for key in ("detector", "polarization", "polarization_angle_deg", "interpolation", "sample_rotation_angles"))
     )

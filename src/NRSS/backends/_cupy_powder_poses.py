@@ -8,6 +8,7 @@ import numpy as np
 from ._cupy_endpoints import collect_endpoints
 
 from .._detector_geometry import HC_EV_NM
+from ..observations import axis_rotations
 from ._cupy_rays import _TILE_PIXELS
 
 
@@ -15,11 +16,27 @@ _OUTPUT_POINTS = 512
 
 
 def pose_rotations(normal, count):
-    x, y, z = normal
-    cross = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]], dtype=np.float64)
-    angle = ((2 * np.pi / count) * np.arange(count))[:, None, None]
-    cosine = np.cos(angle)
-    return cosine * np.eye(3) + (1 - cosine) * np.outer(normal, normal) + np.sin(angle) * cross
+    return axis_rotations(normal, (2 * np.pi / count) * np.arange(count))
+
+
+def posed_ray_tiles(rays, rotations, cp, target, *, fields=False):
+    """Rotate the same laboratory rays into bounded groups of specimen frames."""
+    q, out, live, omega = target
+    electric = cp.asarray(rays.detector.beam.electric_field)
+    width = max(1, _TILE_PIXELS // live.size)
+    for start in range(0, len(rotations), width):
+        block = rotations[start:start + width]
+        points = (q @ block).reshape(-1, 3)
+        exits = (out @ block).reshape(-1, 3)
+        valid = cp.tile(live, len(block))
+        weights = None if omega is None else cp.tile(omega, len(block))
+        tile = rays.tile_for_rays(points, exits, valid, weights, cp)
+        body_e = None
+        if fields:
+            body_e = cp.broadcast_to(
+                (electric @ block)[:, None, :], (len(block), live.size, 3),
+            ).reshape(-1, 3).T.astype(cp.float32)
+        yield slice(start, start + len(block)), tile, body_e
 
 
 @dataclass
@@ -61,22 +78,8 @@ class SampleNormalPowderPlan:
             yield span, (q[span], out[span], live[span], None if omega is None else omega[span])
 
     def _tiles(self, cp, target, *, fields=False):
-        q, out, live, omega = target
-        electric = cp.asarray(self.output.detector.beam.electric_field)
-        width = max(1, _TILE_PIXELS // live.size)
-        for start in range(0, len(self.rotations), width):
-            rotations = self.rotations[start:start+width]
-            points = (q @ rotations).reshape(-1, 3)
-            exits = (out @ rotations).reshape(-1, 3)
-            valid = cp.tile(live, len(rotations))
-            weights = None if omega is None else cp.tile(omega, len(rotations))
-            tile = self.rays.tile_for_rays(points, exits, valid, weights, cp)
-            body_e = None
-            if fields:
-                body_e = cp.broadcast_to(
-                    (electric @ rotations)[:, None, :], (len(rotations), live.size, 3),
-                ).reshape(-1, 3).T.astype(cp.float32)
-            yield tile, body_e
+        for _, tile, electric in posed_ray_tiles(self.rays, self.rotations, cp, target, fields=fields):
+            yield tile, electric
 
     def endpoints(self, energies, cp, *, support_counts=None):
         sentinel = math.prod(self.fft_shape)
