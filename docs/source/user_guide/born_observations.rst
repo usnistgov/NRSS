@@ -41,7 +41,7 @@ interpolates complex voxel-center-registered amplitudes with Fourier sign
 
 The six components ``xx, xy, xz, yy, yz, zz`` are in nm³ and contain the
 raw excess at the origin. For scalar optics, ``scalar_power`` gives
-|k²Txx/(4π)|². ``field_power`` gives (k²/(4π))² ‖T e‖² for a chosen unit
+:math:`|k^2 T_{xx}/(4\pi)|^2`. ``field_power`` gives (k²/(4π))² ‖T e‖² for a chosen unit
 ``field_xyz``. ``tensor_power`` gives (k²/(4π))² ‖T‖² with the Frobenius
 norm. The three powers are in nm². There is no exit-direction projection
 for a section. A physical scan uses its own ray projection and forward
