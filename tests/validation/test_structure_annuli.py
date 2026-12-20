@@ -104,6 +104,16 @@ def test_annulus_clipped_q_limit_and_unsupported_pairing():
     with pytest.raises(ValueError,match="normal-incidence"):
         sf.prepare(_model(dict(sample_rotation_axis=(0.,1.,0.),sample_rotation_angles=(0.,))),host=2,annuli=spec)
 
+    panel = dict(kind="physical",shape_yx=(8,10),distance_mm=97.,center_px=(6.4,2.2),pitch_mm=(5.1,4.6))
+    measurement = sf.annuli([.09,.26,.43],wedge_deg=65.,wedge_azimuth_deg=31.)
+    source = _model(dict(detector=panel,polarization_angle_deg=23.),pitch=.8)
+    with sf.prepare(source,host=2,annuli=measurement) as bank:
+        result = bank.apply(sf.line(spacing_nm=13.,repeats=2))
+    assert np.any((result.support_fraction>0.) & (result.support_fraction<1.))
+    all_chi = result.transverse_area_nm_inv2.sel(aperture="all")
+    np.testing.assert_allclose(result.support_fraction.sel(aperture="all"),
+                               all_chi/(np.pi*np.diff(np.square([.09,.26,.43]))))
+
 
 def test_positional_sharing_dispatch_preserves_harmonics_and_retry(monkeypatch):
     from NRSS import _structure_annuli as impl

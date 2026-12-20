@@ -177,8 +177,9 @@ or for a sweep delivered through ``sf.stream``.
 Annular replay uses saved optical harmonics on refined positional sampling
 grids and reports the refinement drift. It supports normal incidence, a
 single laboratory field and forward exit. A calibrated physical detector
-can clip the annulus. ``support_fraction`` and ``transverse_area_nm_inv2``
-give the geometric support of each aperture at each energy. ``I``,
+can clip the annulus. ``support_fraction`` is the accepted fraction of the
+full requested annulus or wedge. ``transverse_area_nm_inv2`` gives the
+accepted area at each energy. ``I``,
 ``I_para`` and ``I_perp`` are means over the supported transverse area.
 The dimensionless ``integral`` includes the voxel volume squared and the
 transverse area. Detector solid-angle counts use a separate measurement.

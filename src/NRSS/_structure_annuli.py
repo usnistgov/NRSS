@@ -193,17 +193,18 @@ def _meta(morph,host,spec,limit):
     energies = tuple(map(float,morph.Energies))
     wedge,azimuth = spec["wedge_deg"],spec["wedge_azimuth_deg"]
     bounds = spec["rho_edges_nm_inv"]
-    stops,areas,total = [],[],[]
+    full_area = [
+        (np.pi*(hi-lo)*(hi+lo)*np.array((1.,wedge/180.,wedge/180.))).tolist() for lo,hi in bounds
+    ]
+    stops,areas = [],[]
     for e in dict.fromkeys(energies):
         k = 2*np.pi*e/HC_EV_NM
         cap = _cap(e,pitch,opts.get("q_max"))
         stops.append([min(hi,cap) for lo,hi in bounds])
         areas.append([transverse_area(lo,min(cap,hi),k,field,planes,wedge,azimuth).tolist() for lo,hi in bounds])
-        total.append([transverse_area(lo,min(hi,k) if len(planes) else hi,k,field,planes,wedge,azimuth).tolist()
-                      for lo,hi in bounds])
     return dict(version=1,payload=PAYLOAD,origin="occupied_voxel_center",host=host,energies=energies,
                 pitch_nm=pitch,shape_zyx=tuple(morph.NumZYX),field=tuple(field),planes=planes.reshape(-1,3).tolist(),
-                annuli=spec,stops=stops,area=areas,requested_area=total,max_bytes=limit,
+                annuli=spec,stops=stops,area=areas,requested_area=[full_area for _ in areas],max_bytes=limit,
                 source_sha256=_morphology_hash(morph),normalization="per_site")
 
 
