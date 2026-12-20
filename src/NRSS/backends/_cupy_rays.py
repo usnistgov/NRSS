@@ -229,9 +229,10 @@ class FourierRayPlan:
         if self.omit_forward and (not fused or 1 in shape):
             singleton = end == 0
             unresolved = xp.any(singleton & (xp.abs(logical - center) >= 2e-10), axis=1)
-        invariant = xp.ones(len(q), dtype=xp.bool_) if self.invariant_axes else True
-        for axis in self.invariant_axes:
-            invariant &= xp.abs(logical[:, axis] - center[axis]) < 2e-10
+        if self.invariant_axes:
+            invariant = xp.ones(len(q), dtype=xp.bool_)
+            for axis in self.invariant_axes:
+                invariant &= xp.abs(logical[:, axis] - center[axis]) < 2e-10
         # A singleton spatial axis has no resolved variation in its q component.
         for axis, size in enumerate(shape):
             if size == 1:
@@ -239,7 +240,9 @@ class FourierRayPlan:
         nearest = xp.rint(logical)
         logical = xp.where(xp.abs(logical - nearest) < 2e-10, nearest, logical)
         in_fft = xp.all((logical >= 0) & (logical <= end), axis=1)
-        reason = xp.where(valid, xp.where(in_fft & invariant, 0, _OUTSIDE_FFT), _OUTSIDE_RAY)
+        if self.invariant_axes:
+            in_fft &= invariant
+        reason = xp.where(valid, xp.where(in_fft, 0, _OUTSIDE_FFT), _OUTSIDE_RAY)
         if self.q_max is not None:
             outside_q = xp.linalg.norm(q, axis=1) > self.q_max
             reason = xp.where((reason == 0) & outside_q, _OUTSIDE_Q_MAX, reason)
