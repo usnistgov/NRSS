@@ -149,13 +149,24 @@ class PreparedResponse:
         return dict(deepcopy(self._meta), retained_bytes=nbytes, replay_morphology_ffts=0, replay_optical_projections=0,
                     measurement="fixed physical point nodes with recorded support")
 
-    def apply(self, factor):
+    def _replay_module(self, replay):
+        if replay == "cpu":
+            return np
+        if replay == "cupy" and self._meta["payload"] == _ANNULAR_PAYLOAD:
+            from .backends.cupy_rsoxs import require_cupy_modules
+
+            return require_cupy_modules()[0]
+        raise ValueError("Use replay='cpu', or replay='cupy' for a transverse annulus response.")
+
+    def apply(self, factor, *, replay="cpu"):
+        """Apply a packing, optionally replaying transverse annuli with CuPy."""
         self._live()
         factor = structure._decode(factor)
+        xp = self._replay_module(replay)
         if self._meta["payload"] == _ANNULAR_PAYLOAD:
             from ._structure_annuli import iter_apply
 
-            return next(iter_apply(self._meta,self._payloads,(factor,)))
+            return next(iter_apply(self._meta,self._payloads,(factor,),xp=xp))
         runtime = CupyRsoxsBackendRuntime()
         keys = tuple(dict.fromkeys(self._meta["energies"]))
         banks = dict(zip(keys, self._payloads, strict=True))
@@ -179,8 +190,10 @@ class PreparedResponse:
             return xr.Dataset(data, coords=coords, attrs=attrs)
         return xr.DataArray(result, dims=dims, coords=coords, attrs=attrs)
 
-    def iter_apply(self, factors):
+    def iter_apply(self, factors, *, replay="cpu"):
+        """Yield independent results in input order using bounded batches."""
         self._live()
+        xp = self._replay_module(replay)
         if self._meta["payload"] == _ANNULAR_PAYLOAD:
             from ._structure_annuli import iter_apply
             from itertools import islice
@@ -188,7 +201,7 @@ class PreparedResponse:
             items = iter(factors)
             while batch := tuple(islice(items,64)):
                 decoded = tuple(structure._decode(factor) for factor in batch)
-                yield from zip(batch,iter_apply(self._meta,self._payloads,decoded),strict=True)
+                yield from zip(batch,iter_apply(self._meta,self._payloads,decoded,xp=xp),strict=True)
             return
         for factor in factors:
             yield factor, self.apply(factor)

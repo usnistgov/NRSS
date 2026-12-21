@@ -25,6 +25,7 @@ _COMPONENTS = tuple(range(6))
 _MAX_ANGLE = 8192
 _MAX_RADIAL = 128
 _AREA_TOLERANCE = .001
+_MAX_POSITION_TILE = 4096
 
 
 @dataclass
@@ -390,22 +391,38 @@ def _position_plan(xp,factors):
     grouped,other = {},[]
     for i,factor in enumerate(factors):
         p = dict(factor.parameters)
-        if factor.kind == "lattice" and len(p["fractional_basis"]) == 1:
-            grouped.setdefault(len(p["repeats"]),[]).append((i,p["vectors_nm"],p["repeats"]))
+        if factor.kind == "lattice" and len(p["fractional_basis"]) <= 8:
+            key = (len(p["repeats"]),len(p["fractional_basis"]))
+            grouped.setdefault(key,[]).append((i,p["vectors_nm"],p["repeats"],p["fractional_basis"]))
         else:
             other.append((i,factor))
     lattices = []
-    for part in grouped.values():
-        i,vectors,repeats = zip(*part,strict=True)
-        lattices.append((xp.asarray(i),xp.asarray(vectors).transpose(0,2,1),xp.asarray(repeats)[:,None,:]))
-    return other,lattices,len(factors)
+    per_node = 16*len(factors)
+    for (dim,sites),part in grouped.items():
+        i,vectors,repeats,basis = zip(*part,strict=True)
+        v = np.asarray(vectors)
+        positions = np.asarray(basis) @ v
+        positions -= positions[:,:1,:]
+        xyz = xp.asarray(positions.transpose(0,2,1)) if sites>1 else None
+        lattices.append((xp.asarray(i),xp.asarray(v.transpose(0,2,1)),xp.asarray(repeats)[:,None,:],xyz))
+        per_node += len(i)*(48*dim+64*sites)
+    for _,factor in other:
+        params = dict(factor.parameters)
+        sites = len(params.get("xyz_nm",params.get("fractional_basis",())))
+        per_node += 64*max(1,min(sites,512))
+    return other,lattices,len(factors),per_node
 
 
 def _contract_tile(xp,plan,q,projected):
-    other,lattices,count = plan
+    other,lattices,count,_ = plan
     weights = xp.empty((count,len(q)),dtype=xp.float64)
-    for i,vectors,repeats in lattices:
-        weights[i] = structure._lattice_chains(xp,q @ vectors,repeats)
+    for i,vectors,repeats,positions in lattices:
+        w = structure._lattice_chains(xp,q @ vectors,repeats)
+        if positions is not None:
+            phase = q @ positions
+            phase -= (2*np.pi)*xp.rint(phase/(2*np.pi))
+            w *= xp.abs(xp.exp(-1j*phase).sum(axis=-1))**2/positions.shape[-1]
+        weights[i] = w
     for i,factor in other:
         weights[i] = structure._weights(factor,q,xp)
     return weights @ projected
@@ -440,6 +457,10 @@ def _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,shift,stats,*,check,i
     radius,weight = _interval_nodes(intervals or ((lo,hi),),nr)
     coordinates = (radius-(hi+lo)/2)*(2/(hi-lo)) if intervals is not None else None
     nr = len(radius)
+    stride = 12 if check else 6
+    dense_bytes = nr*na*(64+(48+16*stride)*len(indices)+224)
+    if dense_bytes >= meta.get("max_bytes",256*2**20):
+        raise ValueError("Annulus replay grid exceeds its memory budget. Split the measurement or increase max_bytes.")
     field = meta["field"]
     xy,_,_,_ = _xy(xp,radius,na,shift,field)
     energies = tuple(dict.fromkeys(meta["energies"]))
@@ -466,7 +487,7 @@ def _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,shift,stats,*,check,i
             joint = xp.concatenate((orbits,accepted),axis=2)*xp.asarray(dr)[:,None,None]
             channels.append(joint.reshape(-1,6))
         data.append((zq,xp.concatenate(channels,axis=1)))
-    stride = 12 if check else 6
+        del terms,term,channels,joint,accepted,orbits,zq
     total = xp.zeros((len(factors),len(indices),stride),dtype=xp.float64)
     planar,depth = [],[]
     for i,factor in enumerate(factors):
@@ -476,12 +497,18 @@ def _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,shift,stats,*,check,i
         xy_flat = xy.reshape(-1,2)
         q = xp.concatenate((xy_flat,xp.zeros((len(xy_flat),1))),axis=1)
         projected = xp.concatenate([proj for _,proj in data],axis=1)
-        tasks.append((planar,slice(None),q,projected,len(indices)))
+        tasks.append((xp.asarray(planar),slice(None),q,projected,len(indices),
+                      _position_plan(xp,[factors[i] for i in planar])))
     if depth:
-        tasks.extend((depth,slice(i,i+1),q,proj,1) for i,(q,proj) in enumerate(data))
-    tasks = [(xp.asarray(ids),group,q,proj,count,_position_plan(xp,[factors[i] for i in ids]))
-             for ids,group,q,proj,count in tasks]
-    tile = 256
+        ids = xp.asarray(depth)
+        plan = _position_plan(xp,[factors[i] for i in depth])
+        tasks.extend((ids,slice(i,i+1),q,proj,1,plan) for i,(q,proj) in enumerate(data))
+    remaining = meta.get("max_bytes",256*2**20)-dense_bytes
+    per_node = max(plan[3] for _,_,_,_,_,plan in tasks)
+    if remaining < per_node:
+        raise ValueError("Annulus replay has no room for a positional tile. Increase max_bytes or split the measurement.")
+    tile = min(_MAX_POSITION_TILE,remaining//per_node)
+    stats["largest_position_tile"] = max(stats["largest_position_tile"],min(tile,nr*na))
     for first in range(0,nr*na,tile):
         last = min(nr*na,first+tile)
         sl = slice(first,last)
@@ -503,7 +530,8 @@ def _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,shift,stats,*,check,i
 def _replay_stats():
     return dict(position_node_evaluations=0,interpolation_ffts=0,positional_retries=0,
                 avoided_position_node_evaluations=0,committed_tiles=0,device_to_host_transfers=0,
-                device_to_host_bytes=0,radial_table_node_evaluations=0,refinements=[])
+                device_to_host_bytes=0,radial_table_node_evaluations=0,largest_position_tile=0,
+                host_to_device_bank_bytes=0,host_to_device_bank_transfers=0,refinements=[])
 
 
 def _table_edges(table,lo,hi,k):
@@ -607,15 +635,22 @@ def _resolve_packing(xp,meta,factors,j,pairs,stats):
             groups.setdefault((hi,intervals),[]).append(i)
     for (hi,intervals),indices in groups.items():
         selected = [pairs[i] for i in indices]
+        local_pairs = pairs
+        if xp is not np:
+            local_pairs = list(pairs)
+            for i in indices:
+                local_pairs[i] = tuple(xp.asarray(bank) for bank in pairs[i])
+                stats["host_to_device_bank_bytes"] += sum(bank.nbytes for bank in pairs[i])
+                stats["host_to_device_bank_transfers"] += len(pairs[i])
         nr,na = _grid(selected,factors,lo,hi)
         area = np.asarray(meta["area"])[indices,j]
         previous = None
         passed = 0
         for level in range(9):
             if (nr > _MAX_RADIAL or na > _MAX_ANGLE
-                    or nr*na*(len(intervals) if intervals else 1)*(192*len(indices)+192) > meta["max_bytes"]):
+                    or nr*na*(len(intervals) if intervals else 1)*(240*len(indices)+288) >= meta["max_bytes"]):
                 break
-            result = _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,.5*(level%2),stats,
+            result = _replay_grid(xp,meta,factors,indices,local_pairs,lo,hi,nr,na,.5*(level%2),stats,
                                   check=passed>=1,intervals=intervals,areas=area)
             fine = result[...,:6]
             area_error = stats["last_aperture_area_error"]
@@ -645,7 +680,7 @@ def _resolve_packing(xp,meta,factors,j,pairs,stats):
     return arrays,uncertainty
 
 
-def _results(meta,factors,blocks,xp,preparation):
+def _results(meta,factors,blocks,xp,preparation,*,retained_bytes=0,source_bytes=0):
     _preflight_factors(meta,factors)
     stats = _replay_stats()
     unique = tuple(dict.fromkeys(meta["energies"]))
@@ -654,17 +689,34 @@ def _results(meta,factors,blocks,xp,preparation):
     area = np.asarray(meta["area"])[idx]
     requested = np.asarray(meta["requested_area"])[idx]
     instrument = np.asarray(meta["instrument_area"])[idx]
-    combined = np.zeros((len(factors),len(unique),len(bounds),6))
-    uncertainty = np.zeros((*combined.shape[:-1],2))
+    shape = (len(factors),len(unique),len(bounds))
+    remaining = meta["max_bytes"]-retained_bytes-source_bytes-64*math.prod(shape)
+    if remaining <= 0:
+        raise ValueError("The annulus budget cannot hold the response and reduced outputs. Split the factor sweep.")
+    combined = np.zeros((*shape,6))
+    uncertainty = np.zeros((*shape,2))
     table_ids = [i for i,factor in enumerate(factors) if factor.kind == "table"]
     packing_ids = [i for i,factor in enumerate(factors) if factor.kind != "table"]
     packings = [factors[i] for i in packing_ids]
     # Keep only the reduced outputs and the currently yielded source block.
     for j,pairs in blocks:
+        block_bytes = sum(bank.nbytes for pair in pairs for bank in pair)
+        # A streamed block adds host storage. CUDA replay separately uploads
+        # its current optical block while the basis and reduced outputs live.
+        allowance = remaining
+        if not retained_bytes:
+            allowance -= block_bytes
+        if xp is not np and packings:
+            allowance -= block_bytes
+        if allowance <= 0:
+            raise ValueError("The annulus budget cannot hold one optical block with replay scratch.")
+        work_meta = dict(meta,max_bytes=allowance)
         if packings:
-            combined[packing_ids,:,j],uncertainty[packing_ids,:,j] = _resolve_packing(xp,meta,packings,j,pairs,stats)
+            combined[packing_ids,:,j],uncertainty[packing_ids,:,j] = _resolve_packing(
+                xp,work_meta,packings,j,pairs,stats,
+            )
         for i in table_ids:
-            combined[i,:,j],uncertainty[i,:,j] = _resolve_table(meta,factors[i],j,pairs,stats)
+            combined[i,:,j],uncertainty[i,:,j] = _resolve_table(work_meta,factors[i],j,pairs,stats)
         del pairs
     coverage = np.clip(np.divide(area,requested,out=np.full_like(area,np.nan),where=requested>0.),0.,1.)
     dims = ("energy","annulus")
@@ -692,11 +744,14 @@ def _results(meta,factors,blocks,xp,preparation):
 
 
 def iter_apply(meta,banks,factors,xp=np):
+    if xp is not np:
+        meta = dict(meta,max_bytes=min(meta["max_bytes"],xp.cuda.runtime.memGetInfo()[0]//3))
+    retained = sum(bank.nbytes for payload in banks for bank in payload.values())
     for first in range(0,len(factors),64):
         group = factors[first:first+64]
         count = len(meta["annuli"]["rho_edges_nm_inv"])
         blocks = ((j,[(b[f"fine_{j}"],b[f"check_{j}"]) for b in banks]) for j in range(count))
-        yield from _results(meta,group,blocks,xp,meta["preparation"])
+        yield from _results(meta,group,blocks,xp,meta["preparation"],retained_bytes=retained)
 
 
 def validate_banks(meta,banks):
@@ -720,6 +775,7 @@ def stream(morph,host,xp,spec,max_bytes,factors,sink):
     if output_bytes > meta["max_bytes"]//4:
         raise ValueError("The reduced annulus results exceed the memory budget. Split the factor sweep.")
     stats = _diagnostics()
-    results = _results(meta,factors,_batches(morph,host,xp,meta,stats),xp,stats)
+    source = _source_bytes(morph,tuple(morph.NumZYX))
+    results = _results(meta,factors,_batches(morph,host,xp,meta,stats),xp,stats,source_bytes=source)
     for factor,result in zip(factors,results,strict=True):
         sink(factor,result)

@@ -195,3 +195,8 @@ when the clipped sectors subtend unequal areas.
 Radial structure tables retain their features by integrating across the
 declared knots. Tables using full |q| map the knots separately for each
 energy. Extend incomplete tables or request an explicit unity tail.
+
+Prepared annuli replay on the CPU by default, including after loading a
+response from disk. On a configured CUDA host, pass ``replay="cupy"`` to
+``apply`` or ``iter_apply`` to use the visible GPU for positional replay.
+The returned xarray result is in host memory in either case.

@@ -70,6 +70,9 @@ def test_annulus_normal_incidence_public_replay_and_units(tmp_path):
         saved = bank.apply(factor)
         xr.testing.assert_identical(saved,replay)
         xr.testing.assert_allclose(saved,result,rtol=1e-12)
+        xr.testing.assert_allclose(bank.apply(factor,replay="cupy"),saved,rtol=1e-12)
+        _,device = next(bank.iter_apply((factor,),replay="cupy"))
+        xr.testing.assert_allclose(device,saved,rtol=1e-12)
     obtained = []
     sf.stream(base,host=2,factors=(factor,),annuli=spec,sink=lambda _,r: obtained.append(r))
     xr.testing.assert_allclose(obtained[0],result,rtol=1e-12)
@@ -118,6 +121,7 @@ def test_annulus_clipped_q_limit_and_unsupported_pairing():
 def test_positional_sharing_dispatch_preserves_harmonics_and_retry(monkeypatch):
     from NRSS import _structure_annuli as impl
 
+    monkeypatch.setattr(impl,"_MAX_POSITION_TILE",256)
     lo,hi = .35,.43
     energies = [270.,325.,360.]
     spec = sf.annuli([lo,hi],wedge_deg=67.,wedge_azimuth_deg=31.)
