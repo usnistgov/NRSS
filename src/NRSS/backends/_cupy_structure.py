@@ -147,12 +147,12 @@ def _local_powers(cp, basis, index, energy, endpoints, *, route, workspace, samp
         q = nodes.q[span]
         nodes.reasons[span] = tile.reason
         live = None
-        if not nodes.n_angles:
-            # Keep the published observation and reasons intact while
-            # avoiding signed contractions for masked point rays.
+        if not nodes.n_angles or getattr(sampler, "ring_nodes", False):
+            # Keep masked rays out of compact gathers whose retained columns
+            # cover only propagated source nodes.
             live = cp.flatnonzero(tile.reason == 0)
             if live.size < len(q):
-                powers[span] = cp.nan
+                powers[..., span] = cp.nan
                 if not live.size:
                     continue
                 q = q[live]
@@ -174,7 +174,8 @@ def _local_powers(cp, basis, index, energy, endpoints, *, route, workspace, samp
             e1 = cp.cross(cp.asarray(rays.detector.beam.k_in), e0)
             f0 = _polarized_field(tensor, _COMPONENTS, e0, cp)
             f1 = _polarized_field(tensor, _COMPONENTS, e1, cp)
-            values = _cross_powers(f0, f1, tile.out, cp)
+            outgoing = tile.out if live is None else tile.out[:, live]
+            values = _cross_powers(f0, f1, outgoing, cp)
         else:
             electric = nodes.electric.T if nodes.electric.ndim == 1 else nodes.electric[span].T
             outgoing = tile.out
@@ -187,7 +188,7 @@ def _local_powers(cp, basis, index, energy, endpoints, *, route, workspace, samp
                 omega = nodes.omega[span]
                 values *= omega if live is None else omega[live]
         if live is not None:
-            powers[span][live] = values*scale
+            powers[..., span][..., live] = values*scale
             continue
         powers[..., span] = cp.where(tile.reason == 0, values*scale, cp.nan)
     return powers

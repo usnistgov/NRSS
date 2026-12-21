@@ -54,8 +54,11 @@ class _Planner:
                 return None
         if mode == "native" and not native:
             raise ValueError("Native compact sampling requires exact lateral FFT hits in each specimen pose.")
-        if mode != "native" and (rays.detector.kind != "physical" or any(n.n_angles for n in grid.values())):
-            raise ValueError("Off-grid compact sampling requires finite physical point panels.")
+        ring = any(nodes.n_angles for nodes in grid.values())
+        if mode != "native" and (rays.detector.kind != "physical" or (ring and mode != "band")):
+            raise ValueError("Off-grid compact sampling requires a physical point panel or explicit band powder.")
+        if ring and any(nodes.target_map is None or len(nodes.shape) != 2 for nodes in grid.values()):
+            raise ValueError("Compact ring sampling requires normal-incidence physical powder.")
         if mode == "band_slab" and (morph.resident_mode != "host" or any(
             m.Q is not None or any(not isinstance(field, np.ndarray) or field.dtype != np.float32
                                    for field in morph._material_array_fields(m).values())
@@ -98,6 +101,7 @@ class _Compact(_Sampler):
         self.targets = endpoints.grid
         started = time.perf_counter()
         self.mode = mode
+        self.ring_nodes = any(g.n_angles for g in self.targets.values())
         self.slab_inputs = mode == "band_slab"
         self.slab = min(slab, shape[0])
         self.route = "compact_" + (mode + "_kb2w8" if mode != "native" else "native_xy_depth")
@@ -115,6 +119,8 @@ class _Compact(_Sampler):
         mz, my, mx = self.grid
         self.widths = tuple(1 if n == 1 else WIDTH for n in self.grid)
         self.visits = math.prod(self.widths)
+        # Each accepted launch ray is inside this propagation support. The
+        # retained interval may also contain columns for rejected FFT-edge rays.
         lateral_limits = []
         for g in self.targets.values():
             lateral = g.q[g.live,:2]
@@ -149,7 +155,8 @@ class _Compact(_Sampler):
                        stage_upper_bytes=dict(spatial_inputs_and_row=source, retained=retained,
                                               fft_and_workspace=fft, gather_and_projection=scratch),
                        occupied_zyx=shape, numerical_zyx=self.grid, spectrum_shape=self.spectrum_shape,
-                       slab=self.slab, slab_inputs=self.slab_inputs, counters=self.counts,
+                       slab=self.slab, slab_inputs=self.slab_inputs, ring_nodes=self.ring_nodes,
+                       counters=self.counts,
                        estimate_s=time.perf_counter()-started)
         if estimate > available:
             raise ValueError(f"{self.route} needs at most {estimate} modeled bytes for the "
@@ -301,7 +308,7 @@ class _Compact(_Sampler):
         self.receipt["retained_transform_bytes"] = 0 if self.data is None else self.data.nbytes
         self.provenance = dict(method=self.route, executor=self.mode, occupied_zyx=self.shape,
                                logical_zyx=self.logical_shape, numerical_zyx=self.grid, row_policy=("two_pass_source_slabs" if self.slab_inputs else "build_each_real_row_once"),
-                               rows=self.rank, precision="float32 FFT, complex128 gather and mix",
+                               ring_nodes=self.ring_nodes, rows=self.rank, precision="float32 FFT, complex128 gather and mix",
                                origin="voxel_center", widths=None if self.mode == "native" else self.widths,
                                beta=None if self.mode == "native" else BETA, spectrum_shape=self.spectrum_shape,
                                mean="raw_depth" if self.mode == "native" else "analytic_finite_box",
