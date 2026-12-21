@@ -29,7 +29,7 @@ _ANNULAR_PAYLOAD = "transverse_annulus_optical_harmonics"
 
 
 def _checksum(arr):
-    return hashlib.sha256(np.ascontiguousarray(arr).tobytes()).hexdigest()
+    return hashlib.sha256(memoryview(np.ascontiguousarray(arr)).cast("B")).hexdigest()
 
 
 def _freeze(values):
@@ -110,7 +110,8 @@ class PreparedResponse:
         meta = dict(version=_VERSION, energies=source.energies, dims=dims, attrs=dict(template.attrs),
                     variables=list(template.data_vars) if isinstance(template, xr.Dataset) else [],
                     partial=bool(morph.RotMask), host=host, origin="occupied_voxel_center",
-                    source_sha256=_morphology_hash(morph), precision="float64 power from signed voxel sums",
+                    source_sha256=_morphology_hash(morph), precision="float64 measurement power",
+                    sampling=deepcopy(source.sampling),
                     pitch_nm=float(morph.PhysSize), shape_zyx=tuple(morph.NumZYX),
                     padding=source.padding, payload=_POINT_PAYLOAD)
         plan = None if plan is None else _ReducedResultPlan(**_freeze(vars(plan)))
@@ -255,6 +256,15 @@ class PreparedResponse:
             validate_banks(meta,banks)
             meta["max_bytes"] = min(meta["max_bytes"],max_bytes)
             return cls(meta,banks,coords)
+        if "sampling" not in meta:
+            meta["sampling"] = {"method": "legacy_unverified"}
+            attrs = meta["attrs"]
+            attrs["finite_sampling"] = "legacy_unverified"
+            attrs["finite_provenance"] = json_record(meta["sampling"])
+            if "ray_geometry" in attrs:
+                ray_geometry = json.loads(attrs["ray_geometry"])
+                ray_geometry["finite_sampling"] = "legacy_unverified"
+                attrs["ray_geometry"] = json_record(ray_geometry)
         for bank in banks:
             if (bank["q"].ndim != 2 or bank["q"].shape[1] != 3 or bank["power"].shape[-1] != len(bank["q"])
                     or not np.isfinite(bank["q"]).all()):

@@ -389,7 +389,7 @@ def build_energy_basis(
     runtime, morphology, cp, materials, energies, window, mode, execution, *,
     shape_override=None, recorder=None, xyz_plan=None, pixel_region=None, ray_plan=None,
     ray_support_counts=None, dc_phase_aligned=False, raw_dc=False, layer_spectra=False, host_optical=None,
-    spatial_rows=False, layer_components=(0, 1, 2),
+    spatial_rows=False, layer_components=(0, 1, 2), spatial_capture=None,
 ):
     if spatial_rows:
         components = tuple(range(6))
@@ -516,7 +516,7 @@ def build_energy_basis(
                     options.get("virtual_z_method", "sum"), dc_phases=dc_phases,
                 )
     if spatial_rows:
-        field_shape, field_dtype = shape, cp.float32
+        field_shape, field_dtype = shape if spatial_capture is None else (0,), cp.float32
     else:
         field_shape = (*shape[:2], shape[2]//2 + 1) if layer_spectra else (indices.size,)
         field_dtype = cp.complex64
@@ -550,7 +550,10 @@ def build_energy_basis(
             execution.record_fft("basis_layer_rfft2", buffer)
 
     def capture_spatial(row):
-        values[row] = buffer
+        if spatial_capture is None:
+            values[row] = buffer
+        else:
+            spatial_capture(row, buffer, field_count)
 
     if spatial_rows:
         capture = capture_spatial

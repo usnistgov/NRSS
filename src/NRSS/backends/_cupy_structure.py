@@ -24,6 +24,7 @@ _DEFAULT_BYTES = 256 * 2**20
 _EXACT_POINT_PAIRS = 2**22
 _WORKSPACE = 16 * 2**20
 _trial_sampler = ContextVar("finite_structure_trial_sampler", default=None)
+_trial_compact = ContextVar("finite_compact_structure_sampler", default=None)
 
 
 @dataclass
@@ -156,7 +157,10 @@ def _local_powers(cp, basis, index, energy, endpoints, *, route, workspace, samp
             else:
                 live = None
         if sampler is not None:
-            tensor = sampler(q)
+            if hasattr(sampler, "tensor_tile"):
+                tensor = sampler.tensor_tile(q, span, live)
+            else:
+                tensor = sampler(q)
         elif route == "signed_sum":
             tensor = signed_tensor(cp, q, xyz, voxel_tensor, workspace_bytes=workspace)
         elif route == "ring_sum":
@@ -206,25 +210,43 @@ def _measure(cp, wavelengths, host_column, runtime, morphology, plan, occupied, 
     route = _point_route(plan, occupied)
     nz, ny, nx = occupied
     min_tile = max(1024*32, 2*(32*(nx+ny+nx*ny)+96*ny*nx+32*nz))
-    available = byte_limit-_source_bytes(morphology, occupied)
-    if route == "ring_sum":
-        available -= 96*max(len(g.q) for g in plan.grid.values())
-    workspace = min(_WORKSPACE, available)
-    if workspace < min_tile:
-        raise ValueError("Accurate finite point sampling exceeds the memory budget for the basis and one signed tile. "
-                         "Increase max_bytes or reduce the motif or observation size.")
-    basis = recorder.measure("basis_build", lambda: spatial_basis(
-        runtime, morphology, cp, wavelengths, host_column, recorder,
-    ))
-    factory = _trial_sampler.get()
-    sampler = None if factory is None else factory(cp, basis, plan, available, route)
+    planner = _trial_compact.get()
+    sampler = None if planner is None else planner(cp, morphology, plan, occupied, byte_limit)
+    if sampler is None:
+        available = byte_limit - _source_bytes(morphology, occupied)
+        if route == "ring_sum":
+            available -= 96 * max(len(g.q) for g in plan.grid.values())
+        workspace = min(_WORKSPACE, available)
+        if workspace < min_tile:
+            raise ValueError("Accurate finite point sampling exceeds the memory budget for the basis and one signed tile. "
+                             "Increase max_bytes or reduce the motif or observation size.")
+        basis = recorder.measure("basis_build", lambda: spatial_basis(
+            runtime, morphology, cp, wavelengths, host_column, recorder,
+        ))
+        factory = _trial_sampler.get()
+        if factory is not None:
+            sampler = factory(cp, basis, plan, available, route)
+    else:
+        workspace = None
+        basis = recorder.measure("basis_build", lambda: spatial_basis(
+            runtime, morphology, cp, wavelengths, host_column, recorder, capture=sampler.capture,
+        ))
+        sampler.bind(basis.coefficients)
     if recorder.execution is not None:
         recorder.execution.record_basis(basis)
         selected = route if sampler is None else sampler.route
         recorder.execution.record_tile("finite_structure_" + selected, wavelengths)
     with recorder.range("D"):
-        return {energy: _local_powers(cp, basis, i, energy, plan, route=route, workspace=workspace, sampler=sampler)
-                for i, energy in enumerate(wavelengths)}
+        powers = {energy: _local_powers(cp, basis, i, energy, plan, route=route, workspace=workspace, sampler=sampler)
+                  for i, energy in enumerate(wavelengths)}
+    provenance = {"method": "exact_signed_voxel_sum", "executor": route, "precision": "complex128",
+                  "occupied_zyx": occupied, "logical_zyx": plan.rays.fft_shape,
+                  "origin": "voxel_center", "coverage": "recorded_measurement_support", "cupy": cp.__version__}
+    if sampler is not None:
+        provenance = sampler.provenance
+    if planner is not None and sampler is None:
+        planner.record_fallback(provenance)
+    return powers, provenance
 
 
 def _weighted(cp, nodes, power, factor, *, partial=False):
@@ -262,6 +284,7 @@ class _Response:
     grid: dict
     powers: dict
     bytes_retained: int
+    sampling: dict
 
     def result(self, factor):
         cp = self.cp
@@ -275,10 +298,11 @@ class _Response:
             data = cp.asnumpy(data)
         ray_metadata = {**self.rays.metadata(), "angle_policy": "coherent_identical_motif",
                         "forward_origin": "masked_measurement_raw_basis",
-                        "occupied_origin": "voxel_center", "finite_sampling": "exact_signed_voxel_sum",
+                        "occupied_origin": "voxel_center", "finite_sampling": self.sampling["method"],
                         "finite_dense_pair_upper_bound": max(len(g.q) for g in self.grid.values())
                                                          * math.prod(morph.NumZYX)}
-        attrs = {"structure_factor": json_record(factor.record()), "structure_normalization": "per_site"}
+        attrs = {"structure_factor": json_record(factor.record()), "structure_normalization": "per_site",
+                 "finite_sampling": self.sampling["method"], "finite_provenance": json_record(self.sampling)}
         if self.poses is not None:
             labels = cp.arange(len(self.rays.support_columns))
             counts = cp.stack([(self.grid[e].reasons.reshape(len(self.poses.angles), -1, 1) == labels).sum(axis=1)
@@ -338,7 +362,7 @@ def prepare_response(runtime, morphology, cp, host, *, max_bytes=_DEFAULT_BYTES,
                      if hasattr(value, "nbytes"))
     result_bytes = sum(8*math.prod(grid[e].shape) for e in energies)
     power_bytes = sum(len(g.q)*(25 if g.n_angles else 9) for g in grid.values())
-    powers = _measure(cp, distinct, host_coefficients(morphology, host, distinct), runtime,
+    powers, sampling = _measure(cp, distinct, host_coefficients(morphology, host, distinct), runtime,
                       morphology, plan, occupied, recorder,
                       byte_limit=limit-node_bytes-power_bytes-3*result_bytes)
     seconds, segments, method = recorder.finalize()
@@ -349,7 +373,7 @@ def prepare_response(runtime, morphology, cp, host, *, max_bytes=_DEFAULT_BYTES,
             morphology._backend_timings.update(execution=recorder.execution.as_dict())
     retained = sum(arr.nbytes for item in grid.values() for arr in vars(item).values() if hasattr(arr, "nbytes"))
     retained += sum(arr.nbytes for arr in powers.values())
-    return _Response(runtime, morphology, cp, energies, rays, output, poses, padding, grid, powers, retained)
+    return _Response(runtime, morphology, cp, energies, rays, output, poses, padding, grid, powers, retained, sampling)
 
 
 def run_structure(runtime, morphology, cp, *, return_xarray):

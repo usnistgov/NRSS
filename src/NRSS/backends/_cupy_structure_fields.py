@@ -7,11 +7,11 @@ import numpy as np
 from ._cupy_energy_basis import build_energy_basis
 
 
-def spatial_basis(runtime, morphology, cp, energies, host_column, recorder):
+def spatial_basis(runtime, morphology, cp, energies, host_column, recorder, *, capture=None):
     materials = runtime._runtime_material_views(morphology, cp, required_components=tuple(range(6)))
     return build_energy_basis(runtime, morphology, cp, materials, energies, None, "compact_r2c",
                               recorder.execution, recorder=recorder, raw_dc=True,
-                              host_optical=host_column, spatial_rows=True)
+                              host_optical=host_column, spatial_rows=True, spatial_capture=capture)
 
 
 def tensor_rows(cp, basis, index):

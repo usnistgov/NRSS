@@ -89,6 +89,11 @@ class _Sampler:
         self.widths = tuple(1 if n == 1 else WIDTH for n in self.shape)
         self.spectrum_shape = (grid[0],grid[1],grid[2]//2+1)
         self.visits = math.prod(self.widths)
+        self.provenance = dict(method=self.route, executor="dense_r2c", precision="float32 FFT, complex128 mix",
+                               occupied_zyx=self.shape, logical_zyx=plan.rays.fft_shape, numerical_zyx=grid,
+                               widths=self.widths, beta=BETA, rows=self.rank, origin="voxel_center",
+                               mean="analytic_finite_box", coverage="recorded_measurement_support",
+                               kernel="registered_kb_v1", cupy=cp.__version__)
         slots = math.prod(self.spectrum_shape)
         retained = 8*self.rank*slots
         workspace = 4*math.prod(grid) + 32*slots + 2**20
