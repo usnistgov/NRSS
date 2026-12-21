@@ -29,7 +29,7 @@ _ANNULAR_PAYLOAD = "transverse_annulus_optical_harmonics"
 
 
 def _checksum(arr):
-    return hashlib.sha256(memoryview(np.ascontiguousarray(arr)).cast("B")).hexdigest()
+    return hashlib.sha256(np.ascontiguousarray(arr)).hexdigest()
 
 
 def _freeze(values):
@@ -149,6 +149,21 @@ class PreparedResponse:
                         replay_optical_projections=0,measurement="smooth transverse annulus harmonics")
         return dict(deepcopy(self._meta), retained_bytes=nbytes, replay_morphology_ffts=0, replay_optical_projections=0,
                     measurement="fixed physical point nodes with recorded support")
+
+    def _require_fixed_nodes(self, *, energies, q_xyz_nm_inv, source_sha256):
+        """Reject using a fixed-node bank for another physical request."""
+        self._live()
+        if self._meta["payload"] != _POINT_PAYLOAD:
+            raise ValueError("This check requires a fixed-node response.")
+        if source_sha256 != self._meta["source_sha256"]:
+            raise ValueError("The response was prepared for another source.")
+        if tuple(energies) != tuple(self._meta["energies"]):
+            raise ValueError("The response was prepared for another energy sequence.")
+        if len(q_xyz_nm_inv) != len(self._payloads) or any(
+            not np.array_equal(q, bank["q"])
+            for q, bank in zip(q_xyz_nm_inv, self._payloads, strict=True)
+        ):
+            raise ValueError("The response lacks the requested signed specimen-frame nodes.")
 
     def _replay_module(self, replay):
         if replay == "cpu":

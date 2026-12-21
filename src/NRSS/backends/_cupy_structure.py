@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from contextvars import ContextVar
+import json
 import math
 
 import numpy as np
@@ -115,6 +116,7 @@ def _nodes(cp, rays, output, poses, energy, *, nodes, byte_limit):
 class _Endpoints:
     rays: FourierRayPlan
     grid: dict
+    sampling: dict | None = None
 
     def tiles(self, energy, cp):
         source = self.grid[energy]
@@ -246,7 +248,8 @@ def _measure(cp, wavelengths, host_column, runtime, morphology, plan, occupied, 
         provenance = sampler.provenance
     if planner is not None and sampler is None:
         planner.record_fallback(provenance)
-    return powers, provenance
+    plan.sampling = provenance
+    return powers
 
 
 def _weighted(cp, nodes, power, factor, *, partial=False):
@@ -308,7 +311,10 @@ class _Response:
             counts = cp.stack([(self.grid[e].reasons.reshape(len(self.poses.angles), -1, 1) == labels).sum(axis=1)
                                for e in self.energies])
             result = self.poses.result(morph, data, cp.asnumpy(counts), self.energies, self.padding)
-            result.attrs.update(attrs)
+            geometry = json.loads(result.attrs["ray_geometry"])
+            geometry.update(finite_sampling=self.sampling["method"],
+                            forward_origin="masked_measurement_raw_basis", occupied_origin="voxel_center")
+            result.attrs.update(attrs, ray_geometry=json_record(geometry))
         else:
             plan = self.output.reduction_plan
             if self.output.radial_window is not None:
@@ -362,7 +368,7 @@ def prepare_response(runtime, morphology, cp, host, *, max_bytes=_DEFAULT_BYTES,
                      if hasattr(value, "nbytes"))
     result_bytes = sum(8*math.prod(grid[e].shape) for e in energies)
     power_bytes = sum(len(g.q)*(25 if g.n_angles else 9) for g in grid.values())
-    powers, sampling = _measure(cp, distinct, host_coefficients(morphology, host, distinct), runtime,
+    powers = _measure(cp, distinct, host_coefficients(morphology, host, distinct), runtime,
                       morphology, plan, occupied, recorder,
                       byte_limit=limit-node_bytes-power_bytes-3*result_bytes)
     seconds, segments, method = recorder.finalize()
@@ -373,7 +379,7 @@ def prepare_response(runtime, morphology, cp, host, *, max_bytes=_DEFAULT_BYTES,
             morphology._backend_timings.update(execution=recorder.execution.as_dict())
     retained = sum(arr.nbytes for item in grid.values() for arr in vars(item).values() if hasattr(arr, "nbytes"))
     retained += sum(arr.nbytes for arr in powers.values())
-    return _Response(runtime, morphology, cp, energies, rays, output, poses, padding, grid, powers, retained, sampling)
+    return _Response(runtime, morphology, cp, energies, rays, output, poses, padding, grid, powers, retained, plan.sampling)
 
 
 def run_structure(runtime, morphology, cp, *, return_xarray):
