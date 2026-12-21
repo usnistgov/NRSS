@@ -305,7 +305,8 @@ class _Compact(_Sampler):
                                origin="voxel_center", widths=None if self.mode == "native" else self.widths,
                                beta=None if self.mode == "native" else BETA, spectrum_shape=self.spectrum_shape,
                                mean="raw_depth" if self.mode == "native" else "analytic_finite_box",
-                               coverage="recorded_measurement_support", kernel="registered_kb_v1",
+                               coverage="recorded_measurement_support",
+                               kernel="xy_rfft_signed_depth" if self.mode == "native" else "registered_kb_v1",
                                cupy=self.cp.__version__)
 
     def start_energy(self, index):
