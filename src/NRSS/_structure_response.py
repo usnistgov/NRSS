@@ -272,14 +272,21 @@ class PreparedResponse:
             meta["max_bytes"] = min(meta["max_bytes"],max_bytes)
             return cls(meta,banks,coords)
         if "sampling" not in meta:
-            meta["sampling"] = {"method": "legacy_unverified"}
             attrs = meta["attrs"]
-            attrs["finite_sampling"] = "legacy_unverified"
-            attrs["finite_provenance"] = json_record(meta["sampling"])
-            if "ray_geometry" in attrs:
-                ray_geometry = json.loads(attrs["ray_geometry"])
-                ray_geometry["finite_sampling"] = "legacy_unverified"
-                attrs["ray_geometry"] = json_record(ray_geometry)
+            ray_geometry = attrs.get("ray_geometry")
+            if isinstance(ray_geometry, str):
+                try:
+                    ray_geometry = json.loads(ray_geometry)
+                except json.JSONDecodeError:
+                    ray_geometry = None
+            has_geometry_label = isinstance(ray_geometry, dict) and "finite_sampling" in ray_geometry
+            if "finite_sampling" in attrs or has_geometry_label:
+                meta["sampling"] = {"method": "legacy_unverified"}
+                attrs["finite_sampling"] = "legacy_unverified"
+                attrs["finite_provenance"] = json_record(meta["sampling"])
+                if has_geometry_label:
+                    ray_geometry["finite_sampling"] = "legacy_unverified"
+                    attrs["ray_geometry"] = json_record(ray_geometry)
         for bank in banks:
             if (bank["q"].ndim != 2 or bank["q"].shape[1] != 3 or bank["power"].shape[-1] != len(bank["q"])
                     or not np.isfinite(bank["q"]).all()):
