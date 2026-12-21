@@ -1,5 +1,6 @@
 """Owned same-node structure-factor snapshots."""
 
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import fields, replace
 import hashlib
@@ -40,15 +41,29 @@ def _freeze(values):
 
 def _morphology_hash(morph):
     digest = hashlib.sha256(morph._backend_provenance()["nrss_metadata"].encode())
+    fields = []
     for _, material in sorted(morph.materials.items()):
         for name in ("Vfrac", "S", "theta", "psi"):
             value = getattr(material, name)
             if isinstance(value, np.ndarray) or hasattr(value, "__cuda_array_interface__"):
-                digest.update(_checksum(to_host(value)).encode())
+                fields.append(("", value))
         if material.Q is not None:
-            for name, value in sorted(material.Q.named_arrays().items()):
-                digest.update(name.encode())
-                digest.update(_checksum(to_host(value)).encode())
+            fields.extend(sorted(material.Q.named_arrays().items()))
+
+    def update(checksums):
+        for (name, _), checksum in zip(fields, checksums, strict=True):
+            digest.update(name.encode())
+            digest.update(checksum.encode())
+
+    arrays = [value for _, value in fields]
+    # Parallel hashing only walks already-contiguous host fields. Non-contiguous
+    # views and device fields retain the existing one-at-a-time staging.
+    if (all(isinstance(value, np.ndarray) and value.flags.c_contiguous for value in arrays)
+            and sum(value.nbytes >= 8 * 2**20 for value in arrays) >= 2):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            update(pool.map(_checksum, arrays))
+    else:
+        update(_checksum(to_host(value)) for value in arrays)
     return digest.hexdigest()
 
 
