@@ -26,6 +26,7 @@ _MAX_ANGLE = 8192
 _MAX_RADIAL = 128
 _AREA_TOLERANCE = .001
 _MAX_POSITION_TILE = 4096
+_CPU_POSITION_CACHE_BYTES = 3*2**20
 
 
 @dataclass
@@ -507,6 +508,9 @@ def _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,shift,stats,*,check,i
     per_node = max(plan[3] for _,_,_,_,_,plan in tasks)
     if remaining < per_node:
         raise ValueError("Annulus replay has no room for a positional tile. Increase max_bytes or split the measurement.")
+    # Keep the NumPy lattice batches cache-sized as the number of factors grows.
+    if xp is np:
+        remaining = min(remaining,max(per_node,_CPU_POSITION_CACHE_BYTES))
     tile = min(_MAX_POSITION_TILE,remaining//per_node)
     stats["largest_position_tile"] = max(stats["largest_position_tile"],min(tile,nr*na))
     for first in range(0,nr*na,tile):
