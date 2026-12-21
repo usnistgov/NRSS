@@ -78,7 +78,10 @@ def _gauss(n):
 
 @lru_cache(maxsize=64)
 def _radial_rows(source_size, target_size):
-    x,_ = _gauss(target_size)
+    return _radial_at(source_size,_gauss(target_size)[0])
+
+
+def _radial_at(source_size, x):
     g,w = _gauss(source_size)
     weights = (-1.)**np.arange(len(g))*np.sqrt((1-g*g)*w)
     delta = x[:,None]-g
@@ -260,17 +263,33 @@ def _preflight(morph, host, xp, spec, max_bytes):
 
 
 def _preflight_factors(meta,factors):
-    tables = [factor for factor in factors if factor.kind == "table"]
+    tables = [dict(factor.parameters) for factor in factors if factor.kind == "table"]
+    if not tables:
+        return
     for i,energy in enumerate(dict.fromkeys(meta["energies"])):
         k = 2*np.pi*energy/HC_EV_NM
         for j,(low,_) in enumerate(meta["annuli"]["rho_edges_nm_inv"]):
             hi = meta["stops"][i][j]
             if hi > low and meta["area"][i][j][0] > 0.:
-                radius = np.array((low,hi))
-                depth = -radius**2/(k+np.sqrt(np.maximum(0.,k*k-radius**2)))
-                q = np.column_stack((radius,np.zeros(2),depth))
-                for factor in tables:
-                    structure._weights(factor,q,np)
+                _check_table_support(tables,(low,hi),k)
+
+
+def _table_argument(radius,k,radial):
+    if radial == "rho":
+        return radius
+    return radius*np.sqrt(2/(1+np.sqrt(np.maximum(0.,1-(radius/k)**2))))
+
+
+def _check_table_support(tables,bounds,k):
+    radius = np.asarray(bounds)
+    for table in tables:
+        if table["tail"] == "unity":
+            continue
+        lower,upper = _table_argument(radius,k,table["radial"])
+        axis = table["q_nm_inv"]
+        # Permit roundoff at an exact mapped endpoint, without a finite gap.
+        if np.nextafter(lower,np.inf) < axis[0] or np.nextafter(upper,-np.inf) > axis[-1]:
+            raise ValueError("Structure table lacks required annular support. Extend the range or declare a unity tail.")
 
 
 def prepare(morph,host,xp,spec,max_bytes,*,factors=()):
@@ -440,10 +459,84 @@ def _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,shift,stats,*,check):
 def _replay_stats():
     return dict(position_node_evaluations=0,interpolation_ffts=0,positional_retries=0,
                 avoided_position_node_evaluations=0,committed_tiles=0,device_to_host_transfers=0,
-                device_to_host_bytes=0,refinements=[])
+                device_to_host_bytes=0,radial_table_node_evaluations=0,refinements=[])
 
 
-def _resolve(xp,meta,factors,j,pairs,stats):
+def _table_edges(table,lo,hi,k):
+    knots = np.asarray(table["q_nm_inv"])
+    if table["radial"] == "q":
+        knots = knots[knots<np.sqrt(2)*k]
+        knots = knots*np.sqrt(1-(knots/(2*k))**2)
+    return np.r_[lo,knots[(lo<knots)&(knots<hi)],hi]
+
+
+def _table_mass(meta,table,rows,lo,hi,k,edges,n,stats):
+    nodes,weights = _gauss(n)
+    planes = np.asarray(meta["planes"]).reshape(-1,3)
+    spec = meta["annuli"]
+    batch = max(1,min(512,meta["max_bytes"]//(n*(32*len(rows)+512))))
+    result,correction = np.zeros(6),np.zeros(6)
+    for begin in range(0,len(edges)-1,batch):
+        a,b = edges[:-1][begin:begin+batch],edges[1:][begin:begin+batch]
+        half = (b-a)/2
+        rho = ((a+half)[:,None]+half[:,None]*nodes).ravel()
+        r = (rho-(hi+lo)/2)*(2/(hi-lo))
+        h = _radial_at(len(rows),r) @ rows
+        s = np.interp(_table_argument(rho,k,table["radial"]),table["q_nm_inv"],
+                      table["values"],left=1.,right=1.)
+        moments = aperture_moments(rho,k,meta["field"],planes,spec["wedge_deg"],spec["wedge_azimuth_deg"])
+        power = np.einsum("rb,rsb->rs",h,moments)
+        terms = np.column_stack((power,h*moments[:,0,:1]))
+        weighted = (2*np.pi*rho*s*(half[:,None]*weights).ravel()) @ terms
+        adjusted = weighted-correction
+        updated = result+adjusted
+        correction = (updated-result)-adjusted
+        result = updated
+        stats["radial_table_node_evaluations"] += len(rho)
+    return result
+
+
+def _resolve_table(meta,factor,j,pairs,stats):
+    table = dict(factor.parameters)
+    lo = meta["annuli"]["rho_edges_nm_inv"][j][0]
+    mass,uncertainty = np.zeros((len(pairs),6)),np.zeros((len(pairs),2))
+    for i,e in enumerate(dict.fromkeys(meta["energies"])):
+        hi = meta["stops"][i][j]
+        area = np.asarray(meta["area"][i][j])
+        if hi <= lo or area[0] <= 0.:
+            continue
+        k = 2*np.pi*e/HC_EV_NM
+        edges = _table_edges(table,lo,hi,k)
+        rows,coarse = (bank.mean(axis=1) for bank in pairs[i])
+        n = max(6,(len(rows)+3)//2)
+        previous = None
+        accepted = []
+        while n <= _MAX_RADIAL:
+            value = _table_mass(meta,table,rows,lo,hi,k,edges,n,stats)
+            event = dict(annulus=j,energies=[i],radial=n,table_intervals=len(edges)-1)
+            stats["refinements"].append(event)
+            if previous is not None:
+                p,a = _finite_compare(previous,value,area)
+                event.update(relative_power_drift=p,absolute_A_drift=a)
+                accepted = [*accepted,(p,a)] if p <= .005 and a <= .002 else []
+                if len(accepted) == 2:
+                    check = _table_mass(meta,table,coarse,lo,hi,k,edges,n,stats)
+                    op,oa = _finite_compare(value,check,area)
+                    event.update(optical_relative_power_drift=op,optical_absolute_A_drift=oa)
+                    if op > .005 or oa > .002:
+                        raise ValueError("The saved optical annulus bank does not resolve this table. "
+                                         "Prepare a more finely partitioned transverse measurement.")
+                    mass[i] = value
+                    uncertainty[i] = np.max([*accepted,(op,oa)],axis=0)
+                    break
+            previous = value
+            n = math.ceil(1.4*n)+1
+        else:
+            raise ValueError(f"The radial table quadrature did not converge for annulus {j}.")
+    return mass,uncertainty
+
+
+def _resolve_packing(xp,meta,factors,j,pairs,stats):
     spec = meta["annuli"]
     lo = spec["rho_edges_nm_inv"][j][0]
     nz = len(pairs)
@@ -493,6 +586,7 @@ def _resolve(xp,meta,factors,j,pairs,stats):
 
 
 def _results(meta,factors,blocks,xp,preparation):
+    _preflight_factors(meta,factors)
     stats = _replay_stats()
     unique = tuple(dict.fromkeys(meta["energies"]))
     idx = [unique.index(e) for e in meta["energies"]]
@@ -501,9 +595,15 @@ def _results(meta,factors,blocks,xp,preparation):
     requested = np.asarray(meta["requested_area"])[idx]
     combined = np.zeros((len(factors),len(unique),len(bounds),6))
     uncertainty = np.zeros((*combined.shape[:-1],2))
+    table_ids = [i for i,factor in enumerate(factors) if factor.kind == "table"]
+    packing_ids = [i for i,factor in enumerate(factors) if factor.kind != "table"]
+    packings = [factors[i] for i in packing_ids]
     # Keep only the reduced outputs and the currently yielded source block.
     for j,pairs in blocks:
-        combined[:,:,j],uncertainty[:,:,j] = _resolve(xp,meta,factors,j,pairs,stats)
+        if packings:
+            combined[packing_ids,:,j],uncertainty[packing_ids,:,j] = _resolve_packing(xp,meta,packings,j,pairs,stats)
+        for i in table_ids:
+            combined[i,:,j],uncertainty[i,:,j] = _resolve_table(meta,factors[i],j,pairs,stats)
         del pairs
     coverage = np.clip(np.divide(area,requested,out=np.full_like(area,np.nan),where=requested>0.),0.,1.)
     dims = ("energy","annulus")

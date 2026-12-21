@@ -165,3 +165,45 @@ def test_positional_sharing_dispatch_preserves_harmonics_and_retry(monkeypatch):
     for field in ("committed_tiles","position_node_evaluations","avoided_position_node_evaluations"):
         assert after[field] == stats[field]
     np.testing.assert_allclose(retried,shared,atol=1e-13,rtol=1e-13)
+
+
+def test_radial_table_knots_endpoints_and_saved_mixed_batch(tmp_path):
+    from NRSS._structure_response import PreparedResponse
+
+    energy = 285.
+    lo,hi = .30,.40
+    lower,peak,upper = .34895,.349,.34905
+    bank = np.zeros((10,64,3))
+    bank[...,0],bank[...,1],bank[...,2] = 3.,.4,.2
+    measurement = sf.annuli([lo,hi],wedge_deg=64.,wedge_azimuth_deg=19.)
+    areas = np.pi*(hi**2-lo**2)*np.array([1.,64/180,64/180])
+    meta = dict(version=1,payload="transverse_annulus_optical_harmonics",origin="occupied_voxel_center",
+                energies=[energy],annuli=measurement,stops=[[hi]],area=[[areas.tolist()]],
+                requested_area=[[areas.tolist()]],max_bytes=3*2**20,planes=[],field=[1.,0.,0.],
+                pitch_nm=.8,host=2,preparation={})
+    payload = [dict(fine_0=bank,check_0=bank[::2,::2])]
+    packing = sf.from_coordinates(xyz_nm=[(0.,0.,0.)])
+    table = sf.table(q_nm_inv=[lo,lower,peak,upper,hi],values=[1.,1.,21.,1.,1.],radial="rho")
+    gap_lo = sf.table(q_nm_inv=[lo+1e-5,hi],values=[1.,1.],radial="rho")
+    gap_hi = sf.table(q_nm_inv=[lo,hi-1e-5],values=[1.,1.],radial="rho")
+    unity_tail = sf.table(q_nm_inv=[.346,.354],values=[2.,2.],tail="unity",radial="rho")
+    path = tmp_path/"tables.h5"
+    with PreparedResponse(meta,payload,{}) as original:
+        original.save(path)
+    with sf.load(path) as response:
+        for factor in (gap_lo,gap_hi):
+            with pytest.raises(ValueError,match="annular support"):
+                response.apply(factor)
+            with pytest.raises(ValueError,match="annular support"):
+                list(response.iter_apply((packing,factor)))
+        unit = response.apply(packing)
+        for order in ((packing,table,unity_tail),(unity_tail,table,packing)):
+            for factor,ds in response.iter_apply(order):
+                if factor == table:
+                    scale = 1.+20*(upper-lower)*peak/(hi**2-lo**2)
+                elif factor == unity_tail:
+                    scale = 1.+(.354**2-.346**2)/(hi**2-lo**2)
+                else:
+                    scale = 1.
+                np.testing.assert_allclose(ds.I,unit.I*scale,rtol=1e-12)
+                np.testing.assert_allclose(ds.A,unit.A,rtol=1e-12)
