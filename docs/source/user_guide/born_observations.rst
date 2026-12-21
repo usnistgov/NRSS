@@ -183,3 +183,15 @@ accepted area at each energy. ``I``,
 ``I_para`` and ``I_perp`` are means over the supported transverse area.
 The dimensionless ``integral`` includes the voxel volume squared and the
 transverse area. Detector solid-angle counts use a separate measurement.
+
+``requested_area_nm_inv2`` is the full transverse annulus or wedge.
+``instrument_area_nm_inv2`` includes forward exit and the calibrated
+detector footprint. ``transverse_area_nm_inv2`` also applies the numerical
+and requested q limits, and ``support_fraction`` divides this area by
+the full requested area. ``A`` uses the difference over the sum of the
+two sector means. The asymmetry of the integrated powers can differ
+when the clipped sectors subtend unequal areas.
+
+Radial structure tables retain their features by integrating across the
+declared knots. Tables using full |q| map the knots separately for each
+energy. Extend incomplete tables or request an explicit unity tail.

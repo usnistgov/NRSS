@@ -68,15 +68,62 @@ def aperture_moments(radius, k, field, planes, wedge_deg, azimuth_deg):
     return result
 
 
+def radial_breaks(lo, hi, k, field, planes, wedge_deg, azimuth_deg):
+    """Radii where a panel edge, corner or wedge changes angular support."""
+    if hi <= lo:
+        return (lo,)
+    if not len(planes):
+        return (lo,hi)
+    normals = planes/np.linalg.norm(planes,axis=1,keepdims=True)
+    z = np.array((0.,0.,1.))
+    points = [z-p[2]*p for p in normals]
+    for i,p in enumerate(normals):
+        for other in normals[i+1:]:
+            d = np.cross(p,other)
+            points.append(d if d[2]>=0. else -d)
+    e0 = np.asarray(field)
+    e1 = np.cross(z,e0)
+    alpha,half = np.radians((azimuth_deg,wedge_deg/2))
+    for offset in (0.,np.pi/2,np.pi,3*np.pi/2):
+        for a in (alpha+offset-half,alpha+offset+half):
+            direction = np.cos(a)*e0+np.sin(a)*e1
+            for p in normals:
+                along = p @ direction
+                if along*p[2] < 0.:
+                    points.append(abs(p[2])*direction+abs(along)*z)
+    radius = np.linalg.norm(points,axis=1)
+    unit = np.asarray(points)[radius>0.]/radius[radius>0.,None]
+    accepted = (unit[:,2]>=0.) & np.all(unit @ normals.T >= -32*np.finfo(float).eps,axis=1)
+    candidates = k*np.linalg.norm(unit[accepted,:2],axis=1)
+    interior = sorted(candidates[(lo<candidates)&(candidates<hi)])
+    bounds = [lo]
+    tolerance = 32*np.finfo(float).eps*k
+    for r in interior:
+        if r-bounds[-1]>tolerance and hi-r>tolerance:
+            bounds.append(float(r))
+    return (*bounds,hi)
+
+
+def aperture_intervals(lo,hi,k,field,planes,wedge_deg,azimuth_deg):
+    """Partition the nonempty radial support, including clipped sector edges."""
+    edges = radial_breaks(lo,hi,k,field,planes,wedge_deg,azimuth_deg)
+    if len(edges)<2:
+        return ()
+    limits = np.column_stack((edges[:-1],edges[1:]))
+    moments = aperture_moments(limits.mean(1),k,field,planes,wedge_deg,azimuth_deg)
+    return tuple(map(tuple,limits[moments[:,0,0]>0.]))
+
+
 def transverse_area(lo, hi, k, field, planes, wedge_deg, azimuth_deg):
     if hi <= lo:
         return np.zeros(3)
     if not len(planes):
         return math.pi*(hi-lo)*(hi+lo)*np.array((1.,wedge_deg/180,wedge_deg/180))
+    breaks = radial_breaks(lo,hi,k,field,planes,wedge_deg,azimuth_deg)
     value, error = quad_vec(
         lambda r: 2*math.pi*r*aperture_moments([r],k,field,planes,wedge_deg,azimuth_deg)[0,:,0],
-        lo,hi,epsabs=1e-9,epsrel=1e-8,
+        lo,hi,points=breaks[1:-1],epsabs=1e-14,epsrel=1e-9,
     )
-    if error > 1e-8+1e-6*np.max(value):
+    if error > 1e-13+1e-6*np.max(value):
         raise ValueError("The calibrated transverse aperture could not be integrated to its geometric tolerance.")
     return value

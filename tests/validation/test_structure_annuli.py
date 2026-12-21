@@ -207,3 +207,33 @@ def test_radial_table_knots_endpoints_and_saved_mixed_batch(tmp_path):
                     scale = 1.
                 np.testing.assert_allclose(ds.I,unit.I*scale,rtol=1e-12)
                 np.testing.assert_allclose(ds.A,unit.A,rtol=1e-12)
+
+
+@pytest.mark.gpu
+def test_narrow_off_axis_detector_resolves_all_nonempty_apertures():
+    k0 = 2*np.pi*285./HC_EV_NM
+    offset = 100*.35/np.sqrt(k0*k0-.35**2)
+    detector = dict(kind="physical",shape_yx=(5,5),distance_mm=100.,center_px=(2.,2.),
+                    pitch_mm=(.030,.030),offset_mm=(offset,0.,0.))
+    m = _model(dict(detector=detector),pitch=.8)
+    spec = sf.annuli([.30,.40])
+    site = sf.from_coordinates(xy_nm=[[0.,0.]])
+    with sf.prepare(m,host=2,annuli=spec) as bank:
+        result = bank.apply(site)
+    x,w = np.polynomial.legendre.leggauss(16)
+    xx,yy = offset+.075*x[None,:],.075*x[:,None]
+    norm2 = 100**2+xx**2+yy**2
+    k = 2*np.pi*result.energy.values/HC_EV_NM
+    geom = (k[:,None,None]*100*.075/norm2)**2*w[:,None]*w[None,:]
+    expected_area = geom.sum(axis=(1,2))
+    expected_power = (geom*(1-xx**2/norm2)).sum(axis=(1,2))/expected_area
+    delta = (1-OPTICS[0]+1j*OPTICS[1])**2-(1-HOST[0]+1j*HOST[1])**2
+    power_scale = abs(delta)**2*(k*k/(4*np.pi))**2
+    np.testing.assert_allclose(result.I[:,0]/power_scale,expected_power,rtol=1e-6)
+    np.testing.assert_allclose(result.I_para,result.I,rtol=1e-12)
+    np.testing.assert_allclose(result.instrument_area_nm_inv2[:,0,0],expected_area,rtol=1e-9)
+    assert np.isnan(result.I_perp).all() and np.isnan(result.A).all()
+
+    missing = sf.table(q_nm_inv=[.20,.35],values=[1.,1.],radial="rho")
+    with pytest.raises(ValueError,match="annular support"):
+        sf.stream(m,host=2,annuli=spec,factors=[missing],sink=lambda *_:None)

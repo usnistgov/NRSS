@@ -10,7 +10,7 @@ import numpy as np
 import xarray as xr
 
 from . import structure
-from ._annular_aperture import aperture_moments, detector_planes, transverse_area
+from ._annular_aperture import aperture_intervals, aperture_moments, detector_planes, transverse_area
 from ._beam import BeamFrame
 from ._detector_geometry import HC_EV_NM
 from ._morphology_hdf5 import json_record
@@ -24,6 +24,7 @@ PAYLOAD = "transverse_annulus_optical_harmonics"
 _COMPONENTS = tuple(range(6))
 _MAX_ANGLE = 8192
 _MAX_RADIAL = 128
+_AREA_TOLERANCE = .001
 
 
 @dataclass
@@ -101,8 +102,10 @@ def _periodic_interpolation(xp, rows, count, shift):
     return xp.fft.irfft(modes,n=count,axis=-1)
 
 
-def _interpolate(xp, bank, nr, na, shift):
-    g = xp.asarray(_radial_rows(bank.shape[0],nr))
+def _interpolate(xp, bank, nr, na, shift, *, coordinates=None):
+    radial_rows = (_radial_rows(bank.shape[0],nr) if coordinates is None
+                   else _radial_at(bank.shape[0],coordinates))
+    g = xp.asarray(radial_rows)
     radial = g @ xp.asarray(bank).transpose(2,0,1)
     return _periodic_interpolation(xp,radial,na,shift).transpose(1,2,0)
 
@@ -185,6 +188,26 @@ def _cap(energy,pitch,cap):
     return limit
 
 
+def _geometry_intervals(meta,lo,hi,k):
+    spec = meta["annuli"]
+    return aperture_intervals(lo,hi,k,meta["field"],np.asarray(meta["planes"]).reshape(-1,3),
+                              spec["wedge_deg"],spec["wedge_azimuth_deg"])
+
+
+def _recover_geometry(meta):
+    spec = meta["annuli"]
+    planes = np.asarray(meta["planes"]).reshape(-1,3)
+    args = (meta["field"],planes,spec["wedge_deg"],spec["wedge_azimuth_deg"])
+    bounds = spec["rho_edges_nm_inv"]
+    area,instrument = [],[]
+    for i,e in enumerate(dict.fromkeys(meta["energies"])):
+        k = 2*np.pi*e/HC_EV_NM
+        area.append([transverse_area(lo,meta["stops"][i][j],k,*args).tolist()
+                     for j,(lo,_) in enumerate(bounds)])
+        instrument.append([transverse_area(lo,min(hi,k),k,*args).tolist() for lo,hi in bounds])
+    meta.update(area=area,instrument_area=instrument,aperture_schema=2)
+
+
 def _meta(morph,host,spec,limit):
     from ._structure_response import _morphology_hash
 
@@ -199,16 +222,16 @@ def _meta(morph,host,spec,limit):
     full_area = [
         (np.pi*(hi-lo)*(hi+lo)*np.array((1.,wedge/180.,wedge/180.))).tolist() for lo,hi in bounds
     ]
-    stops,areas = [],[]
+    stops = []
     for e in dict.fromkeys(energies):
-        k = 2*np.pi*e/HC_EV_NM
         cap = _cap(e,pitch,opts.get("q_max"))
         stops.append([min(hi,cap) for lo,hi in bounds])
-        areas.append([transverse_area(lo,min(cap,hi),k,field,planes,wedge,azimuth).tolist() for lo,hi in bounds])
-    return dict(version=1,payload=PAYLOAD,origin="occupied_voxel_center",host=host,energies=energies,
+    meta = dict(version=1,payload=PAYLOAD,origin="occupied_voxel_center",host=host,energies=energies,
                 pitch_nm=pitch,shape_zyx=tuple(morph.NumZYX),field=tuple(field),planes=planes.reshape(-1,3).tolist(),
-                annuli=spec,stops=stops,area=areas,requested_area=[full_area for _ in areas],max_bytes=limit,
+                annuli=spec,stops=stops,requested_area=[full_area for _ in stops],max_bytes=limit,
                 source_sha256=_morphology_hash(morph),normalization="per_site")
+    _recover_geometry(meta)
+    return meta
 
 
 def _diagnostics():
@@ -271,7 +294,9 @@ def _preflight_factors(meta,factors):
         for j,(low,_) in enumerate(meta["annuli"]["rho_edges_nm_inv"]):
             hi = meta["stops"][i][j]
             if hi > low and meta["area"][i][j][0] > 0.:
-                _check_table_support(tables,(low,hi),k)
+                intervals = _geometry_intervals(meta,low,hi,k)
+                if intervals:
+                    _check_table_support(tables,(intervals[0][0],intervals[-1][1]),k)
 
 
 def _table_argument(radius,k,radial):
@@ -399,22 +424,40 @@ def _accumulate_tile(xp,plan,q,projected,stats):
             + _accumulate_tile(xp,plan,q[middle:],projected[middle:],stats))
 
 
-def _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,shift,stats,*,check):
-    radius = _radius(lo,hi,nr)
+def _interval_nodes(intervals,n):
+    lower,upper = np.asarray(intervals).T
+    center,half = (lower+upper)/2,(upper-lower)/2
+    u,w = _gauss(n)
+    return (center[:,None]+half[:,None]*u).ravel(),(half[:,None]*w).ravel()
+
+
+def _area_error(estimate,reference):
+    return float(np.max(np.divide(abs(estimate-reference),reference,out=np.zeros_like(reference),
+                                  where=reference>0.)))
+
+
+def _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,shift,stats,*,check,intervals=None,areas=None):
+    radius,weight = _interval_nodes(intervals or ((lo,hi),),nr)
+    coordinates = (radius-(hi+lo)/2)*(2/(hi-lo)) if intervals is not None else None
+    nr = len(radius)
     field = meta["field"]
     xy,_,_,_ = _xy(xp,radius,na,shift,field)
     energies = tuple(dict.fromkeys(meta["energies"]))
     planes = np.asarray(meta["planes"]).reshape(-1,3)
     spec = meta["annuli"]
-    dr = np.pi*(hi-lo)*_gauss(nr)[1]*radius/na
+    dr = 2*np.pi*weight*radius/na
     data = []
-    for energy_index in indices:
+    geometry_error = 0.
+    for row,energy_index in enumerate(indices):
         k = 2*np.pi*energies[energy_index]/HC_EV_NM
         zq = _signed_q(xp,xy,radius,k).reshape(-1,3)
-        moments = xp.asarray(aperture_moments(radius,k,field,planes,spec["wedge_deg"],spec["wedge_azimuth_deg"]))
-        terms = [_interpolate(xp,pairs[energy_index][0],nr,na,shift)]
+        moments = aperture_moments(radius,k,field,planes,spec["wedge_deg"],spec["wedge_azimuth_deg"])
+        if areas is not None:
+            geometry_error = max(geometry_error,_area_error((dr*na) @ moments[:,:,0],areas[row]))
+        moments = xp.asarray(moments)
+        terms = [_interpolate(xp,pairs[energy_index][0],nr,na,shift,coordinates=coordinates)]
         if check:
-            terms.append(_interpolate(xp,pairs[energy_index][1],nr,na,shift))
+            terms.append(_interpolate(xp,pairs[energy_index][1],nr,na,shift,coordinates=coordinates))
         stats["interpolation_ffts"] += len(terms)
         channels = []
         for term in terms:
@@ -450,6 +493,7 @@ def _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,shift,stats,*,check):
             stats["committed_tiles"] += 1
             total[ids,group] += contribution.reshape(len(ids),count,stride)
     result = _to_host(xp,total)
+    stats["last_aperture_area_error"] = geometry_error
     if xp is not np:
         stats["device_to_host_transfers"] += 1
         stats["device_to_host_bytes"] += result.nbytes
@@ -470,14 +514,15 @@ def _table_edges(table,lo,hi,k):
     return np.r_[lo,knots[(lo<knots)&(knots<hi)],hi]
 
 
-def _table_mass(meta,table,rows,lo,hi,k,edges,n,stats):
+def _table_mass(meta,table,rows,lo,hi,k,intervals,n,stats):
     nodes,weights = _gauss(n)
     planes = np.asarray(meta["planes"]).reshape(-1,3)
     spec = meta["annuli"]
     batch = max(1,min(512,meta["max_bytes"]//(n*(32*len(rows)+512))))
     result,correction = np.zeros(6),np.zeros(6)
-    for begin in range(0,len(edges)-1,batch):
-        a,b = edges[:-1][begin:begin+batch],edges[1:][begin:begin+batch]
+    sampled_area = np.zeros(3)
+    for begin in range(0,len(intervals),batch):
+        a,b = intervals[begin:begin+batch].T
         half = (b-a)/2
         rho = ((a+half)[:,None]+half[:,None]*nodes).ravel()
         r = (rho-(hi+lo)/2)*(2/(hi-lo))
@@ -487,13 +532,15 @@ def _table_mass(meta,table,rows,lo,hi,k,edges,n,stats):
         moments = aperture_moments(rho,k,meta["field"],planes,spec["wedge_deg"],spec["wedge_azimuth_deg"])
         power = np.einsum("rb,rsb->rs",h,moments)
         terms = np.column_stack((power,h*moments[:,0,:1]))
-        weighted = (2*np.pi*rho*s*(half[:,None]*weights).ravel()) @ terms
+        dr = 2*np.pi*rho*(half[:,None]*weights).ravel()
+        sampled_area += dr @ moments[:,:,0]
+        weighted = (dr*s) @ terms
         adjusted = weighted-correction
         updated = result+adjusted
         correction = (updated-result)-adjusted
         result = updated
         stats["radial_table_node_evaluations"] += len(rho)
-    return result
+    return result,sampled_area
 
 
 def _resolve_table(meta,factor,j,pairs,stats):
@@ -506,21 +553,27 @@ def _resolve_table(meta,factor,j,pairs,stats):
         if hi <= lo or area[0] <= 0.:
             continue
         k = 2*np.pi*e/HC_EV_NM
-        edges = _table_edges(table,lo,hi,k)
+        intervals = []
+        for first,last in _geometry_intervals(meta,lo,hi,k):
+            edges = _table_edges(table,first,last,k)
+            intervals.extend(zip(edges[:-1],edges[1:],strict=True))
+        intervals = np.asarray(intervals).reshape(-1,2)
         rows,coarse = (bank.mean(axis=1) for bank in pairs[i])
         n = max(6,(len(rows)+3)//2)
         previous = None
         accepted = []
         while n <= _MAX_RADIAL:
-            value = _table_mass(meta,table,rows,lo,hi,k,edges,n,stats)
-            event = dict(annulus=j,energies=[i],radial=n,table_intervals=len(edges)-1)
+            value,sampled_area = _table_mass(meta,table,rows,lo,hi,k,intervals,n,stats)
+            area_error = _area_error(sampled_area,area)
+            event = dict(annulus=j,energies=[i],radial=n,table_intervals=len(intervals),
+                         aperture_area_error=area_error)
             stats["refinements"].append(event)
             if previous is not None:
                 p,a = _finite_compare(previous,value,area)
                 event.update(relative_power_drift=p,absolute_A_drift=a)
-                accepted = [*accepted,(p,a)] if p <= .005 and a <= .002 else []
+                accepted = [*accepted,(p,a)] if p <= .005 and a <= .002 and area_error <= _AREA_TOLERANCE else []
                 if len(accepted) == 2:
-                    check = _table_mass(meta,table,coarse,lo,hi,k,edges,n,stats)
+                    check,_ = _table_mass(meta,table,coarse,lo,hi,k,intervals,n,stats)
                     op,oa = _finite_compare(value,check,area)
                     event.update(optical_relative_power_drift=op,optical_absolute_A_drift=oa)
                     if op > .005 or oa > .002:
@@ -543,11 +596,16 @@ def _resolve_packing(xp,meta,factors,j,pairs,stats):
     arrays = np.zeros((len(factors),nz,6))
     uncertainty = np.zeros((len(factors),nz,2))
     groups = {}
-    for i in range(nz):
+    for i,energy in enumerate(dict.fromkeys(meta["energies"])):
         hi = meta["stops"][i][j]
         if lo < hi and meta["area"][i][j][0] > 0.:
-            groups.setdefault(hi,[]).append(i)
-    for hi,indices in groups.items():
+            intervals = None
+            if meta["planes"]:
+                intervals = _geometry_intervals(meta,lo,hi,2*np.pi*energy/HC_EV_NM)
+                if not intervals:
+                    raise ValueError(f"Calibrated annulus {j} has positive area without resolved radial support.")
+            groups.setdefault((hi,intervals),[]).append(i)
+    for (hi,intervals),indices in groups.items():
         selected = [pairs[i] for i in indices]
         nr,na = _grid(selected,factors,lo,hi)
         area = np.asarray(meta["area"])[indices,j]
@@ -555,17 +613,19 @@ def _resolve_packing(xp,meta,factors,j,pairs,stats):
         passed = 0
         for level in range(9):
             if (nr > _MAX_RADIAL or na > _MAX_ANGLE
-                    or nr*na*(192*len(indices)+192) > meta["max_bytes"]):
+                    or nr*na*(len(intervals) if intervals else 1)*(192*len(indices)+192) > meta["max_bytes"]):
                 break
             result = _replay_grid(xp,meta,factors,indices,pairs,lo,hi,nr,na,.5*(level%2),stats,
-                                  check=passed>=1)
+                                  check=passed>=1,intervals=intervals,areas=area)
             fine = result[...,:6]
-            event = dict(annulus=j, energies=list(indices), radial=nr, azimuth=na, half_step=bool(level%2))
+            area_error = stats["last_aperture_area_error"]
+            event = dict(annulus=j, energies=list(indices), radial=nr, azimuth=na, half_step=bool(level%2),
+                         aperture_area_error=area_error)
             stats["refinements"].append(event)
             if previous is not None:
                 p,a = _finite_compare(previous,fine,area)
                 event.update(relative_power_drift=p,absolute_A_drift=a)
-                passed = passed+1 if p <= .005 and a <= .002 else 0
+                passed = passed+1 if p <= .005 and a <= .002 and area_error <= _AREA_TOLERANCE else 0
                 if passed >= 2:
                     op,oa = _finite_compare(fine,result[...,6:],area)
                     event.update(optical_relative_power_drift=op,optical_absolute_A_drift=oa)
@@ -593,6 +653,7 @@ def _results(meta,factors,blocks,xp,preparation):
     bounds = np.asarray(meta["annuli"]["rho_edges_nm_inv"])
     area = np.asarray(meta["area"])[idx]
     requested = np.asarray(meta["requested_area"])[idx]
+    instrument = np.asarray(meta["instrument_area"])[idx]
     combined = np.zeros((len(factors),len(unique),len(bounds),6))
     uncertainty = np.zeros((*combined.shape[:-1],2))
     table_ids = [i for i,factor in enumerate(factors) if factor.kind == "table"]
@@ -614,6 +675,8 @@ def _results(meta,factors,blocks,xp,preparation):
         fields = {label:(dims,mean[...,n]) for n,label in enumerate(("I","I_para","I_perp"))}
         fields.update(A=(dims,_anisotropy(mass,area)), integral=(channels,mass*meta["pitch_nm"]**6),
                       support_fraction=(channels,coverage.copy()), transverse_area_nm_inv2=(channels,area.copy()),
+                      requested_area_nm_inv2=(channels,requested.copy()),
+                      instrument_area_nm_inv2=(channels,instrument.copy()),
                       H=( (*dims,"harmonic"),np.divide(group[...,3:],area[:,:,:1],
                          out=np.full_like(group[...,3:],np.nan),where=area[:,:,:1]>0.)),
                       relative_power_drift=(dims,err[...,0]),absolute_A_drift=(dims,err[...,1]))
@@ -622,6 +685,7 @@ def _results(meta,factors,blocks,xp,preparation):
                     aperture=["all","parallel","perpendicular"],harmonic=["H0","Hc","Hs"]),
                     attrs=dict(host=meta["host"],structure_factor=json_record(factor.record()),
                                normalization="per_site",measurement="transverse_annuli",
+                               anisotropy_measure="difference over sum of accepted sector means",
                                integral_units="dimensionless",power_units="voxel-sum power with k^4",
                                wedge_deg=meta["annuli"]["wedge_deg"],wedge_azimuth_deg=meta["annuli"]["wedge_azimuth_deg"],
                                sampling_counts=deepcopy(stats),preparation=deepcopy(preparation)))
@@ -645,6 +709,8 @@ def validate_banks(meta,banks):
             or (a.size and (a.shape[0]<2 or a.shape[1]<2)) for a in bank.values()
         ):
             raise ValueError("Invalid saved transverse annulus optical bank.")
+    if meta.get("aperture_schema") != 2:
+        _recover_geometry(meta)
 
 
 def stream(morph,host,xp,spec,max_bytes,factors,sink):
