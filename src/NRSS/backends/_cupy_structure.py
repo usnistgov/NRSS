@@ -1,6 +1,7 @@
 """Registered finite Born responses at physical measurement nodes."""
 
 from dataclasses import dataclass
+from contextvars import ContextVar
 import math
 
 import numpy as np
@@ -22,6 +23,7 @@ _COMPONENTS = tuple(range(6))
 _DEFAULT_BYTES = 256 * 2**20
 _EXACT_POINT_PAIRS = 2**22
 _WORKSPACE = 16 * 2**20
+_trial_sampler = ContextVar("finite_structure_trial_sampler", default=None)
 
 
 @dataclass
@@ -121,11 +123,13 @@ class _Endpoints:
                                           None, cp, span=span)
 
 
-def _local_powers(cp, basis, index, energy, endpoints, *, route, workspace):
+def _local_powers(cp, basis, index, energy, endpoints, *, route, workspace, sampler=None):
     rays = endpoints.rays
     nodes = endpoints.grid[energy]
     scale = ((2*np.pi*energy/HC_EV_NM)**2/(4*np.pi))**2
-    if route == "signed_sum":
+    if sampler is not None:
+        sampler.start_energy(index)
+    elif route == "signed_sum":
         xyz, voxel_tensor = occupied_tensor(cp, basis, index, rays.voxel_nm)
     elif route == "ring_sum":
         ring_tensor = signed_ring_tensor(cp, nodes.q.reshape(-1, nodes.n_angles, 3),
@@ -151,7 +155,9 @@ def _local_powers(cp, basis, index, energy, endpoints, *, route, workspace):
                 q = q[live]
             else:
                 live = None
-        if route == "signed_sum":
+        if sampler is not None:
+            tensor = sampler(q)
+        elif route == "signed_sum":
             tensor = signed_tensor(cp, q, xyz, voxel_tensor, workspace_bytes=workspace)
         elif route == "ring_sum":
             tensor = ring_tensor[:, span]
@@ -210,11 +216,14 @@ def _measure(cp, wavelengths, host_column, runtime, morphology, plan, occupied, 
     basis = recorder.measure("basis_build", lambda: spatial_basis(
         runtime, morphology, cp, wavelengths, host_column, recorder,
     ))
+    factory = _trial_sampler.get()
+    sampler = None if factory is None else factory(cp, basis, plan, available, route)
     if recorder.execution is not None:
         recorder.execution.record_basis(basis)
-        recorder.execution.record_tile("finite_structure_" + route, wavelengths)
+        selected = route if sampler is None else sampler.route
+        recorder.execution.record_tile("finite_structure_" + selected, wavelengths)
     with recorder.range("D"):
-        return {energy: _local_powers(cp, basis, i, energy, plan, route=route, workspace=workspace)
+        return {energy: _local_powers(cp, basis, i, energy, plan, route=route, workspace=workspace, sampler=sampler)
                 for i, energy in enumerate(wavelengths)}
 
 
