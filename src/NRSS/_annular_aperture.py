@@ -29,11 +29,11 @@ def detector_planes(beam, options):
     return np.asarray(planes)
 
 
-def aperture_moments(radius, k, field, planes, wedge_deg, azimuth_deg):
+def aperture_moments(radius, k, field, planes, wedge_deg, azimuth_deg, *, lateral_cap=None):
     """Average 1, cos(2 chi), sin(2 chi) over all and opposite sector apertures."""
     half = math.radians(wedge_deg/2)
     alpha = math.radians(azimuth_deg) % (2*math.pi)
-    if not len(planes):
+    if not len(planes) and (lateral_cap is None or max(radius,default=0.)<=lateral_cap):
         f = 2*half/math.pi
         c = math.sin(2*half)*math.cos(2*alpha)/math.pi
         s = math.sin(2*half)*math.sin(2*alpha)/math.pi
@@ -46,12 +46,18 @@ def aperture_moments(radius, k, field, planes, wedge_deg, azimuth_deg):
     against_e0, against_e1 = planes @ e0, planes @ e1
     amplitude = np.hypot(against_e0, against_e1)
     angle = np.arctan2(against_e1, against_e0)
+    if lateral_cap is not None:
+        square = np.array(((1.,0.,0.),(-1.,0.,0.),(0.,1.,0.),(0.,-1.,0.)))
+        angle = np.r_[angle,np.arctan2(square @ e1,square @ e0)]
     result = np.zeros((len(radius),3,3))
     for i, rho in enumerate(radius):
         hxy = rho/k
         hz = np.sqrt(max(0.,1-hxy*hxy))
         a = hxy*amplitude
         b = hz*planes[:,2]
+        if lateral_cap is not None:
+            a = np.r_[a,np.full(4,rho)]
+            b = np.r_[b,np.full(4,lateral_cap)]
         crossing = a > abs(b)
         width = np.arccos(-b[crossing]/a[crossing])
         theta = angle[crossing]
@@ -114,15 +120,21 @@ def aperture_intervals(lo,hi,k,field,planes,wedge_deg,azimuth_deg):
     return tuple(map(tuple,limits[moments[:,0,0]>0.]))
 
 
-def transverse_area(lo, hi, k, field, planes, wedge_deg, azimuth_deg):
+def transverse_area(lo, hi, k, field, planes, wedge_deg, azimuth_deg, *, lateral_cap=None):
+    if lateral_cap is not None:
+        hi = min(hi,math.sqrt(2)*lateral_cap)
     if hi <= lo:
         return np.zeros(3)
-    if not len(planes):
+    if not len(planes) and (lateral_cap is None or hi<=lateral_cap):
         return math.pi*(hi-lo)*(hi+lo)*np.array((1.,wedge_deg/180,wedge_deg/180))
     breaks = radial_breaks(lo,hi,k,field,planes,wedge_deg,azimuth_deg)
+    points = list(breaks[1:-1])
+    if lateral_cap is not None and lo<lateral_cap<hi:
+        points.append(lateral_cap)
     value, error = quad_vec(
-        lambda r: 2*math.pi*r*aperture_moments([r],k,field,planes,wedge_deg,azimuth_deg)[0,:,0],
-        lo,hi,points=breaks[1:-1],epsabs=1e-14,epsrel=1e-9,
+        lambda r: 2*math.pi*r*aperture_moments([r],k,field,planes,wedge_deg,azimuth_deg,
+                                             lateral_cap=lateral_cap)[0,:,0],
+        lo,hi,points=points,epsabs=1e-14,epsrel=1e-9,
     )
     if error > 1e-13+1e-6*np.max(value):
         raise ValueError("The calibrated transverse aperture could not be integrated to its geometric tolerance.")
