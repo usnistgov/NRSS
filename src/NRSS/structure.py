@@ -169,6 +169,10 @@ def _decode(record):
     kind = options.pop("kind", None)
     builder = {"unity": unity, "table": table, "coordinates": from_coordinates,
                "lattice": lattice, "hardsphere": hardsphere}.get(kind)
+    if isinstance(kind, str) and kind.startswith("trial_"):
+        from ._structure_positional_trial import decode
+
+        return decode(kind, options)
     if builder is None:
         raise ValueError(f"Unknown structure_factor kind {kind!r}.")
     return builder(**options)
@@ -259,6 +263,10 @@ def _weights(factor, q, xp):
         return xp.interp(rho, xp.asarray(axis), xp.asarray(settings["values"]), left=1., right=1.)
     if factor.kind == "hardsphere":
         return _py_hardsphere(xp.linalg.norm(q, axis=1), settings["radius_nm"], settings["volume_fraction"], xp)
+    if factor.kind.startswith("trial_"):
+        from ._structure_positional_trial import weights
+
+        return weights(factor, q, xp)
     raise ValueError(f"Unsupported structure factor {factor.kind!r}.")
 
 
