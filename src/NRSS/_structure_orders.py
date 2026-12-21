@@ -210,6 +210,7 @@ def order_powder(table, *, q_edges_nm_inv, radial="rho", wedge_deg=90., density=
     observed = np.zeros((len(table.energy), len(edges)-1, 3), dtype=np.float64)
     requested = np.empty_like(observed)
     covered = np.full_like(observed, np.nan)
+    guaranteed = np.full_like(observed, np.nan)
     omitted = np.zeros(len(table.energy))
     outside_aperture = np.zeros(len(table.energy))
     for i, energy in enumerate(table.energy.values):
@@ -230,14 +231,21 @@ def order_powder(table, *, q_edges_nm_inv, radial="rho", wedge_deg=90., density=
             if "q_abs_cap" in table and "lateral_nyquist_nm_inv" in table.attrs:
                 cap = _transverse(table.q_abs_cap.values[i],k)
                 stop = min(high,cap)
+                nyquist = table.attrs["lateral_nyquist_nm_inv"]
                 covered[i,j] = transverse_area(lo,stop,k,field,planes,wedge_deg,wedge_azimuth_deg,
-                                               lateral_cap=table.attrs["lateral_nyquist_nm_inv"])
+                                               lateral_cap=nyquist)
+                # The Nyquist square belongs to the specimen. It rotates with
+                # each order, whereas the detector and analysis wedges stay
+                # in the lab. Only the inscribed circle is guaranteed at
+                # every azimuth when the complete order catalog is unknown.
+                guaranteed[i,j] = transverse_area(lo,min(stop,nyquist),k,field,planes,wedge_deg,wedge_azimuth_deg)
     coverage = np.clip(np.divide(covered, requested, out=np.full_like(covered,np.nan),
                                  where=requested>0.),0.,1.)
-    # Two numerical integrations can differ at floating point precision even
-    # when the extra Nyquist constraints never clip the calibrated aperture.
-    valid = np.isclose(coverage,1.,rtol=0.,atol=4*np.finfo(float).eps)
-    coverage[valid] = 1.
+    guaranteed_fraction = np.clip(np.divide(guaranteed,requested,out=np.full_like(guaranteed,np.nan),
+                                            where=requested>0.),0.,1.)
+    valid = np.isclose(guaranteed_fraction,1.,rtol=0.,atol=4*np.finfo(float).eps)
+    guaranteed_fraction[valid] = 1.
+    coverage[np.isclose(coverage,1.,rtol=0.,atol=4*np.finfo(float).eps)] = 1.
     full = np.divide(observed, requested, out=np.full_like(observed,np.nan),where=valid) if density else np.where(
         valid, observed, np.nan,
     )
@@ -248,12 +256,18 @@ def order_powder(table, *, q_edges_nm_inv, radial="rho", wedge_deg=90., density=
         dict(I=(dims,total), I_para=(dims,para), I_perp=(dims,perp), A=(dims,anisotropy),
              observed_I=(dims,observed[:,:,0]), observed_I_para=(dims,observed[:,:,1]),
              observed_I_perp=(dims,observed[:,:,2]), valid=(dims,valid[:,:,0]),
+             valid_para=(dims,valid[:,:,1]), valid_perp=(dims,valid[:,:,2]),
              coverage=(dims,coverage[:,:,0]), coverage_para=(dims,coverage[:,:,1]),
              coverage_perp=(dims,coverage[:,:,2]), transverse_area_nm_inv2=(dims,requested[:,:,0]),
+             guaranteed_coverage=((*dims,"aperture"),guaranteed_fraction),
+             accepted_area_nm_inv2=((*dims,"aperture"),requested),
              lost_mass=("energy",omitted), known_outside_aperture_mass=("energy",outside_aperture)),
         coords=dict(energy=table.energy.values, bin=np.arange(len(edges)-1),
+                    aperture=["all","parallel","perpendicular"],
                     q_lower=("bin",edges[:-1]), q_upper=("bin",edges[1:])),
         attrs=dict(radial=radial, measure="mean_per_transverse_area" if density else "accepted_mass",
                    observed_measure="known_order_mass", normalization=table.attrs["normalization"],
+                   coverage_measure="fixed laboratory square geometric diagnostic",
+                   guaranteed_coverage_measure="inscribed specimen circle intersected with instrument aperture",
                    total_chi_wedge_deg=wedge_deg, wedge_azimuth_deg=wedge_azimuth_deg),
     )

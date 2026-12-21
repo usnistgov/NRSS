@@ -164,3 +164,36 @@ def test_square_nyquist_area_is_not_a_circular_cap():
     result = sf.order_powder(table,q_edges_nm_inv=[0.,.6])
     np.testing.assert_allclose(result.coverage, .8**2/(np.pi*.6**2), rtol=1e-7)
     assert np.isnan(result.I).all()
+
+
+@pytest.mark.gpu
+def test_specimen_nyquist_rotates_with_generated_orders():
+    length = 2*np.pi/.45
+    field = np.zeros((3,3,3),dtype=np.float32)
+    field[1,1,1] = 1.
+    material = Material(1,field,S=SFieldMode.ISOTROPIC,energies=[ENERGY],
+                        opt_constants={ENERGY:OPTICS[0]})
+    fine_pitch,coarse_pitch = np.pi/.90,np.pi/.40
+
+    def measure(angle,pitch):
+        a = np.radians(angle)
+        v = length*np.array(((np.cos(a),np.sin(a),0.),(-np.sin(a),np.cos(a),0.)))
+        morph = Morphology(1,materials={1:material},PhysSize=pitch,backend="cupy-rsoxs",
+                           config={"Energies":[ENERGY],"EAngleRotation":[0.,1.,0.]},
+                           backend_options={"energy_progress_bar":False})
+        order = sf.orders(morph,sf.periodic_lattice(vectors_nm=v),host="vacuum",q_max_nm_inv=.7)
+        return sf.order_powder(order,q_edges_nm_inv=[.44,.46],wedge_deg=22.5,wedge_azimuth_deg=45.)
+
+    axial = measure(0.,coarse_pitch)
+    diagonal = measure(45.,coarse_pitch)
+    reference = measure(45.,fine_pitch)
+    for name in ("valid","valid_para","valid_perp"):
+        assert not axial[name].item()
+        assert not diagonal[name].item()
+        assert reference[name].item()
+    assert axial.coverage_para.item() == 1.
+    assert not axial.guaranteed_coverage.any()
+    for key in ("observed_I","observed_I_para","observed_I_perp"):
+        assert axial[key].item() == 0.
+        assert diagonal[key].item() > 0.
+        np.testing.assert_allclose(diagonal[key]/coarse_pitch**6,reference[key]/fine_pitch**6,rtol=1e-12)
