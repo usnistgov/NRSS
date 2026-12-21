@@ -230,9 +230,14 @@ def _measure(cp, wavelengths, host_column, runtime, morphology, plan, occupied, 
             sampler = factory(cp, basis, plan, available, route)
     else:
         workspace = None
-        basis = recorder.measure("basis_build", lambda: spatial_basis(
-            runtime, morphology, cp, wavelengths, host_column, recorder, capture=sampler.capture,
-        ))
+        if sampler.slab_inputs:
+            basis = recorder.measure("basis_build", lambda: sampler.build_slab_source(
+                runtime,morphology,wavelengths,host_column,recorder,
+            ))
+        else:
+            basis = recorder.measure("basis_build", lambda: spatial_basis(
+                runtime,morphology,cp,wavelengths,host_column,recorder,capture=sampler.capture,
+            ))
         sampler.bind(basis.coefficients)
     if recorder.execution is not None:
         recorder.execution.record_basis(basis)
