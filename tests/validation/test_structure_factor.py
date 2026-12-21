@@ -158,14 +158,14 @@ def test_separable_signed_rings_match_voxel_sum():
     np.testing.assert_allclose(tiled, direct, atol=5e-14, rtol=5e-14)
 
 
-def test_signed_point_work_preflight():
+def test_exact_point_route_is_independent_of_whole_panel_work():
     from types import SimpleNamespace
     from NRSS.backends._cupy_structure import _point_route
 
     grid = SimpleNamespace(q=np.empty((1000, 3)), n_angles=0)
     plan = SimpleNamespace(grid={285.: grid})
-    with pytest.raises(ValueError, match="signed work limit"):
-        _point_route(plan, (120, 120, 120))
+    assert _point_route(plan,(120,120,120)) == "ray_sum"
+    assert _point_route(plan,(5,7,11)) == "signed_sum"
 
 
 @pytest.mark.gpu

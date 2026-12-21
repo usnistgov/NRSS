@@ -21,7 +21,6 @@ _TILE = 4096
 _COMPONENTS = tuple(range(6))
 _DEFAULT_BYTES = 256 * 2**20
 _EXACT_POINT_PAIRS = 2**22
-_MAX_SIGNED_TERMS = 2**29
 _WORKSPACE = 16 * 2**20
 
 
@@ -139,6 +138,19 @@ def _local_powers(cp, basis, index, energy, endpoints, *, route, workspace):
     for tile in endpoints.tiles(energy, cp):
         span = tile.span
         q = nodes.q[span]
+        nodes.reasons[span] = tile.reason
+        live = None
+        if not nodes.n_angles:
+            # Keep the published observation and reasons intact while
+            # avoiding signed contractions for masked point rays.
+            live = cp.flatnonzero(tile.reason == 0)
+            if live.size < len(q):
+                powers[span] = cp.nan
+                if not live.size:
+                    continue
+                q = q[live]
+            else:
+                live = None
         if route == "signed_sum":
             tensor = signed_tensor(cp, q, xyz, voxel_tensor, workspace_bytes=workspace)
         elif route == "ring_sum":
@@ -153,11 +165,19 @@ def _local_powers(cp, basis, index, energy, endpoints, *, route, workspace):
             values = _cross_powers(f0, f1, tile.out, cp)
         else:
             electric = nodes.electric.T if nodes.electric.ndim == 1 else nodes.electric[span].T
-            values = _intensity(_polarized_field(tensor, _COMPONENTS, electric, cp), tile.out, cp)
+            outgoing = tile.out
+            if live is not None:
+                outgoing = outgoing[:,live]
+                if nodes.electric.ndim != 1:
+                    electric = electric[:,live]
+            values = _intensity(_polarized_field(tensor, _COMPONENTS, electric, cp), outgoing, cp)
             if nodes.omega is not None:
-                values *= nodes.omega[span]
+                omega = nodes.omega[span]
+                values *= omega if live is None else omega[live]
+        if live is not None:
+            powers[span][live] = values*scale
+            continue
         powers[..., span] = cp.where(tile.reason == 0, values*scale, cp.nan)
-        nodes.reasons[span] = tile.reason
     return powers
 
 
@@ -167,13 +187,7 @@ def _point_route(plan, occupied):
     if count*voxels <= _EXACT_POINT_PAIRS:
         return "signed_sum"
     azimuth = min(grid.n_angles for grid in plan.grid.values())
-    nyx = math.prod(occupied[1:])
-    if azimuth and count//azimuth*voxels + count*nyx <= _MAX_SIGNED_TERMS:
-        return "ring_sum"
-    if count*(voxels + nyx) <= _MAX_SIGNED_TERMS:
-        return "ray_sum"
-    raise ValueError("Accurate finite point sampling exceeds the signed work limit. Reduce rays, poses, or motif size. "
-                     "For an integrated normal-incidence measurement, use transverse annuli.")
+    return "ring_sum" if azimuth else "ray_sum"
 
 
 def _source_bytes(morphology, occupied):
@@ -252,7 +266,9 @@ class _Response:
             data = cp.asnumpy(data)
         ray_metadata = {**self.rays.metadata(), "angle_policy": "coherent_identical_motif",
                         "forward_origin": "masked_measurement_raw_basis",
-                        "occupied_origin": "voxel_center", "finite_sampling": "exact_signed_voxel_sum"}
+                        "occupied_origin": "voxel_center", "finite_sampling": "exact_signed_voxel_sum",
+                        "finite_dense_pair_upper_bound": max(len(g.q) for g in self.grid.values())
+                                                         * math.prod(morph.NumZYX)}
         attrs = {"structure_factor": json_record(factor.record()), "structure_normalization": "per_site"}
         if self.poses is not None:
             labels = cp.arange(len(self.rays.support_columns))
