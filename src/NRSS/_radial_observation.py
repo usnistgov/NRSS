@@ -44,6 +44,7 @@ class _RadialSampler:
         self.morphology = morphology
         self.xp = morphology._xp
         self.columns = morphology._columns(energies)
+        self.fixed_axis = morphology._fixed_axis
         self.max_bytes = max_bytes
 
     def start_energy(self, index):
@@ -52,14 +53,24 @@ class _RadialSampler:
     def __call__(self, q):
         xp = self.xp
         (radii, inverse), unit = self.morphology._tensor_geometry(q)
-        columns = tuple(array[:, self.index:self.index+1] for array in self.columns)
-        c0, c2 = self.morphology._transforms(radii, *columns, self.max_bytes - len(q)*256)
+        energy = slice(self.index, self.index+1)
+        core, scalar, angular, fixed = self.columns
+        if fixed is not None:
+            fixed = tuple(array[:, energy] for array in fixed)
+        c0, c2, euler = self.morphology._transforms(
+            radii, core[:, energy], scalar[:, energy], angular[:, energy], fixed,
+            self.max_bytes - len(q)*256,
+        )
         c0, c2 = c0[0, 0, inverse], c2[0, 0, inverse]
         x, y, z = unit.T
         diag = c0 - c2 / 2
         scale = 1.5 * c2
-        return xp.stack((diag + scale*x*x, scale*x*y, scale*x*z,
-                         diag + scale*y*y, scale*y*z, diag + scale*z*z))
+        tensor = xp.stack((diag + scale*x*x, scale*x*y, scale*x*z,
+                           diag + scale*y*y, scale*y*z, diag + scale*z*z))
+        if euler is not None:
+            xyz = (0, 0, 0, 1, 1, 2), (0, 1, 2, 1, 2, 2)
+            tensor += self.fixed_axis[xyz][:, None] * euler[0, 0, inverse]
+        return tensor
 
     def annular_harmonics(self, rho, count, k, field):
         xp = self.xp
@@ -135,6 +146,9 @@ def capture(morph, host, *, max_bytes, factors, packed=True):
     if unsupported:
         raise ValueError(f"Unsupported radial observation options {sorted(unsupported)}.")
     powder = options.get("powder")
+    if morph._uses_fixed_euler and powder == "3d":
+        raise ValueError("A fixed Euler radial axis supports fixed poses and 2D powder. 3D powder requires spherical covariance.")
+    spin = powder == "2d" and (packed or morph._uses_fixed_euler)
     if (powder not in (None, "2d", "3d") or (packed and powder == "3d")
             or options.get("powder_axis", "beam") != "beam"):
         raise ValueError("A radial assembly supports fixed rays and normal beam-axis 2D powder.")
@@ -142,7 +156,7 @@ def capture(morph, host, *, max_bytes, factors, packed=True):
     if layout not in ("detector", "integrated", "i_only", "i_para_i_perp", "i_a"):
         raise ValueError(f"Unsupported radial observation layout {layout!r}.")
     detector = _detector(options)
-    if packed and powder == "2d" and detector.beam.k_in != (0., 0., 1.):
+    if spin and detector.beam.k_in != (0., 0., 1.):
         raise ValueError("An active radial powder measurement requires a +Z incident beam.")
     q_max = options.get("q_max")
     if q_max is not None and (not math.isfinite(q_max) or q_max <= 0.):
@@ -165,8 +179,8 @@ def capture(morph, host, *, max_bytes, factors, packed=True):
     if not energies:
         raise ValueError("Supply config with the requested Energies before a radial observation.")
     distinct = tuple(dict.fromkeys(energies))
-    nodes = options.get("powder_azimuth_samples", 180) if packed and powder == "2d" else 0
-    if packed and powder == "2d" and (isinstance(nodes, bool) or not isinstance(nodes, Integral) or nodes < 3):
+    nodes = options.get("powder_azimuth_samples", 180) if spin else 0
+    if spin and (isinstance(nodes, bool) or not isinstance(nodes, Integral) or nodes < 3):
         raise ValueError("powder_azimuth_samples must be an integer of at least three.")
     with morph._stream(None) as stream:
         if stream is not None:

@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from contextlib import nullcontext
 from copy import copy as shallow_copy
+from math import cos, isfinite, sin
 
 import numpy as np
 
@@ -18,6 +19,23 @@ def _labels(mapping, name):
     if any(not isinstance(label, str) or not label for label in values) or len(set(values)) != len(values):
         raise ValueError(f"{name} must contain unique, nonempty string labels.")
     return tuple(values)
+
+
+def _euler_order(specification, materials):
+    if not isinstance(specification, Mapping) or set(specification) - {"theta", "psi", "S", "material_ids"}:
+        raise ValueError("euler_order requires theta and S, with optional psi and material_ids.")
+    try:
+        theta, psi, order = (float(specification[name]) if name != "psi"
+                             else float(specification.get(name, 0.))
+                             for name in ("theta", "psi", "S"))
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("euler_order requires scalar theta, psi and S.") from error
+    if not (isfinite(theta) and isfinite(psi) and isfinite(order) and -.5 <= order <= 1.):
+        raise ValueError("Euler angles must be finite and S must lie in [-0.5, 1].")
+    selected = _labels({"material_ids": specification.get("material_ids", materials)}, "material_ids")
+    if not set(selected) <= set(materials):
+        raise ValueError("euler_order material_ids must identify materials in the radial profile.")
+    return dict(theta=theta, psi=psi, S=order, material_ids=selected)
 
 
 def _validate(data, xp):
@@ -44,6 +62,11 @@ def _validate(data, xp):
         if data["density_mode"] == "volume_fraction":
             valid &= (value <= 1 + 1e-12).all() & (abs(value.sum(axis=1) - 1) <= 1e-7).all()
         checks.append((f"{name} has invalid density or material closure.", valid))
+    fixed = data.get("euler_order")
+    if fixed is not None and fixed["S"]:
+        selected = [data["material_ids"].index(label) for label in fixed["material_ids"]]
+        checks.append(("Fixed Euler order and nonzero occupied Qrr cannot describe the same material.",
+                       (abs(order[:, selected] * phi[:, selected]) <= 1e-12).all()))
     if "M" in data:
         mass, moment = (data[name] for name in _MOMENTS)
         if mass.shape != phi.shape or moment.shape != phi.shape:
@@ -65,15 +88,21 @@ def _validate(data, xp):
 class RadialMorphology:
     """Concentric radial material profile with an explicitly declared exterior.
 
-    The first radius bounds an isotropic core. The material-derived shell
+    The first radius bounds the core. The material-derived shell
     susceptibilities are linear between knots. The exterior starts beyond the
     final knot. One positive knot denotes a homogeneous core with no shell.
     """
 
     @classmethod
     def from_radial_v1(cls, payload, *, optics=None, copy=False, config=None,
-                       backend_options=None, stream=None, producer_event=None):
-        """Retain float64 fields on their device, or copy them explicitly."""
+                       backend_options=None, stream=None, producer_event=None, euler_order=None):
+        """Retain float64 radial fields on their device, or copy them explicitly.
+
+        Optional `euler_order` applies one specimen-fixed optic axis to selected
+        materials in the core and shell. Give `theta` and optionally `psi` in
+        radians, and a scalar `S` in [-0.5, 1]. With psi=0 the axis lies in XZ.
+        `material_ids` defaults to all materials. The exterior stays isotropic.
+        """
         owner = None
         if not isinstance(payload, Mapping):
             owner = payload
@@ -113,6 +142,10 @@ class RadialMorphology:
                      "material_ids": _labels(payload, "material_ids"), "density_mode": density}
         if density == "relative_density":
             obj._data["density_to_susceptibility"] = "linear"
+        if euler_order is None:
+            euler_order = payload.get("euler_order")
+        if euler_order is not None:
+            obj._data["euler_order"] = _euler_order(euler_order, obj.material_ids)
         with obj._stream(stream) as active:
             if producer_event is not None:
                 if active is None:
@@ -216,7 +249,10 @@ class RadialMorphology:
 
     def to_radial_v1(self):
         """Expose the retained fields and ordered labels."""
-        return dict(self._data)
+        data = dict(self._data)
+        if "euler_order" in data:
+            data["euler_order"] = dict(data["euler_order"])
+        return data
 
     def case(self, case_id):
         """Bind one case for a detector observation without copying its fields."""
@@ -230,6 +266,19 @@ class RadialMorphology:
             if field is not None and (name != "r_nm" or field.ndim == 2):
                 selected._data[name] = field[index:index+1]
         return selected
+
+    @property
+    def _uses_fixed_euler(self):
+        return bool(self._data.get("euler_order", {}).get("S", 0.))
+
+    @property
+    def _fixed_axis(self):
+        if not self._uses_fixed_euler:
+            return None
+        specification = self._data["euler_order"]
+        theta, psi = specification["theta"], specification["psi"]
+        director = self._xp.asarray((sin(theta)*cos(psi), sin(theta)*sin(psi), cos(theta)))
+        return (3 * director[:, None] * director - self._xp.eye(3)) / 2
 
     PhysSize = None
     RotMask = False
@@ -294,7 +343,18 @@ class RadialMorphology:
         scalar = xp.einsum("bmr,em->ber", phi - exterior[..., None], isotropic)
         scalar += xp.einsum("bmr,em->ber", phi * xp.maximum(order, -2 * order), (2 / 9) * split**2)
         angular = xp.einsum("bmr,em->ber", phi * order, (2 / 3) * split * (extraordinary + ordinary))
-        return (core - exterior) @ isotropic.T, scalar, angular
+        core_scalar = (core - exterior) @ isotropic.T
+        if not self._uses_fixed_euler:
+            return core_scalar, scalar, angular, None
+        specification = self._data["euler_order"]
+        ids = [self.material_ids.index(label) for label in specification["material_ids"]]
+        S = specification["S"]
+        trace = max(S, -2*S) * (2/9) * split[:, ids]**2
+        order_column = S * (2/3) * split[:, ids] * (extraordinary + ordinary)[:, ids]
+        core_scalar += core[:, ids] @ trace.T
+        scalar += xp.einsum("bmr,em->ber", phi[:, ids], trace)
+        return (core_scalar, scalar, angular,
+                (core[:, ids] @ order_column.T, xp.einsum("bmr,em->ber", phi[:, ids], order_column)))
 
     def _tensor_geometry(self, vectors):
         xp = self._xp
@@ -319,21 +379,28 @@ class RadialMorphology:
         with self._stream(stream) as active:
             if active is not None:
                 self.wait_on(active)
-            core, scalar, angular = self._columns(energy_eV)
+            columns = self._columns(energy_eV)
+            core, _, _, fixed_columns = columns
             (magnitudes, inverse), direction = self._tensor_geometry(q_xyz_nm_inv)
             size = len(inverse)
-            occupied = core.size * (9 * size + 2 * len(magnitudes)) * 16 + size * 128
+            fixed_axis = self._fixed_axis
+            components = 2 if fixed_axis is None else 3
+            occupied = core.size * (9 * size + components * len(magnitudes)) * 16 + size * 128
             if occupied > max_bytes:
                 raise MemoryError("Radial tensor output exceeds max_bytes. Request fewer q nodes or energies.")
-            c0, c2 = self._transforms(magnitudes, core, scalar, angular, max_bytes - occupied)
+            c0, c2, fixed = self._transforms(magnitudes, *columns, max_bytes - occupied)
             identity = xp.eye(3)
             axis = (3 * direction[:, :, None] * direction[:, None, :] - identity) / 2
             result = c2[..., inverse, None, None] * axis
+            if fixed_columns is not None:
+                for i in range(3):
+                    for j in range(3):
+                        result[..., i, j] += fixed[..., inverse] * fixed_axis[i, j]
             for i in range(3):
                 result[..., i, i] += c0[..., inverse]
             return result
 
-    def _transforms(self, q, core, scalar, angular, scratch):
+    def _transforms(self, q, core, scalar, angular, fixed, scratch):
         """Integrate each unique magnitude over separately resolved knot intervals."""
         from math import isfinite
 
@@ -341,8 +408,9 @@ class RadialMorphology:
         radii = xp.broadcast_to(self._data["r_nm"], (len(core), scalar.shape[-1]))
         c0 = xp.empty((*core.shape, len(q)), dtype=xp.complex128)
         c2 = xp.empty_like(c0)
+        c_fixed = None if fixed is None else xp.empty_like(c0)
         if not len(q):
-            return c0, c2
+            return c0, c2, c_fixed
         rule = xp.asarray(_GAUSS_NODES)
         weights = xp.asarray(_GAUSS_WEIGHTS)
         m = float(q[-1])
@@ -352,6 +420,8 @@ class RadialMorphology:
             if r.size == 1:
                 c0[i] = 4 * np.pi * core[i, :, None] * float(r[0])**3 * _j1_over_z(r[0] * q, xp)
                 c2[i] = 0.
+                if fixed is not None:
+                    c_fixed[i] = 4 * np.pi * fixed[0][i, :, None] * float(r[0])**3 * _j1_over_z(r[0] * q, xp)
                 continue
             width = xp.diff(r)
             subdivisions = xp.ceil(width * (m / 8))
@@ -360,7 +430,7 @@ class RadialMorphology:
             subdivisions = xp.maximum(subdivisions.astype(xp.int64), 1)
             total = int(subdivisions.sum())
             points = total * len(rule)
-            workspace = scratch - points * (32 + 32 * core.shape[1]) - total * 40
+            workspace = scratch - points * (32 + (32 if fixed is None else 48) * core.shape[1]) - total * 40
             bytes_per_q = 128 * points + 96 * core.shape[1]
             count = min(1024, workspace // bytes_per_q)
             if count < 1:
@@ -371,7 +441,10 @@ class RadialMorphology:
             evaluation = r[interval, None] + width[interval, None] * portion
             measure = evaluation**2 * (width[interval, None] / subdivisions[interval, None]) * weights
             coefficients = []
-            for column in (scalar[i], angular[i]):
+            columns = (scalar[i], angular[i])
+            if fixed is not None:
+                columns += (fixed[1][i],)
+            for column in columns:
                 delta = xp.diff(column, axis=-1)
                 value = column[:, interval, None] + delta[:, interval, None] * portion
                 coefficients.append((value * measure).reshape(core.shape[1], -1))
@@ -385,7 +458,11 @@ class RadialMorphology:
                     coefficients[0] @ j0 + core[i, :, None] * r[0]**3 * _j1_over_z(r[0] * values, xp)
                 )
                 c2[i, :, span] = -4 * np.pi * (coefficients[1] @ j2)
-        return c0, c2
+                if fixed is not None:
+                    c_fixed[i, :, span] = 4 * np.pi * (
+                        coefficients[2] @ j0 + fixed[0][i, :, None] * r[0]**3 * _j1_over_z(r[0] * values, xp)
+                    )
+        return c0, c2, c_fixed
 
 
 _GAUSS_NODES, _GAUSS_WEIGHTS = np.polynomial.legendre.leggauss(16)

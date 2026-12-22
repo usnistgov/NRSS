@@ -317,12 +317,14 @@ def _preflight(morph, host, xp, spec, max_bytes):
 
         if isinstance(max_bytes,bool) or not isinstance(max_bytes,Integral) or max_bytes < 1:
             raise ValueError("max_bytes must be a positive integer.")
-        if len(morph.case_ids) != 1 or host != "exterior" or not morph._config.get("Energies"):
+        if len(morph.case_ids) != 1 or host != "exterior" or not np.size(morph._config.get("Energies", ())):
             raise ValueError("A radial annulus requires one case, host='exterior' and requested energies.")
         if (tuple(opts.get("k_in",(0.,0.,1.))) != (0.,0.,1.)
                 or opts.get("powder") not in (None,"2d") or opts.get("powder_axis","beam") != "beam"
                 or opts.keys() & {"sample_rotation_angles","virtual_z_pad_to","virtual_3d_pad_to","structure_sampling"}):
             raise ValueError("A radial annulus requires normal incidence without poses, padding or compact FFT sampling.")
+        if morph._uses_fixed_euler:
+            raise ValueError("Radial annuli require a spherical optic-axis distribution. Use a fixed detector for Euler order.")
         cap = opts.get("q_max")
         if cap is not None and (not math.isfinite(cap) or cap <= 0.):
             raise ValueError("q_max must be finite and positive.")
