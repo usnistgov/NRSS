@@ -985,10 +985,11 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
         if not quiet:
             print("CuPy backend validation completed successfully.")
 
-    def release(self, morphology) -> None:
+    def release(self, morphology, *, preserve_cache: bool = False) -> None:
         self._release_morphology_owned_cupy_state(morphology)
-        self._clear_process_global_cupy_state()
-        self._drain_cupy_memory_pools()
+        if not preserve_cache:
+            self._clear_process_global_cupy_state()
+            self._drain_cupy_memory_pools()
 
     def _release_morphology_owned_cupy_state(self, morphology) -> None:
         morphology._backend_result = None

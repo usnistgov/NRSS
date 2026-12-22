@@ -585,10 +585,24 @@ class Morphology:
         self._backend_runtime_state.pop("_private_backend_timing_segments", None)
         self._backend_timings = {}
 
-    def release_runtime(self):
+    def release_runtime(self, *, preserve_cache: bool = False) -> None:
+        """Detach the result and release runtime state owned by this morphology.
+
+        By default also request cleanup of shared CuPy kernels, FFT plans and
+        unused memory pool blocks. Pass preserve_cache=True between solves to
+        leave that infrastructure warm. Reserved device memory can remain high.
+        Neither mode retains a morphology-dependent basis for a later solve.
+        Caller-held results and prepared structure responses have independent
+        lifetimes. Prepare a new response after changing the optical inputs.
+        """
+        if not isinstance(preserve_cache, bool):
+            raise TypeError("preserve_cache must be a bool.")
         try:
             if hasattr(self._backend_runtime, "release"):
-                self._backend_runtime.release(self)
+                if preserve_cache:
+                    self._backend_runtime.release(self, preserve_cache=True)
+                else:
+                    self._backend_runtime.release(self)
         finally:
             self._backend_runtime_state.clear()
             self._reset_result_state()

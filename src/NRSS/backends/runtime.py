@@ -39,8 +39,8 @@ class BackendRuntime(ABC):
     def validate_all(self, morphology: "Morphology", *, quiet: bool = True) -> None:
         """Run backend-aware validation for the morphology."""
 
-    def release(self, morphology: "Morphology") -> None:
-        """Release backend-owned runtime state for the morphology."""
+    def release(self, morphology: "Morphology", *, preserve_cache: bool = False) -> None:
+        """Drop model state and optionally retain reusable backend infrastructure."""
         return None
 
 def get_backend_runtime(backend_name: str) -> BackendRuntime:
