@@ -230,3 +230,143 @@ class RadialMorphology:
             if field is not None and (name != "r_nm" or field.ndim == 2):
                 selected._data[name] = field[index:index+1]
         return selected
+
+    def _columns(self, energy_eV):
+        xp = self._xp
+        if self._optics is None:
+            raise ValueError("Bind calibrated optics before evaluating a radial tensor.")
+        if hasattr(energy_eV, "__cuda_array_interface__") and (
+            xp is np or energy_eV.device.id != self._device
+        ):
+            raise ValueError("Requested energies are on a different device.")
+        energies = xp.atleast_1d(xp.asarray(energy_eV, dtype=xp.float64))
+        if energies.ndim != 1 or not energies.size or not bool((xp.isfinite(energies) & (energies > 0)).all()):
+            raise ValueError("energy_eV requires positive finite values.")
+        for calibrated, _, _ in self._optics:
+            if not bool(((energies >= calibrated[0]) & (energies <= calibrated[-1])).all()):
+                raise ValueError("energy_eV is outside the common optics calibration.")
+        extraordinary = xp.stack([xp.interp(energies, e, ne) for e, ne, _ in self._optics], axis=1)
+        ordinary = xp.stack([xp.interp(energies, e, no) for e, _, no in self._optics], axis=1)
+        mean = (extraordinary + 2 * ordinary) / 3
+        split = extraordinary - ordinary
+        isotropic = (mean - 1) * (mean + 1)
+        phi, order, core, exterior = (self._data[name] for name in ("phi", "Qrr", "core_phi", "exterior_phi"))
+        scalar = xp.einsum("bmr,em->ber", phi - exterior[..., None], isotropic)
+        scalar += xp.einsum("bmr,em->ber", phi * xp.maximum(order, -2 * order), (2 / 9) * split**2)
+        angular = xp.einsum("bmr,em->ber", phi * order, (2 / 3) * split * (extraordinary + ordinary))
+        return (core - exterior) @ isotropic.T, scalar, angular
+
+    def _tensor_geometry(self, vectors):
+        xp = self._xp
+        if hasattr(vectors, "__cuda_array_interface__") and (xp is np or vectors.device.id != self._device):
+            raise ValueError("Requested q vectors are on a different device.")
+        q = xp.asarray(vectors, dtype=xp.float64)
+        if q.ndim != 2 or q.shape[1] != 3 or not bool(xp.isfinite(q).all()):
+            raise ValueError("q_xyz_nm_inv must be a finite signed [N, 3] array in inverse nanometres.")
+        magnitude = xp.linalg.norm(q, axis=1)
+        if not bool(xp.isfinite(magnitude).all()):
+            raise ValueError("Requested q magnitude exceeds float64 range.")
+        direction = q / xp.where(magnitude > 0, magnitude, 1.)[:, None]
+        return xp.unique(magnitude, return_inverse=True), direction
+
+    def form_tensor(self, *, q_xyz_nm_inv, energy_eV, max_bytes=128 * 2**20, stream=None):
+        """Evaluate complex first-Born form tensors [case, energy, q, XYZ, XYZ] in nm³."""
+        from numbers import Integral
+
+        if isinstance(max_bytes, bool) or not isinstance(max_bytes, Integral) or max_bytes <= 0:
+            raise ValueError("max_bytes must be a positive integer.")
+        xp = self._xp
+        with self._stream(stream) as active:
+            if active is not None:
+                self.wait_on(active)
+            core, scalar, angular = self._columns(energy_eV)
+            (magnitudes, inverse), direction = self._tensor_geometry(q_xyz_nm_inv)
+            size = len(inverse)
+            occupied = core.size * (9 * size + 2 * len(magnitudes)) * 16 + size * 128
+            if occupied > max_bytes:
+                raise MemoryError("Radial tensor output exceeds max_bytes. Request fewer q nodes or energies.")
+            c0, c2 = self._transforms(magnitudes, core, scalar, angular, max_bytes - occupied)
+            identity = xp.eye(3)
+            axis = (3 * direction[:, :, None] * direction[:, None, :] - identity) / 2
+            result = c2[..., inverse, None, None] * axis
+            for i in range(3):
+                result[..., i, i] += c0[..., inverse]
+            return result
+
+    def _transforms(self, q, core, scalar, angular, scratch):
+        """Integrate each unique magnitude over separately resolved knot intervals."""
+        from math import isfinite
+
+        xp = self._xp
+        radii = xp.broadcast_to(self._data["r_nm"], (len(core), scalar.shape[-1]))
+        c0 = xp.empty((*core.shape, len(q)), dtype=xp.complex128)
+        c2 = xp.empty_like(c0)
+        if not len(q):
+            return c0, c2
+        rule = xp.asarray(_GAUSS_NODES)
+        weights = xp.asarray(_GAUSS_WEIGHTS)
+        m = float(q[-1])
+        for i, r in enumerate(radii):
+            if not isfinite(m * float(r[-1])):
+                raise ValueError("q times radius exceeds float64 range.")
+            if r.size == 1:
+                c0[i] = 4 * np.pi * core[i, :, None] * float(r[0])**3 * _j1_over_z(r[0] * q, xp)
+                c2[i] = 0.
+                continue
+            width = xp.diff(r)
+            subdivisions = xp.ceil(width * (m / 8))
+            if float(subdivisions.sum()) > scratch // (16 * 128):
+                raise MemoryError("Radial interval resolution exceeds max_bytes. Use fewer or smaller q queries.")
+            subdivisions = xp.maximum(subdivisions.astype(xp.int64), 1)
+            total = int(subdivisions.sum())
+            points = total * len(rule)
+            workspace = scratch - points * (32 + 32 * core.shape[1]) - total * 40
+            bytes_per_q = 128 * points + 96 * core.shape[1]
+            count = min(1024, workspace // bytes_per_q)
+            if count < 1:
+                raise MemoryError("Radial quadrature needs a larger max_bytes or fewer knots.")
+            interval = xp.repeat(xp.arange(len(width)), subdivisions)
+            first = xp.repeat(xp.cumsum(subdivisions) - subdivisions, subdivisions)
+            portion = (xp.arange(total)[:, None] - first[:, None] + rule) / subdivisions[interval, None]
+            evaluation = r[interval, None] + width[interval, None] * portion
+            measure = evaluation**2 * (width[interval, None] / subdivisions[interval, None]) * weights
+            coefficients = []
+            for column in (scalar[i], angular[i]):
+                delta = xp.diff(column, axis=-1)
+                value = column[:, interval, None] + delta[:, interval, None] * portion
+                coefficients.append((value * measure).reshape(core.shape[1], -1))
+            radius = evaluation.ravel()
+            for start in range(0, len(q), count):
+                span = slice(start, start + count)
+                values = q[span]
+                argument = radius[:, None] * values
+                j0, j2 = _spherical_bessel(argument, xp)
+                c0[i, :, span] = 4 * np.pi * (
+                    coefficients[0] @ j0 + core[i, :, None] * r[0]**3 * _j1_over_z(r[0] * values, xp)
+                )
+                c2[i, :, span] = -4 * np.pi * (coefficients[1] @ j2)
+        return c0, c2
+
+
+_GAUSS_NODES, _GAUSS_WEIGHTS = np.polynomial.legendre.leggauss(16)
+_GAUSS_NODES = (_GAUSS_NODES + 1) / 2
+_GAUSS_WEIGHTS /= 2
+
+
+def _spherical_bessel(z, xp):
+    small = abs(z) < .35
+    x = xp.where(small, 1., z)
+    x2 = x * x
+    sinc = xp.sin(x) / x
+    y = xp.where(small, z, 0.)**2
+    j0 = 1 + y * (-1/6 + y * (1/120 + y * (-1/5040 + y * (1/362880 - y/39916800))))
+    j2 = y * (1/15 + y * (-1/210 + y * (1/7560 + y * (-1/498960 + y/51891840))))
+    return xp.where(small, j0, sinc), xp.where(small, j2, (3/x2 - 1)*sinc - 3*xp.cos(x)/x2)
+
+
+def _j1_over_z(z, xp):
+    small = abs(z) < .35
+    x = xp.where(small, 1., z)
+    y = xp.where(small, z, 0.)**2
+    series = 1/3 + y * (-1/30 + y * (1/840 + y * (-1/45360 + y * (1/3991680 - y/518918400))))
+    return xp.where(small, series, (xp.sin(x)/x - xp.cos(x)) / x**2)
