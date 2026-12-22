@@ -24,7 +24,7 @@ from .backends.cupy_rsoxs import CupyRsoxsBackendRuntime
 
 
 _VERSION = 1
-_PAYLOAD = ("q", "shape", "target_map", "chi", "target_live", "target_omega", "n_angles")
+_PAYLOAD = ("q", "shape", "target_map", "chi", "target_live", "target_omega", "n_angles", "ring_rho", "ring_q")
 _POINT_PAYLOAD = "fixed_ray_power_or_three_powder_terms"
 _ANNULAR_PAYLOAD = "transverse_annulus_optical_harmonics"
 

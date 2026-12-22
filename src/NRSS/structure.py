@@ -257,6 +257,17 @@ def _lattice_chains(xp, angular, counts):
     return (counts * (xp.sinc(counts*residual) / xp.sinc(residual))**2).prod(axis=-1)
 
 
+def _radial_weights(kind, settings, radius, xp):
+    if kind == "unity":
+        return xp.ones(len(radius), dtype=xp.float64)
+    if kind == "hardsphere":
+        return _py_hardsphere(radius, settings["radius_nm"], settings["volume_fraction"], xp)
+    axis = settings["q_nm_inv"]
+    if settings["tail"] is None and bool(xp.any((radius < axis[0]) | (radius > axis[-1]))):
+        raise ValueError("Structure table lacks required q support. Extend the table or declare a unity tail.")
+    return xp.interp(radius, xp.asarray(axis), xp.asarray(settings["values"]), left=1., right=1.)
+
+
 def _weights(factor, q, xp):
     settings = dict(factor.parameters)
     if factor.kind == "unity":
@@ -275,16 +286,9 @@ def _weights(factor, q, xp):
             return chains
         basis = xp.asarray(fractions) @ vectors
         return chains * _phase_power(q, basis, xp)
-    if factor.kind == "table":
-        radial = q if settings["radial"] == "q" else q[:, :2]
-        rho = xp.linalg.norm(radial, axis=1)
-        axis = settings["q_nm_inv"]
-        # Compare in the same coordinate units as the operator, including both endpoints.
-        if settings["tail"] is None and bool(xp.any((rho < axis[0]) | (rho > axis[-1]))):
-            raise ValueError("Structure table lacks required q support. Extend the table or declare a unity tail.")
-        return xp.interp(rho, xp.asarray(axis), xp.asarray(settings["values"]), left=1., right=1.)
-    if factor.kind == "hardsphere":
-        return _py_hardsphere(xp.linalg.norm(q, axis=1), settings["radius_nm"], settings["volume_fraction"], xp)
+    if factor.kind in ("table", "hardsphere"):
+        coordinates = q[:, :2] if settings.get("radial") == "rho" else q
+        return _radial_weights(factor.kind, settings, xp.linalg.norm(coordinates, axis=1), xp)
     if factor.kind.startswith("trial_"):
         from ._structure_positional_trial import weights
 

@@ -42,6 +42,8 @@ class _Nodes:
     target_omega: np.ndarray | None = None
     n_angles: int = 0
     reasons: object = None
+    ring_rho: object = None
+    ring_q: object = None
 
 
 def _polar_targets(cp, output, energy):
@@ -107,7 +109,8 @@ def _nodes(cp, rays, output, poses, energy, *, nodes, byte_limit):
         chi = cp.arctan2(q @ e1, q @ electric)
         return _Nodes(q_source.reshape(-1, 3), h_source.reshape(-1, 3), source_live.ravel(),
                       None, electric, shape, inverse.ravel(), chi.ravel(), live.ravel(),
-                      None if omega is None else omega.ravel(), nodes)
+                      None if omega is None else omega.ravel(), nodes,
+                      ring_rho=rings, ring_q=cp.hypot(rings, dz))
     return _Nodes(q.reshape(-1, 3), h.reshape(-1, 3), live.ravel(),
                   None if omega is None else omega.ravel(), electric, shape)
 
@@ -258,26 +261,72 @@ def _measure(cp, wavelengths, host_column, runtime, morphology, plan, occupied, 
     return powers
 
 
+def _required_rings(xp, nodes, counts, *, partial):
+    eligible = counts > 0 if partial else counts == nodes.n_angles
+    targets = xp.zeros(len(counts), dtype=xp.bool_)
+    targets[nodes.target_map[nodes.target_live]] = True
+    return eligible & targets
+
+
+def _ring_radius(xp, nodes, coordinate):
+    stored = getattr(nodes, "ring_" + coordinate, None)
+    if stored is not None:
+        return stored
+    # Old banks have no pre-expansion coordinate. The first signed sample
+    # supplies one deterministic radius, including when angles straddle an ULP.
+    first = nodes.q[::nodes.n_angles]
+    radius = xp.hypot(first[:, 0], first[:, 1])
+    return radius if coordinate == "rho" else xp.hypot(radius, first[:, 2])
+
+
+def _check_factors(xp, plan, factors, *, partial):
+    strict = [factor for factor in factors if factor.kind == "table" and dict(factor.parameters)["tail"] is None]
+    if not strict:
+        return
+    for energy, nodes in plan.grid.items():
+        valid = xp.concatenate([tile.reason == 0 for tile in plan.tiles(energy, xp)])
+        if nodes.n_angles:
+            counts = valid.reshape(-1, nodes.n_angles).sum(axis=1)
+            required = _required_rings(xp, nodes, counts, partial=partial)
+            for factor in strict:
+                settings = dict(factor.parameters)
+                coordinate = _ring_radius(xp, nodes, settings["radial"])
+                structure._radial_weights("table", settings, coordinate[required], xp)
+        else:
+            for factor in strict:
+                structure._weights(factor, nodes.q[valid], xp)
+
+
 def _weighted(cp, nodes, power, factor, *, partial=False):
     source_valid = cp.isfinite(power[0] if nodes.n_angles else power)
-    weight = cp.zeros(len(nodes.q), dtype=cp.float64)
-    weight[source_valid] = structure._weights(factor, nodes.q[source_valid], cp)
     if not nodes.n_angles:
+        weight = cp.zeros(len(nodes.q), dtype=cp.float64)
+        weight[source_valid] = structure._weights(factor, nodes.q[source_valid], cp)
         return (power * weight).reshape(nodes.shape)
+    counts = source_valid.reshape(-1, nodes.n_angles).sum(axis=1)
+    required = _required_rings(cp, nodes, counts, partial=partial)
+    if factor.kind in ("unity", "table", "hardsphere"):
+        settings = dict(factor.parameters)
+        radius = _ring_radius(cp, nodes, settings.get("radial", "q"))
+        weight = cp.zeros(len(counts), dtype=cp.float64)
+        weight[required] = structure._radial_weights(factor.kind, settings, radius[required], cp)
+        w = weight[:, None]
+    else:
+        selected = (source_valid.reshape(-1, nodes.n_angles) & required[:, None]).ravel()
+        weight = cp.zeros(len(nodes.q), dtype=cp.float64)
+        weight[selected] = structure._weights(factor, nodes.q[selected], cp)
+        w = weight.reshape(-1, nodes.n_angles)
     beta = cp.arange(nodes.n_angles, dtype=cp.float64)*(2*np.pi/nodes.n_angles)
     x, y, z = (plane.reshape(-1, nodes.n_angles) for plane in power)
-    w = weight.reshape(-1, nodes.n_angles)
     a, b, c = (x+y)/2, (x-y)/2, z/2
     terms = cp.stack((a, b*cp.cos(2*beta) + c*cp.sin(2*beta),
                       b*cp.sin(2*beta) - c*cp.cos(2*beta)))
-    counts = source_valid.reshape(-1, nodes.n_angles).sum(axis=1)
-    valid = counts > 0 if partial else counts == nodes.n_angles
     h0, hc, hs = cp.nansum(terms*w, axis=2) / cp.maximum(counts, 1)
     source = nodes.target_map
     result = h0[source] + hc[source]*cp.cos(2*nodes.chi) + hs[source]*cp.sin(2*nodes.chi)
     if nodes.target_omega is not None:
         result *= nodes.target_omega
-    return cp.where(nodes.target_live & valid[source], result, cp.nan).reshape(nodes.shape)
+    return cp.where(nodes.target_live & required[source], result, cp.nan).reshape(nodes.shape)
 
 
 @dataclass
@@ -363,12 +412,7 @@ def prepare_response(runtime, morphology, cp, host, *, max_bytes=_DEFAULT_BYTES,
     plan = _Endpoints(rays, grid)
     # The q cap chooses detector pixels or reduced bins. Keep their source donors.
     rays.q_max = None
-    for factor in factors:
-        if factor.kind == "table" and dict(factor.parameters)["tail"] is None:
-            for energy in distinct:
-                samples = grid[energy]
-                for tile in plan.tiles(energy, cp):
-                    structure._weights(factor, samples.q[tile.span][tile.reason == 0], cp)
+    _check_factors(cp, plan, factors, partial=bool(morphology.RotMask))
     recorder = runtime._segment_recorder(morphology, cp)
     node_bytes = sum(value.nbytes for item in grid.values() for value in vars(item).values()
                      if hasattr(value, "nbytes"))
