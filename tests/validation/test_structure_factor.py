@@ -47,6 +47,56 @@ def test_finite_geometry_and_radial_bounds():
     assert sf.table(q_nm_inv=[0, .5], values=[1, 2], radial="rho").evaluate([.5, 0, 4]) == 2
 
 
+def test_one_site_phase_bypass_preserves_finite_grating(monkeypatch):
+    def unexpected_phase(*args):
+        pytest.fail("One-site weights entered the phase evaluator")
+
+    monkeypatch.setattr(sf, "_phase_power", unexpected_phase)
+    q = np.array([[[0., 0., 0.], [0., 0., -np.pi/4]],
+                  [[-.17, .32, -.38], [.09, -.22, .13]]])
+    explicit = sf.from_coordinates(xyz_nm=[[3., -9., 4.]])
+    weights = explicit.evaluate(q)
+    np.testing.assert_array_equal(weights, np.ones((2, 2)))
+    assert weights.dtype == np.float64
+    np.testing.assert_array_equal(explicit.evaluate(np.empty((0, 3))), np.empty(0))
+
+    line_vectors = np.array([[4., 0., 2.]])
+    for vectors, repeats, basis in (
+        (line_vectors, (4,), [.375]),
+        (np.array([[4., 0., 2.], [1., 5., -.3], [.9, .6, 4.]]), (3, 2, 4), [.25, .5, .75]),
+    ):
+        factor = sf.lattice(vectors_nm=vectors, repeats=repeats, fractional_basis=[basis])
+        sites = (np.indices(repeats).reshape(len(repeats), -1).T + basis) @ vectors
+        oracle = abs(np.exp(-1j * (q @ sites.T)).sum(axis=-1))**2 / len(sites)
+        achieved = factor.evaluate(q)
+        assert factor.record()["fractional_basis"] == (tuple(basis),)
+        assert achieved[0, 0] == len(sites)
+        np.testing.assert_allclose(achieved, oracle, rtol=1e-13, atol=1e-13)
+    assert sf.lattice(vectors_nm=line_vectors, repeats=4,
+                      fractional_basis=[[.375]]).evaluate(q[0, 1]) < 1e-28
+
+
+def test_phase_bypass_keeps_multisite_extinction_and_input_validation():
+    vectors = [[4., 0., 2.]]
+    factor = sf.lattice(vectors_nm=vectors, repeats=(1,), fractional_basis=[[0.], [.5]])
+    q = np.array([[0., 0., 0.], [0., 0., -np.pi]])
+    achieved = factor.evaluate(q)
+    assert achieved[0] == 2
+    assert achieved[1] < 1e-28
+    np.testing.assert_array_equal(achieved, sf.from_coordinates(xyz_nm=[[0., 0., 0.], [2., 0., 1.]]).evaluate(q))
+
+    for invalid in ([], [[np.nan, 0., 0.]], [[1., 2.]]):
+        with pytest.raises(ValueError, match="finite coordinates"):
+            sf.from_coordinates(xyz_nm=invalid)
+    for invalid in ([], [[np.inf]], [[.5, .5]], [[1.]], [[.5], [.5]]):
+        with pytest.raises(ValueError, match="fractional_basis|Fractional basis"):
+            sf.lattice(vectors_nm=vectors, repeats=(2,), fractional_basis=invalid)
+    single = sf.from_coordinates(xyz_nm=[[3., -9., 4.]])
+    for invalid in ([.2, .3], [.2, .3, np.nan]):
+        with pytest.raises(ValueError, match="finite signed q"):
+            single.evaluate(invalid)
+
+
 def test_hardsphere_direct_correlation():
     from numpy.polynomial.legendre import leggauss
     q = np.geomspace(.0001, 30, 124)

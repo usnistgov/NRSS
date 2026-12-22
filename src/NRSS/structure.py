@@ -248,11 +248,19 @@ def _weights(factor, q, xp):
     if factor.kind == "unity":
         return xp.ones(len(q), dtype=xp.float64)
     if factor.kind == "coordinates":
-        return _phase_power(q, xp.asarray(settings["xyz_nm"]), xp)
+        points = settings["xyz_nm"]
+        if len(points) == 1:
+            return xp.ones(len(q), dtype=xp.float64)
+        return _phase_power(q, xp.asarray(points), xp)
     if factor.kind == "lattice":
         vectors = xp.asarray(settings["vectors_nm"])
-        basis = xp.asarray(settings["fractional_basis"]) @ vectors
-        return _lattice_chains(xp,q @ vectors.T,xp.asarray(settings["repeats"])) * _phase_power(q, basis, xp)
+        chains = _lattice_chains(xp, q @ vectors.T, xp.asarray(settings["repeats"]))
+        fractions = settings["fractional_basis"]
+        # One site has unit phase power for any finite q, regardless of its offset.
+        if len(fractions) == 1:
+            return chains
+        basis = xp.asarray(fractions) @ vectors
+        return chains * _phase_power(q, basis, xp)
     if factor.kind == "table":
         radial = q if settings["radial"] == "q" else q[:, :2]
         rho = xp.linalg.norm(radial, axis=1)
