@@ -202,6 +202,7 @@ def capture(morph, host, *, max_bytes, factors, packed=True):
         powers = {e: _local_powers(xp, None, i, e, plan, route="radial_born", workspace=None, sampler=sampler)
                   for i, e in enumerate(distinct)}
         sampling = {"method": "radial_born", "precision": "complex128",
+                    "coverage": "recorded_measurement_support", "spherical_covariance": not morph._uses_fixed_euler,
                     "origin": "radial_profile_center", "profile_arrays_copied_bytes": morph._copy_bytes,
                     "calibration_upload_bytes": morph._optics_upload_bytes, "knots": morph._data["phi"].shape[-1],
                     "optical_azimuth_samples": nodes}

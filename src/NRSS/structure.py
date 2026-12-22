@@ -322,13 +322,16 @@ def _prepare_inputs(morph,host,max_bytes):
     return runtime,cp,host
 
 
-def prepare(morph, *, host, for_factors=(), max_bytes=256*2**20, annuli=None):
-    """Retain fixed point powers or smooth transverse annulus harmonics."""
+def prepare(morph, *, host, for_factors=(), max_bytes=256*2**20, annuli=None, sampling=None):
+    """Retain ray powers or annulus harmonics with optional explicit compact sampling."""
     from .backends._cupy_structure import prepare_response
+    from .backends._cupy_structure_options import normalize_sampling
     from ._structure_response import PreparedResponse
 
     factors = tuple(_decode(factor) for factor in for_factors)
     radial = getattr(morph, "_prepare_radial_response", None)
+    sampling = normalize_sampling(sampling, morph._backend_options, annuli=annuli is not None,
+                                  radial=radial is not None)
     if radial is not None:
         return radial(host, factors=factors, max_bytes=max_bytes, annuli=annuli)
     runtime,cp,host = _prepare_inputs(morph,host,max_bytes)
@@ -336,7 +339,7 @@ def prepare(morph, *, host, for_factors=(), max_bytes=256*2**20, annuli=None):
         from ._structure_annuli import prepare as prepare_annuli
 
         return prepare_annuli(morph,host,cp,annuli,max_bytes,factors=factors)
-    source = prepare_response(runtime, morph, cp, host, max_bytes=max_bytes, factors=factors)
+    source = prepare_response(runtime, morph, cp, host, max_bytes=max_bytes, factors=factors, sampling=sampling)
     return PreparedResponse.from_source(source, host)
 
 
@@ -347,12 +350,17 @@ def load(path, *, max_bytes=256*2**20):
     return PreparedResponse.load(path, max_bytes=max_bytes)
 
 
-def stream(morph, *, factors, host, sink, max_bytes=256*2**20, annuli=None):
+def stream(morph, *, factors, host, sink, max_bytes=256*2**20, annuli=None, sampling=None,
+           positional_samples=None, resolution="unchecked", replay="cpu"):
     """Deliver ordered packings. Annuli prepare one optical block at a time."""
     packings = tuple(_decode(factor) for factor in factors)
     if annuli is not None:
         from ._structure_annuli import stream as stream_annuli
+        from .backends._cupy_structure_options import normalize_sampling
 
+        normalize_sampling(sampling, morph._backend_options, annuli=True)
+        if positional_samples is not None or resolution != "unchecked" or replay != "cpu":
+            raise ValueError("Annulus streaming has its own quadrature. Use a retained bank for optional CuPy replay.")
         if hasattr(morph, "_prepare_radial_response"):
             cp = morph._xp
         else:
@@ -360,6 +368,7 @@ def stream(morph, *, factors, host, sink, max_bytes=256*2**20, annuli=None):
         if packings:
             stream_annuli(morph,host,cp,annuli,max_bytes,packings,sink)
         return
-    with prepare(morph, host=host, for_factors=packings, max_bytes=max_bytes) as response:
-        for packing, result in response.iter_apply(packings):
+    with prepare(morph, host=host, for_factors=packings, max_bytes=max_bytes, sampling=sampling) as response:
+        for packing, result in response.iter_apply(packings, replay=replay, positional_samples=positional_samples,
+                                                   resolution=resolution, max_bytes=max_bytes):
             sink(packing, result)

@@ -1,7 +1,43 @@
 """Preflight for the finite coherent Born operator."""
 
+from numbers import Integral
+
 from .contracts import BackendOptionError
 from ._optical_coefficients import euler_coefficients
+
+
+def normalize_sampling(sampling, options, *, annuli=False, radial=False):
+    if sampling not in (None, "exact", "compact", "compact_slab"):
+        raise BackendOptionError("Choose structure sampling 'exact', 'compact' or 'compact_slab'.")
+    if sampling in (None, "exact"):
+        return sampling
+    if annuli or radial:
+        raise BackendOptionError("Compact FFT sampling requires a Cartesian ray observation. Use exact sampling.")
+    if options.get("result_layout", "detector") != "detector":
+        raise BackendOptionError("Compact sampling requires detector output. Use exact sampling for reductions.")
+    if sampling == "compact_slab" and (options.get("detector", {}).get("kind") != "physical"
+            or options.get("powder") == "2d" or "sample_rotation_angles" in options):
+        raise BackendOptionError("Compact slab sampling requires a fixed physical point panel.")
+    return sampling
+
+
+def split_options(options, *, annuli=False):
+    count = options.get("structure_positional_samples")
+    resolution = options.get("structure_resolution", "unchecked")
+    if resolution not in ("unchecked", "check", "strict"):
+        raise BackendOptionError("Choose structure_resolution 'unchecked', 'check' or 'strict'.")
+    if count is None:
+        if resolution != "unchecked":
+            raise BackendOptionError("structure_resolution requires structure_positional_samples.")
+        return None, resolution
+    if (not isinstance(count, Integral) or isinstance(count, bool)
+            or count < options.get("powder_azimuth_samples", 180)):
+        raise BackendOptionError("Positional angular samples must be an integer at least as large as the optical order.")
+    if (annuli or options.get("powder") != "2d" or options.get("detector", {}).get("kind") != "physical"
+            or options.get("result_layout", "detector") != "detector" or "sample_rotation_angles" in options
+            or tuple(options.get("k_in", (0., 0., 1.))) != (0., 0., 1.)):
+        raise BackendOptionError("Split powder requires a normal-incidence physical 2D powder detector.")
+    return int(count), resolution
 
 
 def check_options(options):

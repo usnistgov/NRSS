@@ -123,6 +123,9 @@ _BACKEND_ARRAY_CONTRACTS = {
             "structure_factor",
             "structure_host",
             "structure_annuli",
+            "structure_sampling",
+            "structure_positional_samples",
+            "structure_resolution",
             "powder",
             "powder_axis",
             "powder_normal",
@@ -790,6 +793,22 @@ def normalize_backend_options(
         normalized_options.update(selected)
         if selected:
             check_options(normalized_options)
+    if "structure_sampling" in options:
+        from ._cupy_structure_options import normalize_sampling
+
+        if "structure_factor" not in normalized_options:
+            raise BackendOptionError("structure_sampling requires an active finite structure factor.")
+        normalized_options["structure_sampling"] = normalize_sampling(
+            options["structure_sampling"], normalized_options, annuli="structure_annuli" in options,
+        )
+    if options.keys() & {"structure_positional_samples", "structure_resolution"}:
+        from ._cupy_structure_options import split_options
+
+        if "structure_factor" not in normalized_options:
+            raise BackendOptionError("Split powder requires an active finite structure factor.")
+        normalized_options.update({key: options[key] for key in ("structure_positional_samples", "structure_resolution")
+                                   if key in options})
+        split_options(normalized_options, annuli="structure_annuli" in options)
     if "structure_annuli" in options:
         from .._structure_annuli import normalize,validate_options
 

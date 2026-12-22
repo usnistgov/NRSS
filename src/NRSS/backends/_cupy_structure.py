@@ -17,7 +17,7 @@ from ._cupy_structure_fields import (
     occupied_tensor, signed_ray_tensor, signed_ring_tensor, signed_tensor, signed_workspace_minimum,
     spatial_basis, tensor_rows,
 )
-from ._cupy_structure_options import check_morphology, check_options, host_coefficients
+from ._cupy_structure_options import check_morphology, check_options, host_coefficients, normalize_sampling
 
 
 _TILE = 4096
@@ -230,9 +230,13 @@ def _exact_workspace(route, occupied, available, *, requested, headroom, source_
 
 
 def _measure(cp, wavelengths, host_column, runtime, morphology, plan, occupied, recorder, *,
-             byte_limit, requested, headroom):
+             byte_limit, requested, headroom, sampling):
     route = _point_route(plan, occupied)
-    planner = _trial_compact.get()
+    planner = _trial_compact.get() if sampling is None else None
+    if sampling in ("compact", "compact_slab"):
+        from ._cupy_structure_compact import _Planner
+
+        planner = _Planner("band_slab" if sampling == "compact_slab" else "compact", slab=16)
     sampler = None if planner is None else planner(cp, morphology, plan, occupied, byte_limit)
     if sampler is None:
         source_bytes = _source_bytes(morphology, occupied)
@@ -361,12 +365,15 @@ class _Response:
     sampling: dict
     source_metadata: dict | None = None
 
-    def result(self, factor):
+    def result(self, factor, *, panels=None, spin_provenance=None):
         cp = self.cp
         morph = self.morphology
         result = []
         for i, energy in enumerate(self.energies):
-            panel = _weighted(cp, self.grid[energy], self.powers[energy], factor, partial=bool(morph.RotMask))
+            if panels is None:
+                panel = _weighted(cp, self.grid[energy], self.powers[energy], factor, partial=bool(morph.RotMask))
+            else:
+                panel = panels[energy]
             result.append(panel if self.poses is not None else self.output.finish(self.runtime, cp, panel, i))
         data = cp.stack(result)
         if cp is not np and self.runtime._result_residency(morph) == "host":
@@ -381,6 +388,8 @@ class _Response:
             ray_metadata["occupied_origin"] = self.source_metadata["origin"]
         attrs = {"structure_factor": json_record(factor.record()), "structure_normalization": "per_site",
                  "finite_sampling": self.sampling["method"], "finite_provenance": json_record(self.sampling)}
+        if spin_provenance is not None:
+            attrs["spin_replay"] = spin_provenance
         if self.poses is not None:
             labels = cp.arange(len(self.rays.support_columns))
             counts = cp.stack([(self.grid[e].reasons.reshape(len(self.poses.angles), -1, 1) == labels).sum(axis=1)
@@ -406,8 +415,9 @@ class _Response:
         return result
 
 
-def prepare_response(runtime, morphology, cp, host, *, max_bytes=_DEFAULT_BYTES, factors=()):
+def prepare_response(runtime, morphology, cp, host, *, max_bytes=_DEFAULT_BYTES, factors=(), sampling=None):
     options = morphology._backend_options
+    sampling = normalize_sampling(sampling, options)
     check_options(options)
     check_morphology(morphology, host)
     if isinstance(host, int):
@@ -446,7 +456,7 @@ def prepare_response(runtime, morphology, cp, host, *, max_bytes=_DEFAULT_BYTES,
     powers = _measure(cp, distinct, host_coefficients(morphology, host, distinct), runtime,
                       morphology, plan, occupied, recorder,
                       byte_limit=limit-node_bytes-power_bytes-3*result_bytes,
-                      requested=int(max_bytes), headroom=headroom)
+                      requested=int(max_bytes), headroom=headroom, sampling=sampling)
     seconds, segments, method = recorder.finalize()
     if recorder.selected_segments:
         morphology._backend_timings = dict(measurement=method, selected_segments=list(recorder.selected_segments),
@@ -468,8 +478,19 @@ def run_structure(runtime, morphology, cp, *, return_xarray):
                      _DEFAULT_BYTES,factors=(factor,)) as response:
             result = AnnularResult(next(iter_apply(response._meta,response._payloads,(factor,),xp=cp)))
     else:
-        response = prepare_response(runtime, morphology, cp, options["structure_host"], factors=(factor,))
-        result = response.result(factor)
+        response = prepare_response(runtime, morphology, cp, options["structure_host"],
+                                    factors=(factor,), sampling=options.get("structure_sampling"))
+        count = options.get("structure_positional_samples")
+        if count is None:
+            result = response.result(factor)
+        else:
+            from .._structure_response import PreparedResponse
+            from .._structure_spin_trial import SpinReplay
+
+            with PreparedResponse.from_source(response, options["structure_host"]) as bank:
+                split = SpinReplay(bank, count=count, xp=cp, resolution=options.get("structure_resolution", "unchecked"))
+                panels, provenance = split._evaluate(factor)
+                result = response.result(factor, panels=panels, spin_provenance=provenance)
     morphology._backend_result = result
     morphology.scatteringPattern = result
     morphology._simulated = True

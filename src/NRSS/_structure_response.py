@@ -182,17 +182,21 @@ class PreparedResponse:
         ):
             raise ValueError("The response lacks the requested signed specimen-frame nodes.")
 
-    def _replay_module(self, replay):
+    def _replay_module(self, replay, *, split=False):
         if replay == "cpu":
             return np
-        if replay == "cupy" and self._meta["payload"] == _ANNULAR_PAYLOAD:
+        if replay == "cupy" and (split or self._meta["payload"] == _ANNULAR_PAYLOAD):
             from .backends.cupy_rsoxs import require_cupy_modules
 
             return require_cupy_modules()[0]
-        raise ValueError("Use replay='cpu', or replay='cupy' for a transverse annulus response.")
+        raise ValueError("Use replay='cpu', or replay='cupy' with annuli or explicit positional sampling.")
 
-    def apply(self, factor, *, replay="cpu"):
-        """Apply a packing, optionally replaying transverse annuli with CuPy."""
+    def apply(self, factor, *, replay="cpu", positional_samples=None, resolution="unchecked", max_bytes=256*2**20):
+        """Apply a packing on the captured nodes or on an explicit finer angular grid."""
+        if positional_samples is not None:
+            return self._split(positional_samples, replay, resolution, max_bytes).apply(factor)
+        if resolution != "unchecked":
+            raise ValueError("A split resolution check requires positional_samples.")
         self._live()
         factor = structure._decode(factor)
         xp = self._replay_module(replay)
@@ -223,8 +227,22 @@ class PreparedResponse:
             return xr.Dataset(data, coords=coords, attrs=attrs)
         return xr.DataArray(result, dims=dims, coords=coords, attrs=attrs)
 
-    def iter_apply(self, factors, *, replay="cpu"):
+    def _split(self, count, replay, resolution, max_bytes):
+        from ._structure_spin_trial import SpinReplay
+
+        return SpinReplay(self, count=count, resolution=resolution, max_bytes=max_bytes,
+                          xp=self._replay_module(replay, split=True))
+
+    def iter_apply(self, factors, *, replay="cpu", positional_samples=None, resolution="unchecked",
+                   max_bytes=256*2**20):
         """Yield independent results in input order using bounded batches."""
+        if positional_samples is not None:
+            split = self._split(positional_samples, replay, resolution, max_bytes)
+            for factor in factors:
+                yield factor, split.apply(factor)
+            return
+        if resolution != "unchecked":
+            raise ValueError("A split resolution check requires positional_samples.")
         self._live()
         xp = self._replay_module(replay)
         if self._meta["payload"] == _ANNULAR_PAYLOAD:

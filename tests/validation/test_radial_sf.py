@@ -1,6 +1,8 @@
 """Retain a real radial -> prepared NRSS -> SF test on the maintained GPU lane.
 Use the live public API plus the independent reference. Adapt bindings to final names.
 """
+import json
+
 import numpy as np
 import pytest
 from NRSS import structure as sf
@@ -43,6 +45,13 @@ def test_radial_matrix_to_nonplanar_structure_factor_and_saved_bank(tmp_path,spi
     with sf.load(path) as saved:
         check(saved.apply(pack),expected)
         check(saved.apply(single),one)
+        if spin:
+            for replay in ("cpu", "cupy"):
+                split = saved.apply(pack, positional_samples=512, replay=replay, resolution="strict")
+                check(split, expected)
+                report = json.loads(split.attrs["spin_replay"])["resolution"]
+                assert report["positional"] == report["optical"] == "passed"
+                assert len(report["probes"]) == 2
     assert np.nanmax(abs(expected-one)) > .02*np.nanmax(one)
 
 

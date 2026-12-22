@@ -1,4 +1,4 @@
-"""Active-only compact finite structure-factor experiment."""
+"""Explicit compact samplers for finite structure-factor observations."""
 
 from collections import Counter
 from contextlib import contextmanager
@@ -45,6 +45,8 @@ class _Planner:
 
         native = rays.detector.beam_aligned and all(exact_lateral(nodes) for nodes in grid.values())
         mode = self.mode
+        if mode == "compact":
+            mode = "native" if native else "band"
         if mode == "auto":
             if native:
                 mode = "native"
@@ -64,7 +66,7 @@ class _Planner:
                                    for field in morph._material_array_fields(m).values())
             for m in morph.materials.values()
         )):
-            raise ValueError("Slab source trial requires host-resident float32 Euler or isotropic inputs.")
+            raise ValueError("Compact slab sampling requires host-resident float32 Euler or isotropic inputs.")
         self.receipt["eligibility_s"] = time.perf_counter()-started
         return _Compact(cp, morph, endpoints, shape, available, mode, self.slab, self.receipt)
 
