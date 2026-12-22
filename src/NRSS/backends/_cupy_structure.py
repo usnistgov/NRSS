@@ -14,7 +14,8 @@ from ._cupy_observations import PosePlan
 from ._cupy_powder import PowderOutput
 from ._cupy_rays import FourierRayPlan, _cross_powers, _intensity, _polarized_field
 from ._cupy_structure_fields import (
-    occupied_tensor, signed_ray_tensor, signed_ring_tensor, signed_tensor, spatial_basis, tensor_rows,
+    occupied_tensor, signed_ray_tensor, signed_ring_tensor, signed_tensor, signed_workspace_minimum,
+    spatial_basis, tensor_rows,
 )
 from ._cupy_structure_options import check_morphology, check_options, host_coefficients
 
@@ -212,20 +213,35 @@ def _source_bytes(morphology, occupied):
     return math.prod(occupied)*(72*morphology.numMaterial + 3*6*16 + 6*8)
 
 
-def _measure(cp, wavelengths, host_column, runtime, morphology, plan, occupied, recorder, *, byte_limit):
+def _exact_workspace(route, occupied, available, *, requested, headroom, source_bytes, output_bytes):
+    minimum = signed_workspace_minimum(route, occupied)
+    if available < minimum:
+        needed = source_bytes + output_bytes + minimum
+        advice = ("Use a smaller motif or a qualified explicit compact sampling mode."
+                  if needed > headroom else
+                  f"Use sf.prepare with max_bytes at least {needed}, or reduce the motif or observation.")
+        raise ValueError(
+            f"Exact finite sampling ({route}) needs {source_bytes} source bytes, "
+            f"{output_bytes} node, retained and output bytes, and {minimum} bytes for one signed tile. "
+            f"Requested max_bytes={requested}, free-memory allowance={headroom}, "
+            f"effective cap={min(requested,headroom)}, and available signed tile bytes={available}. {advice}"
+        )
+    return min(available, max(_WORKSPACE, minimum))
+
+
+def _measure(cp, wavelengths, host_column, runtime, morphology, plan, occupied, recorder, *,
+             byte_limit, requested, headroom):
     route = _point_route(plan, occupied)
-    nz, ny, nx = occupied
-    min_tile = max(1024*32, 2*(32*(nx+ny+nx*ny)+96*ny*nx+32*nz))
     planner = _trial_compact.get()
     sampler = None if planner is None else planner(cp, morphology, plan, occupied, byte_limit)
     if sampler is None:
-        available = byte_limit - _source_bytes(morphology, occupied)
+        source_bytes = _source_bytes(morphology, occupied)
+        output_bytes = min(requested,headroom) - byte_limit
         if route == "ring_sum":
-            available -= 96 * max(len(g.q) for g in plan.grid.values())
-        workspace = min(_WORKSPACE, available)
-        if workspace < min_tile:
-            raise ValueError("Accurate finite point sampling exceeds the memory budget for the basis and one signed tile. "
-                             "Increase max_bytes or reduce the motif or observation size.")
+            output_bytes += 96 * max(len(g.q) for g in plan.grid.values())
+        available = min(requested,headroom) - source_bytes - output_bytes
+        workspace = _exact_workspace(route,occupied,available,requested=requested,headroom=headroom,
+                                     source_bytes=source_bytes,output_bytes=output_bytes)
         basis = recorder.measure("basis_build", lambda: spatial_basis(
             runtime, morphology, cp, wavelengths, host_column, recorder,
         ))
@@ -414,7 +430,8 @@ def prepare_response(runtime, morphology, cp, host, *, max_bytes=_DEFAULT_BYTES,
                                 runtime._result_layout(morphology), padding, rays)
     nodes = options.get("powder_azimuth_samples", 180) if options.get("powder") == "2d" else 0
     # Cap the entire collection, including q and all response components.
-    limit = min(int(max_bytes), cp.cuda.runtime.memGetInfo()[0]//3)
+    headroom = cp.cuda.runtime.memGetInfo()[0]//3
+    limit = min(int(max_bytes), headroom)
     grid = {energy: _nodes(cp, rays, output, poses, energy, nodes=nodes,
                           byte_limit=limit//len(distinct)) for energy in distinct}
     plan = _Endpoints(rays, grid)
@@ -428,7 +445,8 @@ def prepare_response(runtime, morphology, cp, host, *, max_bytes=_DEFAULT_BYTES,
     power_bytes = sum(len(g.q)*(25 if g.n_angles else 9) for g in grid.values())
     powers = _measure(cp, distinct, host_coefficients(morphology, host, distinct), runtime,
                       morphology, plan, occupied, recorder,
-                      byte_limit=limit-node_bytes-power_bytes-3*result_bytes)
+                      byte_limit=limit-node_bytes-power_bytes-3*result_bytes,
+                      requested=int(max_bytes), headroom=headroom)
     seconds, segments, method = recorder.finalize()
     if recorder.selected_segments:
         morphology._backend_timings = dict(measurement=method, selected_segments=list(recorder.selected_segments),

@@ -29,6 +29,29 @@ def occupied_tensor(cp, basis, index, pitch):
     return xyz, tensor[:, live]
 
 
+def _ray_scratch(shape, components):
+    nz, ny, nx = shape
+    return 32*(nx+ny+nz) + 16*components*(nx*ny+nx+1)
+
+
+def _ring_scratch(shape, components):
+    nz, ny, nx = shape
+    per_ray = 64*(nx+ny+nx*ny)
+    per_ring = 32*(components*ny*nx+nz)
+    return per_ray, per_ring
+
+
+def signed_workspace_minimum(route, shape):
+    """Minimum transient storage for one contraction at the requested occupied shape."""
+    if route == "signed_sum":
+        return 1024*32
+    if route == "ray_sum":
+        return _ray_scratch(shape, 6)
+    if route == "ring_sum":
+        return sum(_ring_scratch(shape, 6))
+    raise ValueError(f"Unknown signed tensor executor {route!r}.")
+
+
 def signed_tensor(cp, q, xyz, voxel_tensor, *, workspace_bytes=16*2**20):
     result = cp.zeros((6, len(q)), dtype=cp.complex128)
     rays = min(512, max(1, workspace_bytes//(1024*32)))
@@ -45,7 +68,7 @@ def signed_ray_tensor(cp, q, rows, pitch, *, workspace_bytes=16*2**20):
     """Contract centered spatial rows for independent, signed Ewald rays."""
     nz, ny, nx, components = rows.shape
     axes = [(cp.arange(n, dtype=cp.float64) - (n-1)/2)*pitch for n in (nx, ny, nz)]
-    per_ray = 32*(nx+ny+nz)+16*components*(nx*ny+nx+1)
+    per_ray = _ray_scratch((nz,ny,nx), components)
     block = max(1, min(512, workspace_bytes//per_ray))
     result = cp.empty((len(q), components), dtype=cp.complex128)
     for first in range(0, len(q), block):
@@ -62,9 +85,9 @@ def signed_ring_tensor(cp, q, tensor, pitch, *, workspace_bytes=16*2**20):
     nz, ny, nx = tensor.shape[1:]
     z, y, x = [(cp.arange(n, dtype=cp.float64) - (n - 1)/2)*pitch for n in (nz, ny, nx)]
     rows = cp.ascontiguousarray(tensor.transpose(1, 2, 3, 0)).reshape(nz, -1)
-    per_ray = 32*(nx+ny+nx*ny)
-    rays_per_tile = min(512, max(1, workspace_bytes//(2*per_ray)))
-    rings_per_tile = min(len(q), max(1, workspace_bytes//(32*ny*nx*6+32*nz)))
+    per_ray, per_ring = _ring_scratch((nz,ny,nx), tensor.shape[0])
+    rays_per_tile = min(512, q.shape[1], max(1, (workspace_bytes-per_ring)//per_ray))
+    rings_per_tile = min(len(q), max(1, (workspace_bytes-rays_per_tile*per_ray)//per_ring))
     result = cp.empty((len(q), q.shape[1], 6), dtype=cp.complex128)
     for first in range(0, len(q), rings_per_tile):
         ring_q = q[first:first+rings_per_tile]

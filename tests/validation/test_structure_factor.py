@@ -297,3 +297,33 @@ def test_prepared_snapshot_checksums_and_ownership(tmp_path):
         ds[0, 0] += 1.
     with pytest.raises(ValueError, match="checksum mismatch"):
         sf.load(path)
+
+
+@pytest.mark.parametrize("size", [82, 83, 255, 256, 300])
+@pytest.mark.parametrize("route", ["signed_sum", "ray_sum", "ring_sum"])
+def test_exact_workspace_admits_minimum_for_occupied_shape(size, route):
+    from NRSS.backends._cupy_structure import _exact_workspace
+    from NRSS.backends._cupy_structure_fields import signed_workspace_minimum
+
+    shape = (7, size, size)
+    required = signed_workspace_minimum(route, shape)
+    source = np.prod(shape) * 480
+    outputs = 8192
+    budget = source + outputs + required
+    values = dict(requested=budget, headroom=budget, source_bytes=source, output_bytes=outputs)
+    assert _exact_workspace(route, shape, required, **values) == required
+    with pytest.raises(ValueError, match="available signed tile bytes"):
+        _exact_workspace(route, shape, required-1, **dict(values, headroom=budget-1))
+
+
+def test_large_ring_bounded_budget_uses_more_than_normal_scratch_target():
+    from NRSS.backends._cupy_structure import _WORKSPACE, _exact_workspace
+    from NRSS.backends._cupy_structure_fields import signed_workspace_minimum
+
+    shape = (300, 300, 300)
+    minimum = signed_workspace_minimum("ring_sum", shape)
+    assert minimum > _WORKSPACE
+    total = 14*2**30
+    source = 300**3 * 480
+    assert _exact_workspace("ring_sum", shape, total-source, requested=total, headroom=total,
+                            source_bytes=source, output_bytes=0) == minimum
