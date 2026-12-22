@@ -197,3 +197,67 @@ def test_specimen_nyquist_rotates_with_generated_orders():
         assert axial[key].item() == 0.
         assert diagonal[key].item() > 0.
         np.testing.assert_allclose(diagonal[key]/coarse_pitch**6,reference[key]/fine_pitch**6,rtol=1e-12)
+
+
+def test_radial_signed_orders_absolute_tensor_and_optical_mass():
+    from NRSS.radial import RadialMorphology
+    if __package__:
+        from . import _radial_truth as radial
+    else:
+        import _radial_truth as radial
+
+    energies = (285., 530., 285.)
+    optics = radial.optics()
+    for record in optics.values():
+        for key in ('n_e', 'n_o'):
+            record[key] = np.repeat(record[key][0], 2)
+        record['energy_eV'] = np.array([285., 530.])
+    order = -.25
+    morphology = RadialMorphology.from_radial_v1(radial.profile(order=order), optics=optics,
+                                                 config=dict(Energies=energies),
+                                                 backend_options=dict(polarization_angle_deg=17.))
+    with pytest.raises(ValueError, match="explicit external lattice"):
+        sf.orders(morphology, sf.repeat_cell(), host="exterior", q_max_nm_inv=.31)
+    d = 34.
+    p = sf.triangular(spacing_nm=d, ideal=True)
+    r = sf.periodic_lattice(vectors_nm=[[d, 0., 0.], [0., np.sqrt(3)*d, 0.]],
+                            fractional_basis=[[0., 0.], [.5, .5]])
+    result = sf.orders(morphology, p, host="exterior", q_max_nm_inv=.61)
+    rect = sf.orders(morphology, r, host="exterior", q_max_nm_inv=.61)
+    assert result.attrs["Fourier_origin"] == "radial_profile_center"
+    assert "lateral_nyquist_nm_inv" not in result.attrs
+    np.testing.assert_array_equal(result.energy, energies)
+    np.testing.assert_array_equal(result.tensor[0], result.tensor[2])
+    np.testing.assert_array_equal(result.supported[0], result.supported[2])
+    electric = np.array([np.cos(np.deg2rad(17)), np.sin(np.deg2rad(17)), 0.])
+    for i, energy in enumerate(energies):
+        mask = result.supported.values[i]
+        q = np.column_stack((result.Gx, result.Gy, result.qz[i]))
+        k = 2*np.pi*energy/HC_EV_NM
+        outgoing = q[mask]/k + [0, 0, 1]
+        np.testing.assert_allclose(np.linalg.norm(outgoing, axis=-1), 1, atol=2e-15)
+        tensor = radial.tensor(radial.CAL[0], q[mask], order=order)
+        j,k_index = np.triu_indices(3)
+        np.testing.assert_allclose(tensor[..., j, k_index], result.tensor.values[i, mask], rtol=1e-10, atol=2e-10)
+        induced = tensor @ electric
+        transverse = induced - outgoing*(induced*outgoing).sum(axis=-1, keepdims=True)
+        area = np.sqrt(3)*d*d/2
+        expected = (k*k/(4*np.pi))**2*(2*np.pi)**2/area*(abs(transverse)**2).sum(axis=-1)
+        np.testing.assert_allclose(expected, result.mass.values[i, mask], rtol=1e-10, atol=2e-12)
+    odd = (rect.h.values + rect.k.values) % 2 == 1
+    assert rect.supported.values[:, odd].any()
+    np.testing.assert_allclose(rect.mass.values[:,odd][rect.supported.values[:,odd]], 0., atol=5e-26)
+    for aperture in (None, dict(kind="physical", shape_yx=(17, 17), distance_mm=100.,
+                                pitch_mm=(6., 6.), center_px=(5.5, 7.5))):
+        a = sf.order_powder(result, q_edges_nm_inv=[0., .19, .3, .56, .7], detector=aperture,
+                            wedge_deg=76., wedge_azimuth_deg=21.)
+        b = sf.order_powder(rect, q_edges_nm_inv=[0., .19, .3, .56, .7], detector=aperture,
+                            wedge_deg=76., wedge_azimuth_deg=21.)
+        for channel in ("I", "I_para", "I_perp", "A", "coverage"):
+            np.testing.assert_allclose(a[channel], b[channel], rtol=1e-10, atol=3e-12)
+        assert np.all(a.valid.values[:,0])
+        np.testing.assert_array_equal(a.I[:,0], 0.)
+        if aperture is None:
+            assert np.isnan(a.I[:,-1]).all()
+    moved = sf.orders(morphology, sf.triangular(spacing_nm=37., ideal=True), host="exterior", q_max_nm_inv=.61)
+    assert float(moved.rho.min()) < float(result.rho.min())

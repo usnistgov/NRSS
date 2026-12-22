@@ -10,7 +10,7 @@ import xarray as xr
 from ._annular_aperture import aperture_moments, detector_planes, transverse_area
 from ._beam import BeamFrame
 from ._detector_geometry import HC_EV_NM
-from ._morphology_hdf5 import json_record
+from ._morphology_hdf5 import json_record, to_host
 from .backends._cupy_energy_basis import build_energy_basis
 from .backends._cupy_rays import _cross_powers, _polarized_field
 from .backends._cupy_structure_fields import occupied_tensor, signed_tensor, spatial_basis
@@ -82,55 +82,86 @@ def orders(morphology, periodic, *, host, q_max_nm_inv, normalization="per_site"
         raise ValueError("Use an ideal external lattice or repeat_cell to request signed orders.")
     if normalization not in ("per_site", "per_cell"):
         raise ValueError("Choose per_site or per_cell normalization.")
-    if morphology.backend != "cupy-rsoxs":
-        raise ValueError("Signed orders require the cupy-rsoxs backend.")
     opts = morphology._backend_options
-    check_options(opts)
-    check_morphology(morphology, host)
-    if (opts.get("k_in", (0., 0., 1.)) != (0., 0., 1.) or opts.get("powder", "none") != "none"
-            or any(key in opts for key in ("sample_rotation_angles", "structure_factor", "detector", "q_max",
-                                           "virtual_z_pad_to", "virtual_3d_pad_to", "interpolation"))):
+    radial = hasattr(morphology, "_prepare_radial_response")
+    if (tuple(opts.get("k_in", (0., 0., 1.))) != (0., 0., 1.) or opts.get("powder", "none") != "none"
+            or opts.keys() & {"sample_rotation_angles", "structure_factor", "detector", "q_max",
+                              "virtual_z_pad_to", "virtual_3d_pad_to", "interpolation", "structure_sampling"}):
         raise ValueError("Signed orders require an unpadded, normal-incidence unit motif and explicit order acceptance.")
-    if not (isinstance(host, int) and host > 0 or host in ("vacuum", "already_excess")):
-        raise ValueError("Choose an isotropic material ID, 'vacuum' or 'already_excess'.")
-    if isinstance(host, int):
-        morphology.check_materials()
     cap = structure._positive(q_max_nm_inv, "q_max_nm_inv")
-    runtime = morphology._backend_runtime
-    runtime._validate_supported_config(morphology)
-    from .backends._cupy_materials import validate_material_metadata
-    shape = tuple(morphology.NumZYX)
-    validate_material_metadata(morphology, shape)
-    energies = tuple(map(float, morphology.Energies))
-    pitch = float(morphology.PhysSize)
-    vectors = np.asarray(periodic.vectors_nm if periodic.vectors_nm is not None else
-                         ((shape[2]*pitch, 0, 0), (0, shape[1]*pitch, 0)))
+    if radial:
+        if periodic.vectors_nm is None:
+            raise ValueError("Radial signed orders require explicit external lattice vectors in nm.")
+        if len(morphology.case_ids) != 1 or host != "exterior":
+            raise ValueError("Radial orders require one selected case and host='exterior'.")
+        energies = tuple(map(float, morphology._config.get("Energies", ())))
+        if not energies or not all(math.isfinite(e) and e > 0. for e in energies):
+            raise ValueError("Supply config with positive finite Energies for the radial orders.")
+        with morphology._stream(None) as stream:
+            if stream is not None:
+                morphology.wait_on(stream)
+            morphology._columns(energies)
+        cp = morphology._xp
+        vectors = np.asarray(periodic.vectors_nm)
+        angle = 0.
+        source_attrs = dict(Fourier_origin="radial_profile_center", power_origin="physical_volume_already_integrated",
+                            case_id=morphology.case_ids[0], tensor_units="nm^3", mass_units="dimensionless")
+    else:
+        if morphology.backend != "cupy-rsoxs":
+            raise ValueError("Cartesian signed orders require the cupy-rsoxs backend.")
+        check_options(opts)
+        check_morphology(morphology, host)
+        if not (isinstance(host, int) and host > 0 or host in ("vacuum", "already_excess")):
+            raise ValueError("Choose an isotropic material ID, 'vacuum' or 'already_excess'.")
+        if isinstance(host, int):
+            morphology.check_materials()
+        runtime = morphology._backend_runtime
+        runtime._validate_supported_config(morphology)
+        from .backends._cupy_materials import validate_material_metadata
+
+        shape = tuple(morphology.NumZYX)
+        validate_material_metadata(morphology, shape)
+        energies = tuple(map(float, morphology.Energies))
+        pitch = float(morphology.PhysSize)
+        vectors = np.asarray(periodic.vectors_nm if periodic.vectors_nm is not None else
+                             ((shape[2]*pitch, 0, 0), (0, shape[1]*pitch, 0)))
+        cp, _ = require_cupy_modules()
+        angle = morphology.EAngleRotation[0]
+        source_attrs = dict(Fourier_origin="occupied_voxel_center", lateral_nyquist_nm_inv=np.pi/pitch)
     max_k = 2*np.pi*max(energies)/HC_EV_NM
     indices, g, rho, area = reciprocal_orders(vectors, min(cap, max_k))
-    cp, _ = require_cupy_modules()
-    recorder = runtime._segment_recorder(morphology, cp)
-    lateral_grid = g[:, [1, 0]] / (2*np.pi / (pitch*np.asarray(shape[1:])))
-    lateral = np.rint(lateral_grid).astype(int)
-    native = np.all(np.abs(lateral_grid-lateral) <= 2e-10, axis=1)
-    native &= np.all(np.abs(lateral) <= np.asarray(shape[1:])//2, axis=1)
-    support_lateral = np.all(np.abs(g[:, :2]) <= (np.pi/pitch), axis=1)
-    native &= support_lateral
-    external = ~native & support_lateral
-    host_column = host_coefficients(morphology, host, energies)
-    if native.any():
-        mats = runtime._runtime_material_views(morphology, cp, required_components=tuple(range(6)))
-        layer_basis = build_energy_basis(runtime, morphology, cp, mats, energies, None, "compact_r2c",
-                                         recorder.execution, recorder=recorder, raw_dc=True, layer_spectra=True,
-                                         host_optical=host_column, layer_components=tuple(range(6)))
-    if external.any():
-        if math.prod(shape)*np.count_nonzero(external) > 2**28:
-            raise ValueError("Targeted off-grid order sums exceed the bounded work model. Reduce the order acceptance.")
-        direct_basis = spatial_basis(runtime, morphology, cp, energies, host_column, recorder)
+    if radial:
+        native = np.zeros(len(g), dtype=bool)
+        support_lateral = external = ~native
+    else:
+        recorder = runtime._segment_recorder(morphology, cp)
+        lateral_grid = g[:, [1, 0]] / (2*np.pi / (pitch*np.asarray(shape[1:])))
+        lateral = np.rint(lateral_grid).astype(int)
+        native = np.all(np.abs(lateral_grid-lateral) <= 2e-10, axis=1)
+        native &= np.all(np.abs(lateral) <= np.asarray(shape[1:])//2, axis=1)
+        support_lateral = np.all(np.abs(g[:, :2]) <= (np.pi/pitch), axis=1)
+        native &= support_lateral
+        external = ~native & support_lateral
+        host_column = host_coefficients(morphology, host, energies)
+        if native.any():
+            mats = runtime._runtime_material_views(morphology, cp, required_components=tuple(range(6)))
+            layer_basis = build_energy_basis(runtime, morphology, cp, mats, energies, None, "compact_r2c",
+                                             recorder.execution, recorder=recorder, raw_dc=True, layer_spectra=True,
+                                             host_optical=host_column, layer_components=tuple(range(6)))
+        if external.any():
+            if math.prod(shape)*np.count_nonzero(external) > 2**28:
+                raise ValueError("Targeted off-grid order sums exceed the bounded work model. Reduce the order acceptance.")
+            direct_basis = spatial_basis(runtime, morphology, cp, energies, host_column, recorder)
     e0 = np.asarray(BeamFrame.build(polarization=opts.get("polarization"),
-                                   angle_deg=opts.get("polarization_angle_deg", morphology.EAngleRotation[0])).electric_field)
+                                   angle_deg=opts.get("polarization_angle_deg", angle)).electric_field)
     e1 = np.cross((0, 0, 1), e0)
     beta = np.arctan2(g @ e1, g @ e0)
     factor = (2*np.pi)**2 / area / (periodic.sites if normalization == "per_site" else 1)
+    if periodic.basis:
+        angle_cycles = (indices @ np.asarray(periodic.basis).T) % 1.
+        phasors = np.exp(-2j*np.pi*angle_cycles)
+        phasors[angle_cycles == .5] = -1.
+        structure_amplitude = cp.asarray(phasors.sum(axis=1))
     amplitude = np.full((len(energies), len(g), 6), np.nan+1j*np.nan, dtype=np.complex128)
     q_depth = np.full((len(energies), len(g)), np.nan)
     absolute = q_depth.copy()
@@ -152,15 +183,20 @@ def orders(morphology, periodic, *, host, q_max_nm_inv, normalization="per_site"
                 tensor[:, ids] = _layers(cp, layer_basis, i, q[ids], cp.asarray(lateral[ids]), q[ids, 2], shape, pitch)
         mask = live & external
         if mask.any():
-            xyz, rows = occupied_tensor(cp, direct_basis, i, pitch)
-            tensor[:, mask] = signed_tensor(cp, q[mask], xyz, rows)
+            if radial:
+                rows = morphology.form_tensor(q_xyz_nm_inv=q[mask], energy_eV=[e])[0, 0]
+                row, col = np.triu_indices(3)
+                tensor[:, mask] = rows[:, row, col].T
+            else:
+                xyz, rows = occupied_tensor(cp, direct_basis, i, pitch)
+                tensor[:, mask] = signed_tensor(cp, q[mask], xyz, rows)
         if periodic.basis:
-            positions = cp.asarray(np.asarray(periodic.basis) @ vectors)
-            tensor *= cp.exp(-1j*(q @ positions.T)).sum(axis=1)
-        tensor *= pitch**3
-        amplitude[i, live] = cp.asnumpy(tensor[:, live].T)
+            tensor *= structure_amplitude
+        if not radial:
+            tensor *= pitch**3
+        amplitude[i, live] = to_host(tensor[:, live].T)
         h = (q/k + cp.asarray((0, 0, 1))).T
-        x, y, z = cp.asnumpy(_cross_powers(
+        x, y, z = to_host(_cross_powers(
             _polarized_field(tensor, tuple(range(6)), e0, cp),
             _polarized_field(tensor, tuple(range(6)), e1, cp), h, cp,
         ))
@@ -182,10 +218,10 @@ def orders(morphology, periodic, *, host, q_max_nm_inv, normalization="per_site"
         attrs=dict(cell_area_nm2=area, sites_per_cell=periodic.sites, normalization=normalization,
                    positional_measure="(2*pi)^2 / cell area in d2q_parallel",
                    order_kind="complete_periodic_cell" if periodic.vectors_nm is None else "external_identical_motifs",
-                   Fourier_origin="occupied_voxel_center", q_unit="nm^-1",
+                   q_unit="nm^-1", **source_attrs,
                    operator="signed continuous Ewald depth", host=host,
                    beam_field_lab=json_record(e0), native_order_count=int(native.sum()),
-                   direct_order_count=int(external.sum()), lateral_nyquist_nm_inv=np.pi/pitch),
+                   direct_order_count=int(external.sum())),
     )
 
 
@@ -212,7 +248,9 @@ def order_powder(table, *, q_edges_nm_inv, radial="rho", wedge_deg=90., density=
     covered = np.full_like(observed, np.nan)
     guaranteed = np.full_like(observed, np.nan)
     omitted = np.zeros(len(table.energy))
+
     outside_aperture = np.zeros(len(table.energy))
+    radial_source = table.attrs.get("Fourier_origin") == "radial_profile_center"
     for i, energy in enumerate(table.energy.values):
         k = 2*np.pi*energy/HC_EV_NM
         radius = _transverse(edges,k) if radial == "q_abs" else edges
@@ -228,17 +266,20 @@ def order_powder(table, *, q_edges_nm_inv, radial="rho", wedge_deg=90., density=
         for j,(lo,hi) in enumerate(zip(radius[:-1],radius[1:],strict=True)):
             high = min(hi,k) if len(planes) else hi
             requested[i,j] = transverse_area(lo,high,k,field,planes,wedge_deg,wedge_azimuth_deg)
-            if "q_abs_cap" in table and "lateral_nyquist_nm_inv" in table.attrs:
+            if "q_abs_cap" in table and (radial_source or "lateral_nyquist_nm_inv" in table.attrs):
                 cap = _transverse(table.q_abs_cap.values[i],k)
                 stop = min(high,cap)
-                nyquist = table.attrs["lateral_nyquist_nm_inv"]
+                nyquist = table.attrs.get("lateral_nyquist_nm_inv")
                 covered[i,j] = transverse_area(lo,stop,k,field,planes,wedge_deg,wedge_azimuth_deg,
                                                lateral_cap=nyquist)
                 # The Nyquist square belongs to the specimen. It rotates with
                 # each order, whereas the detector and analysis wedges stay
                 # in the lab. Only the inscribed circle is guaranteed at
                 # every azimuth when the complete order catalog is unknown.
-                guaranteed[i,j] = transverse_area(lo,min(stop,nyquist),k,field,planes,wedge_deg,wedge_azimuth_deg)
+                if radial_source:
+                    guaranteed[i,j] = covered[i,j]
+                else:
+                    guaranteed[i,j] = transverse_area(lo,min(stop,nyquist),k,field,planes,wedge_deg,wedge_azimuth_deg)
     coverage = np.clip(np.divide(covered, requested, out=np.full_like(covered,np.nan),
                                  where=requested>0.),0.,1.)
     guaranteed_fraction = np.clip(np.divide(guaranteed,requested,out=np.full_like(guaranteed,np.nan),
@@ -267,7 +308,8 @@ def order_powder(table, *, q_edges_nm_inv, radial="rho", wedge_deg=90., density=
                     q_lower=("bin",edges[:-1]), q_upper=("bin",edges[1:])),
         attrs=dict(radial=radial, measure="mean_per_transverse_area" if density else "accepted_mass",
                    observed_measure="known_order_mass", normalization=table.attrs["normalization"],
-                   coverage_measure="fixed laboratory square geometric diagnostic",
-                   guaranteed_coverage_measure="inscribed specimen circle intersected with instrument aperture",
+                   coverage_measure=("radial physical support" if radial_source else "fixed laboratory square geometric diagnostic"),
+                   guaranteed_coverage_measure=("instrument aperture intersected with propagating rays and q cap" if radial_source
+                                                else "inscribed specimen circle intersected with instrument aperture"),
                    total_chi_wedge_deg=wedge_deg, wedge_azimuth_deg=wedge_azimuth_deg),
     )
