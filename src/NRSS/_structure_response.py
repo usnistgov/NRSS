@@ -122,13 +122,15 @@ class PreparedResponse:
         dims = tuple(template.dims) if isinstance(template, xr.DataArray) else tuple(
             next(iter(template.data_vars.values())).dims,
         )
+        identity = source.source_metadata
+        if identity is None:
+            identity = dict(origin="occupied_voxel_center", source_sha256=_morphology_hash(morph),
+                            pitch_nm=float(morph.PhysSize), shape_zyx=tuple(morph.NumZYX))
         meta = dict(version=_VERSION, energies=source.energies, dims=dims, attrs=dict(template.attrs),
                     variables=list(template.data_vars) if isinstance(template, xr.Dataset) else [],
-                    partial=bool(morph.RotMask), host=host, origin="occupied_voxel_center",
-                    source_sha256=_morphology_hash(morph), precision="float64 measurement power",
-                    sampling=deepcopy(source.sampling),
-                    pitch_nm=float(morph.PhysSize), shape_zyx=tuple(morph.NumZYX),
-                    padding=source.padding, payload=_POINT_PAYLOAD)
+                    partial=bool(morph.RotMask), host=host, precision="float64 measurement power",
+                    sampling=deepcopy(source.sampling), padding=source.padding, payload=_POINT_PAYLOAD,
+                    **identity)
         plan = None if plan is None else _ReducedResultPlan(**_freeze(vars(plan)))
         window = source.output.radial_window
         window = None if window is None else RadialQWindow(**_freeze(vars(window)))
@@ -267,7 +269,7 @@ class PreparedResponse:
         allowance = [max_bytes]
         with h5py.File(path, "r") as file:
             meta = _read(file["identity"], allowance)
-            if (meta.get("version") != _VERSION or meta.get("origin") != "occupied_voxel_center"
+            if (meta.get("version") != _VERSION or meta.get("origin") not in ("occupied_voxel_center", "radial_profile_center")
                     or meta.get("payload") not in (_POINT_PAYLOAD,_ANNULAR_PAYLOAD)):
                 raise ValueError("Unsupported structure response version, origin or payload.")
             number = len(set(meta["energies"]))

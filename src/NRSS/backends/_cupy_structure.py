@@ -343,6 +343,7 @@ class _Response:
     powers: dict
     bytes_retained: int
     sampling: dict
+    source_metadata: dict | None = None
 
     def result(self, factor):
         cp = self.cp
@@ -352,23 +353,26 @@ class _Response:
             panel = _weighted(cp, self.grid[energy], self.powers[energy], factor, partial=bool(morph.RotMask))
             result.append(panel if self.poses is not None else self.output.finish(self.runtime, cp, panel, i))
         data = cp.stack(result)
-        if self.runtime._result_residency(morph) == "host":
+        if cp is not np and self.runtime._result_residency(morph) == "host":
             data = cp.asnumpy(data)
         ray_metadata = {**self.rays.metadata(), "angle_policy": "coherent_identical_motif",
-                        "forward_origin": "masked_measurement_raw_basis",
-                        "occupied_origin": "voxel_center", "finite_sampling": self.sampling["method"],
-                        "finite_dense_pair_upper_bound": max(len(g.q) for g in self.grid.values())
-                                                         * math.prod(morph.NumZYX)}
+                        "forward_origin": "masked_measurement_raw_basis", "finite_sampling": self.sampling["method"]}
+        if self.source_metadata is None:
+            ray_metadata.update(occupied_origin="voxel_center",
+                                finite_dense_pair_upper_bound=max(len(g.q) for g in self.grid.values())
+                                                              * math.prod(morph.NumZYX))
+        else:
+            ray_metadata["occupied_origin"] = self.source_metadata["origin"]
         attrs = {"structure_factor": json_record(factor.record()), "structure_normalization": "per_site",
                  "finite_sampling": self.sampling["method"], "finite_provenance": json_record(self.sampling)}
         if self.poses is not None:
             labels = cp.arange(len(self.rays.support_columns))
             counts = cp.stack([(self.grid[e].reasons.reshape(len(self.poses.angles), -1, 1) == labels).sum(axis=1)
                                for e in self.energies])
-            result = self.poses.result(morph, data, cp.asnumpy(counts), self.energies, self.padding)
+            result = self.poses.result(morph, data, counts if cp is np else cp.asnumpy(counts), self.energies, self.padding)
             geometry = json.loads(result.attrs["ray_geometry"])
             geometry.update(finite_sampling=self.sampling["method"],
-                            forward_origin="masked_measurement_raw_basis", occupied_origin="voxel_center")
+                            forward_origin="masked_measurement_raw_basis", occupied_origin=ray_metadata["occupied_origin"])
             result.attrs.update(attrs, ray_geometry=json_record(geometry))
         else:
             plan = self.output.reduction_plan
@@ -378,7 +382,11 @@ class _Response:
                 morph, data, self.energies, reduction_plan=plan, shape_override=self.rays.fft_shape,
                 padding_attrs=self.padding, ray_metadata=ray_metadata, ray_detector=self.rays.detector,
             )
-            getattr(result, "attrs", getattr(result, "padding_attrs", {})).update(attrs)
+            result_attrs = getattr(result, "attrs", getattr(result, "padding_attrs", {}))
+            if self.source_metadata is not None:
+                result_attrs.pop("shape_zyx", None)
+                result_attrs.pop("z_dim", None)
+            result_attrs.update(attrs)
         return result
 
 

@@ -231,6 +231,46 @@ class RadialMorphology:
                 selected._data[name] = field[index:index+1]
         return selected
 
+    PhysSize = None
+    RotMask = False
+
+    @property
+    def backend_options(self):
+        return {"chi_convention": "centered", **self._backend_options}
+
+    def _backend_provenance(self, **geometry):
+        from ._morphology_hdf5 import json_record
+
+        return {"nrss_source": "radial-morph/1", "case_id": self.case_ids[0],
+                "units": "nm^2", "profile_origin": "radial_profile_center",
+                "nrss_metadata": json_record(geometry)}
+
+    def _prepare_radial_response(self, host, *, factors, max_bytes, annuli):
+        from ._radial_observation import capture
+        from ._structure_response import PreparedResponse
+
+        if annuli is not None:
+            from ._structure_annuli import prepare
+
+            return prepare(self, host, self._xp, annuli, max_bytes, factors=factors)
+        source = capture(self, host, max_bytes=max_bytes, factors=factors)
+        return PreparedResponse.from_source(source, host)
+
+    def run(self, *, factor=None, max_bytes=256 * 2**20, return_xarray=True):
+        """Observe a selected radial case or an explicit finite packing."""
+        from . import structure
+        from ._radial_observation import capture
+
+        packing = structure.unity() if factor is None else structure._decode(factor)
+        source = capture(self, "exterior", max_bytes=max_bytes, factors=(packing,), packed=packing.kind != "unity")
+        result = source.result(packing)
+        return result.to_xarray() if return_xarray else result
+
+    def release_runtime(self):
+        """Release working observation state while retaining the radial profile."""
+        # Observations use local workspace and their results own all delivered data.
+        return None
+
     def _columns(self, energy_eV):
         xp = self._xp
         if self._optics is None:

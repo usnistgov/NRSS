@@ -352,7 +352,7 @@ def _materialize_backend_array(data):
 class CupyScatteringResult:
     data: Any
     energies: tuple[float, ...]
-    phys_size: float
+    phys_size: float | None
     num_zyx: tuple[int, int, int]
     padding_attrs: dict[str, Any] | None = None
     detector_slices: tuple[slice, slice] | None = None
@@ -376,10 +376,10 @@ class CupyScatteringResult:
             else:
                 dims = ("energy", "qy", "qx")
                 coords = {"qy": ay, "qx": ax}
+            spatial = {} if d is None else {"phys_size_nm": float(d), "z_dim": int(self.num_zyx[0])}
             return xr.DataArray(
                 scattering_data, dims=dims, coords={**coords, "energy": list(self.energies)},
-                attrs={"phys_size_nm": float(d), "z_dim": int(self.num_zyx[0]),
-                       "detector_grid_convention": f"{detector.kind}_rays_v1", **(self.padding_attrs or {})},
+                attrs={**spatial, "detector_grid_convention": f"{detector.kind}_rays_v1", **(self.padding_attrs or {})},
             )
         qy = 2 * np.pi * np.fft.fftshift(np.fft.fftfreq(ny, d=d))
         qx = 2 * np.pi * np.fft.fftshift(np.fft.fftfreq(nx, d=d))
@@ -939,7 +939,7 @@ class CupyRsoxsBackendRuntime(BackendRuntime):
             result = CupyScatteringResult(
                 data=result_data,
                 energies=energies,
-                phys_size=float(morphology.PhysSize),
+                phys_size=None if morphology.PhysSize is None else float(morphology.PhysSize),
                 num_zyx=shape,
                 padding_attrs={
                     **provenance, **(padding_attrs or {}),

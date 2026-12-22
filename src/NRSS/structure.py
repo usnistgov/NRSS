@@ -328,6 +328,9 @@ def prepare(morph, *, host, for_factors=(), max_bytes=256*2**20, annuli=None):
     from ._structure_response import PreparedResponse
 
     factors = tuple(_decode(factor) for factor in for_factors)
+    radial = getattr(morph, "_prepare_radial_response", None)
+    if radial is not None:
+        return radial(host, factors=factors, max_bytes=max_bytes, annuli=annuli)
     runtime,cp,host = _prepare_inputs(morph,host,max_bytes)
     if annuli is not None:
         from ._structure_annuli import prepare as prepare_annuli
@@ -350,7 +353,10 @@ def stream(morph, *, factors, host, sink, max_bytes=256*2**20, annuli=None):
     if annuli is not None:
         from ._structure_annuli import stream as stream_annuli
 
-        _,cp,host = _prepare_inputs(morph,host,max_bytes)
+        if hasattr(morph, "_prepare_radial_response"):
+            cp = morph._xp
+        else:
+            _,cp,host = _prepare_inputs(morph,host,max_bytes)
         if packings:
             stream_annuli(morph,host,cp,annuli,max_bytes,packings,sink)
         return

@@ -147,14 +147,18 @@ def _to_host(xp, array):
     return array if xp is np else xp.asnumpy(array)
 
 
-def _banks(xp,tensor,pitch,lo,hi,k,field,workspace,stats):
+def _banks(xp,tensor,pitch,lo,hi,k,field,workspace,stats,*,radial_source=None):
     if hi <= lo:
         return np.empty((0,0,3)),np.empty((0,0,3))
-    _,ny,nx = tensor.shape[1:]
-    diameter = pitch*math.hypot(nx-1,ny-1)
+    if radial_source is None:
+        nz,ny,nx = tensor.shape[1:]
+        diameter = pitch*math.hypot(nx-1,ny-1)
+        na = 2**math.ceil(math.log2(max(32,hi*diameter+8)))
+    else:
+        nz,ny,nx = 1,1,1
+        diameter = 2*float(radial_source.morphology._data["r_nm"].ravel()[-1])
+        na = 8
     nr = max(6,math.ceil((hi-lo)*diameter/2)+4)
-    na = 2**math.ceil(math.log2(max(32,hi*diameter+8)))
-    nz = tensor.shape[1]
     while True:
         fine_nr,fine_na = nr+4,2*na
         nodes = (fine_nr+1)*fine_na
@@ -163,8 +167,12 @@ def _banks(xp,tensor,pitch,lo,hi,k,field,workspace,stats):
             raise ValueError("Accurate annular optical sampling exceeds its work or memory budget. "
                              "Reduce the motif or annulus width, or increase max_bytes.")
         def signed(a,b,c):
+            rho = _radius(lo,hi,a)
+            if radial_source is not None:
+                stats["optical_nodes"] += a
+                return radial_source.annular_harmonics(rho,b,k,field)
             stats["optical_nodes"] += a*b
-            return _source(xp,tensor,pitch,_radius(lo,hi,a),b,c,k,field,workspace)
+            return _source(xp,tensor,pitch,rho,b,c,k,field,workspace)
         coarse = signed(nr,na,0.)
         fine = signed(fine_nr,fine_na,0.)
         third = signed(fine_nr+1,fine_na,.5)
@@ -184,7 +192,7 @@ def _banks(xp,tensor,pitch,lo,hi,k,field,workspace,stats):
 
 def _cap(energy,pitch,cap):
     k = 2*np.pi*energy/HC_EV_NM
-    limit = min(k,np.pi/pitch)
+    limit = k if pitch is None else min(k,np.pi/pitch)
     if cap is not None and cap < np.sqrt(2)*k:
         limit = min(limit,cap*np.sqrt(1-(cap/(2*k))**2))
     return limit
@@ -214,11 +222,23 @@ def _meta(morph,host,spec,limit):
     from ._structure_response import _morphology_hash
 
     opts = morph._backend_options
+    if morph.PhysSize is None:
+        from ._radial_observation import _identity
+
+        identity = _identity(morph)
+        pitch = None
+        energies = tuple(map(float,morph._config.get("Energies",())))
+        default_angle = 0.
+    else:
+        pitch = float(morph.PhysSize)
+        identity = dict(origin="occupied_voxel_center",pitch_nm=pitch,shape_zyx=tuple(morph.NumZYX),
+                        source_sha256=_morphology_hash(morph))
+        energies = tuple(map(float,morph.Energies))
+        default_angle = morph.EAngleRotation[0]
     beam = BeamFrame.build(polarization=opts.get("polarization"),
-                           angle_deg=opts.get("polarization_angle_deg",morph.EAngleRotation[0]))
+                           angle_deg=opts.get("polarization_angle_deg",default_angle))
     planes = detector_planes(beam,opts.get("detector"))
-    field, pitch = beam.electric_field, float(morph.PhysSize)
-    energies = tuple(map(float,morph.Energies))
+    field = beam.electric_field
     wedge,azimuth = spec["wedge_deg"],spec["wedge_azimuth_deg"]
     bounds = spec["rho_edges_nm_inv"]
     full_area = [
@@ -228,10 +248,10 @@ def _meta(morph,host,spec,limit):
     for e in dict.fromkeys(energies):
         cap = _cap(e,pitch,opts.get("q_max"))
         stops.append([min(hi,cap) for lo,hi in bounds])
-    meta = dict(version=1,payload=PAYLOAD,origin="occupied_voxel_center",host=host,energies=energies,
-                pitch_nm=pitch,shape_zyx=tuple(morph.NumZYX),field=tuple(field),planes=planes.reshape(-1,3).tolist(),
-                annuli=spec,stops=stops,requested_area=[full_area for _ in stops],max_bytes=limit,
-                source_sha256=_morphology_hash(morph),normalization="per_site")
+    identity.update(normalization="per_site")
+    meta = dict(version=1,payload=PAYLOAD,host=host,energies=energies,field=tuple(field),
+                planes=planes.reshape(-1,3).tolist(),annuli=spec,stops=stops,
+                requested_area=[full_area for _ in stops],max_bytes=limit,**identity)
     _recover_geometry(meta)
     return meta
 
@@ -243,14 +263,20 @@ def _diagnostics():
 
 def _batches(morph,host,xp,meta,stats):
     energies = tuple(dict.fromkeys(meta["energies"]))
-    occupied = tuple(morph.NumZYX)
-    workspace = min(16*2**20,meta["max_bytes"]-_source_bytes(morph,occupied))
+    source_bytes = _annular_source_bytes(morph)
+    workspace = min(16*2**20,meta["max_bytes"]-source_bytes)
     if workspace < 2**16:
         raise ValueError("The annulus memory budget cannot hold its optical basis and a signed tile. "
                          "Increase max_bytes or reduce the motif.")
-    runtime = morph._backend_runtime
-    recorder = runtime._segment_recorder(morph,xp)
-    basis = spatial_basis(runtime,morph,xp,energies,host_coefficients(morph,host,energies),recorder)
+    sampler = None
+    if morph.PhysSize is None:
+        from ._radial_observation import _RadialSampler
+
+        sampler = _RadialSampler(morph,energies,workspace)
+    else:
+        runtime = morph._backend_runtime
+        recorder = runtime._segment_recorder(morph,xp)
+        basis = spatial_basis(runtime,morph,xp,energies,host_coefficients(morph,host,energies),recorder)
     bounds = meta["annuli"]["rho_edges_nm_inv"]
     # Work with one annulus across energies, preserving only one live optical tensor.
     # Cache coefficient rows, not complex per-energy voxel volumes.
@@ -259,8 +285,13 @@ def _batches(morph,host,xp,meta,stats):
         for i,e in enumerate(energies):
             k = 2*np.pi*e/HC_EV_NM
             hi = meta["stops"][i][j]
-            tensor = tensor_rows(xp,basis,i)
-            pair = _banks(xp,tensor,meta["pitch_nm"],lo,hi,k,meta["field"],workspace,stats)
+            if sampler is None:
+                tensor = tensor_rows(xp,basis,i)
+            else:
+                sampler.start_energy(i)
+                tensor = None
+            pair = _banks(xp,tensor,meta.get("pitch_nm"),lo,hi,k,meta["field"],workspace,stats,
+                          radial_source=sampler)
             del tensor
             block.append(pair)
             if xp is not np and pair[0].size:
@@ -274,16 +305,40 @@ def _batches(morph,host,xp,meta,stats):
         del block
 
 
+def _annular_source_bytes(morph):
+    return 0 if morph.PhysSize is None else _source_bytes(morph,tuple(morph.NumZYX))
+
+
 def _preflight(morph, host, xp, spec, max_bytes):
     spec = normalize(spec)
-    validate_options(morph._backend_options)
-    check_morphology(morph,host)
-    limit = min(max_bytes,xp.cuda.runtime.memGetInfo()[0]//3)
-    if limit-_source_bytes(morph,tuple(morph.NumZYX)) < 2**16:
+    opts = morph._backend_options
+    if morph.PhysSize is None:
+        from numbers import Integral
+
+        if isinstance(max_bytes,bool) or not isinstance(max_bytes,Integral) or max_bytes < 1:
+            raise ValueError("max_bytes must be a positive integer.")
+        if len(morph.case_ids) != 1 or host != "exterior" or not morph._config.get("Energies"):
+            raise ValueError("A radial annulus requires one case, host='exterior' and requested energies.")
+        if (tuple(opts.get("k_in",(0.,0.,1.))) != (0.,0.,1.)
+                or opts.get("powder") not in (None,"2d") or opts.get("powder_axis","beam") != "beam"
+                or opts.keys() & {"sample_rotation_angles","virtual_z_pad_to","virtual_3d_pad_to","structure_sampling"}):
+            raise ValueError("A radial annulus requires normal incidence without poses, padding or compact FFT sampling.")
+        cap = opts.get("q_max")
+        if cap is not None and (not math.isfinite(cap) or cap <= 0.):
+            raise ValueError("q_max must be finite and positive.")
+        with morph._stream(None) as active:
+            if active is not None:
+                morph.wait_on(active)
+            morph._columns(morph._config["Energies"])
+    else:
+        validate_options(opts)
+        check_morphology(morph,host)
+        if isinstance(host,int):
+            morph.check_materials()
+    limit = max_bytes if xp is np else min(max_bytes,xp.cuda.runtime.memGetInfo()[0]//3)
+    if limit-_annular_source_bytes(morph) < 2**16:
         raise ValueError("The annulus memory budget cannot hold its optical basis and a signed tile. "
                          "Increase max_bytes or reduce the motif.")
-    if isinstance(host,int):
-        morph.check_materials()
     return _meta(morph,host,spec,limit)
 
 
@@ -327,7 +382,7 @@ def prepare(morph,host,xp,spec,max_bytes,*,factors=()):
     stats = _diagnostics()
     banks = [{} for _ in dict.fromkeys(meta["energies"])]
     retained = 0
-    available = meta["max_bytes"]-_source_bytes(morph,tuple(morph.NumZYX))
+    available = meta["max_bytes"]-_annular_source_bytes(morph)
     for j,block in _batches(morph,host,xp,meta,stats):
         retained += sum(a.nbytes for pair in block for a in pair)
         if retained > available:
@@ -725,11 +780,14 @@ def _results(meta,factors,blocks,xp,preparation,*,retained_bytes=0,source_bytes=
     coverage = np.clip(np.divide(area,requested,out=np.full_like(area,np.nan),where=requested>0.),0.,1.)
     dims = ("energy","annulus")
     channels = (*dims,"aperture")
+    radial = meta["origin"] == "radial_profile_center"
+    integral_scale = 1. if radial else meta["pitch_nm"]**6
+    source_attrs = dict(source_origin=meta["origin"],case_id=meta["case_id"]) if radial else {}
     for factor,group,err in zip(factors,combined[:,idx],uncertainty[:,idx],strict=True):
         mass = group[...,:3]
         mean = np.divide(mass,area,out=np.full_like(mass,np.nan),where=area>0.)
         fields = {label:(dims,mean[...,n]) for n,label in enumerate(("I","I_para","I_perp"))}
-        fields.update(A=(dims,_anisotropy(mass,area)), integral=(channels,mass*meta["pitch_nm"]**6),
+        fields.update(A=(dims,_anisotropy(mass,area)), integral=(channels,mass*integral_scale),
                       support_fraction=(channels,coverage.copy()), transverse_area_nm_inv2=(channels,area.copy()),
                       requested_area_nm_inv2=(channels,requested.copy()),
                       instrument_area_nm_inv2=(channels,instrument.copy()),
@@ -742,9 +800,9 @@ def _results(meta,factors,blocks,xp,preparation,*,retained_bytes=0,source_bytes=
                     attrs=dict(host=meta["host"],structure_factor=json_record(factor.record()),
                                normalization="per_site",measurement="transverse_annuli",
                                anisotropy_measure="difference over sum of accepted sector means",
-                               integral_units="dimensionless",power_units="voxel-sum power with k^4",
+                               integral_units="dimensionless",power_units="nm^2" if radial else "voxel-sum power with k^4",
                                wedge_deg=meta["annuli"]["wedge_deg"],wedge_azimuth_deg=meta["annuli"]["wedge_azimuth_deg"],
-                               sampling_counts=deepcopy(stats),preparation=deepcopy(preparation)))
+                               sampling_counts=deepcopy(stats),preparation=deepcopy(preparation),**source_attrs))
 
 
 def iter_apply(meta,banks,factors,xp=np):
@@ -779,7 +837,7 @@ def stream(morph,host,xp,spec,max_bytes,factors,sink):
     if output_bytes > meta["max_bytes"]//4:
         raise ValueError("The reduced annulus results exceed the memory budget. Split the factor sweep.")
     stats = _diagnostics()
-    source = _source_bytes(morph,tuple(morph.NumZYX))
+    source = _annular_source_bytes(morph)
     results = _results(meta,factors,_batches(morph,host,xp,meta,stats),xp,stats,source_bytes=source)
     for factor,result in zip(factors,results,strict=True):
         sink(factor,result)

@@ -203,7 +203,7 @@ def calibrated_reduction(
     angles, attrs = calibrated_grid(detector)
     plan = plan_detector_reduction(
         runtime, *detector.axes(), energies, cp, layout, detector_corrected=True,
-        shape_zyx=shape_zyx, phys_size_nm=float(morphology.PhysSize),
+        shape_zyx=shape_zyx, phys_size_nm=None if morphology.PhysSize is None else float(morphology.PhysSize),
         q_grid_mode=runtime._result_q_grid_mode(morphology),
         total_chi_wedge_deg=runtime._total_chi_wedge_deg(morphology),
         chi_convention=morphology.backend_options["chi_convention"],

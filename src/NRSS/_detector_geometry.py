@@ -132,7 +132,7 @@ class DetectorGeometry:
     pointing: str
 
     @classmethod
-    def build(cls, beam, fft_shape, voxel_nm, options=None):
+    def build(cls, beam, fft_shape, voxel_nm, options=None, *, reciprocal_step_xy=None):
         options = {} if options is None else options
         kind = options.get("kind", "reciprocal")
         pointing = options.get("pointing", "following")
@@ -154,10 +154,10 @@ class DetectorGeometry:
             normal = np.cross(u, v)
             if np.dot(normal, beam.k_in) <= 1e-12:
                 raise ValueError("A reciprocal detector must face the incident direction. Use following pointing.")
-            return cls(
-                kind, (ny, nx), (2 * np.pi / (nx * voxel_nm), 2 * np.pi / (ny * voxel_nm)),
-                (nx // 2, ny // 2), None, tuple(u), tuple(v), tuple(normal), beam, False, pointing,
-            )
+            step = ((2 * np.pi / (nx * voxel_nm), 2 * np.pi / (ny * voxel_nm))
+                    if reciprocal_step_xy is None else tuple(reciprocal_step_xy))
+            return cls(kind, (ny, nx), step, (nx // 2, ny // 2), None,
+                       tuple(u), tuple(v), tuple(normal), beam, False, pointing)
 
         center = options.get("center_mm")
         if center is None:

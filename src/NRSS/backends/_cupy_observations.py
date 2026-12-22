@@ -137,10 +137,12 @@ class PosePlan:
                                            "by_energy_pose": counts.tolist()}}
         if self.rays.omit_forward:
             ray_metadata["forward_origin"] = "omitted_dc_donor"
+        voxels = {} if morphology.PhysSize is None else {
+            "phys_size_nm": float(morphology.PhysSize),
+            "occupied_shape_zyx": tuple(morphology.NumZYX), "transform_shape_zyx": self.fft_shape,
+        }
         attrs = {**morphology._backend_provenance(ray_metadata=ray_metadata), **(padding or {}),
-                 "phys_size_nm": float(morphology.PhysSize),
-                 "occupied_shape_zyx": tuple(morphology.NumZYX), "transform_shape_zyx": self.fft_shape,
-                 "ray_geometry": json_record(ray_metadata)}
+                 **voxels, "ray_geometry": json_record(ray_metadata)}
         return CupyObservationResult(data, dims, coords, attrs)
 
     def subset(self, span):
