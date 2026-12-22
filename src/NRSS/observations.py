@@ -36,6 +36,65 @@ def pose_q(result, *, energy_index=0, pose_index=0, rows=slice(None), columns=sl
     return np.where(valid[:, None], q @ rotation, np.nan).reshape(iy.size, ix.size, 3)
 
 
+def regrid_pose_qxz(result, *, qx_edges_nm_inv, qz_edges_nm_inv, exposure_weights=None):
+    """Accumulate accepted specimen rays in qx–qz bins.
+
+    Exposure weights are nonnegative and follow the recorded pose order,
+    including repeated angles. Interior edges belong to the upper bin and the
+    final edge is inclusive. Empty bins carry zero sum and weight and NaN mean.
+    """
+    import xarray as xr
+
+    edges = tuple(np.asarray(value, dtype=np.float64) for value in (qx_edges_nm_inv, qz_edges_nm_inv))
+    if any(e.ndim != 1 or len(e) < 2 or not np.isfinite(e).all() or not np.all(np.diff(e) > 0.) for e in edges):
+        raise ValueError("Supply strictly increasing finite qx and qz bin edges in nm^-1.")
+    from .reduction import _saved_detector
+
+    if "pose" not in result.dims or "angle_deg" not in result.coords or "ray_geometry" not in result.attrs:
+        raise ValueError("Regridding requires a calibrated NRSS ordered pose scan.")
+    detector = _saved_detector(result)
+    dims = ("detector_y", "detector_x") if detector.kind == "physical" else ("qy", "qx")
+    values = np.asarray(result.transpose("energy", "pose", *dims))
+    if values.shape[2:] != detector.shape:
+        raise ValueError("The recorded calibration shape does not match the pose panel.")
+    exposures = np.ones(values.shape[1]) if exposure_weights is None else np.asarray(exposure_weights, dtype=float)
+    if exposures.shape != (values.shape[1],) or not np.all(np.isfinite(exposures) & (exposures >= 0.)):
+        raise ValueError("Supply one finite nonnegative exposure weight per ordered pose.")
+    x, z = edges
+    nx, nz = len(x)-1, len(z)-1
+    shape = (values.shape[0], nz, nx)
+    numerator = np.zeros(shape)
+    weight = np.zeros(shape)
+    count = np.zeros(shape, dtype=np.int64)
+    for energy, stack in enumerate(values):
+        for pose, view in enumerate(stack):
+            if exposures[pose] == 0.:
+                continue
+            q = pose_q(result, energy_index=energy, pose_index=pose)
+            ix = np.searchsorted(x, q[..., 0], side="right") - 1
+            iz = np.searchsorted(z, q[..., 2], side="right") - 1
+            ix[q[..., 0] == x[-1]] = nx-1
+            iz[q[..., 2] == z[-1]] = nz-1
+            live = np.isfinite(view) & (ix >= 0) & (ix < nx) & (iz >= 0) & (iz < nz)
+            ids = iz[live]*nx + ix[live]
+            numerator[energy] += (np.bincount(ids, weights=view[live], minlength=nx*nz)
+                                  * exposures[pose]).reshape(nz, nx)
+            samples = np.bincount(ids, minlength=nx*nz).reshape(nz, nx)
+            weight[energy] += samples*exposures[pose]
+            count[energy] += samples
+    mean = np.divide(numerator, weight, out=np.full(shape, np.nan), where=weight > 0.)
+    dims = ("energy", "qz", "qx")
+    return xr.Dataset(
+        data_vars=dict(I=(dims, mean), numerator=(dims, numerator), valid_weight=(dims, weight),
+                       sample_count=(dims, count)),
+        coords=dict(energy=result.energy, qx=("qx", (x[:-1]+x[1:])/2, {"units": "nm^-1"}),
+                    qz=("qz", (z[:-1]+z[1:])/2, {"units": "nm^-1"}),
+                    qx_lower=("qx", x[:-1]), qx_upper=("qx", x[1:]),
+                    qz_lower=("qz", z[:-1]), qz_upper=("qz", z[1:])),
+        attrs=dict(coordinate_frame="specimen", intensity_measure=detector.metadata()["intensity_measure"]),
+    )
+
+
 def _coordinate_axis(value, name):
     axis = np.asarray(value, dtype=np.float64)
     if (axis.ndim != 1 or not axis.size or not np.isfinite(axis).all()

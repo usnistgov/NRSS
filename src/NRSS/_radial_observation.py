@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from ._beam import BeamFrame
+from ._beam import BeamFrame, unit_vector
 from ._detector_geometry import DetectorGeometry, normalize_detector
 from ._morphology_hdf5 import json_record, to_host
 from .backends._cupy_observations import PosePlan
@@ -167,13 +167,15 @@ def capture(morph, host, *, max_bytes, factors, packed=True):
     rays = _RadialRays(detector, shape, q_max)
     runtime = CupyRsoxsBackendRuntime()
     poses = None
+    if ("sample_rotation_angles" in options) != ("sample_rotation_axis" in options):
+        raise ValueError("Supply both sample_rotation_axis and sample_rotation_angles for radial poses.")
     if "sample_rotation_angles" in options:
         if layout != "detector" or powder is not None or "sample_rotation_axis" not in options:
             raise ValueError("Ordered radial poses require fixed detector layout and a rotation axis.")
         angles = tuple(map(float, options["sample_rotation_angles"]))
         if not angles or not np.isfinite(angles).all():
             raise ValueError("Ordered radial poses require finite angles in degrees.")
-        axis = tuple(map(float, options["sample_rotation_axis"]))
+        axis = unit_vector(options["sample_rotation_axis"], "sample_rotation_axis")
         poses = PosePlan(rays, axis, angles, xp.asarray(axis_rotations(axis, np.deg2rad(angles))))
     energies = tuple(map(float, morph._config.get("Energies", ())))
     if not energies:

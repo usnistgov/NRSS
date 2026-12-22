@@ -379,7 +379,8 @@ class _Response:
         if cp is not np and self.runtime._result_residency(morph) == "host":
             data = cp.asnumpy(data)
         ray_metadata = {**self.rays.metadata(), "angle_policy": "coherent_identical_motif",
-                        "forward_origin": "masked_measurement_raw_basis", "finite_sampling": self.sampling["method"]}
+                        "forward_origin": "masked_measurement_raw_basis", "finite_sampling": self.sampling["method"],
+                        "support_reason_labels": self.rays.support_columns}
         if self.source_metadata is None:
             ray_metadata.update(occupied_origin="voxel_center",
                                 finite_dense_pair_upper_bound=max(len(g.q) for g in self.grid.values())

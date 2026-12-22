@@ -200,3 +200,76 @@ Prepared annuli replay on the CPU by default, including after loading a
 response from disk. On a configured CUDA host, pass ``replay="cupy"`` to
 ``apply`` or ``iter_apply`` to use the visible GPU for positional replay.
 The returned xarray result is in host memory in either case.
+
+Native radial morphology
+------------------------
+
+Use ``NRSS.radial.RadialMorphology.from_radial_v1(payload, optics=...)`` for a
+spherical composition profile. Radii are absolute nm, and ``phi`` and ``Qrr``
+are float64 arrays indexed by case, material and radius. The first radius
+bounds the core. The last radius bounds the shell. The fractions must sum to
+one for volume-fraction profiles. The declared isotropic exterior supplies the
+optical contrast. Supply calibrated energy in eV and complex indices with the
+passive sign ``1 - δ + iβ``. Select a case with ``.case(case_id)`` before a
+detector observation. ``form_tensor`` returns complex nm³ tensors in
+``(case, energy, q_node, 3, 3)`` order on signed XYZ q in nm⁻¹.
+
+For radial order, ``Qrr`` describes the orientation distribution relative to
+the local radius. To assign a fixed optic axis add
+``euler_order=dict(theta=0.6, S=0.65, material_ids=("particle",))``
+to the constructor. The optional ``psi`` gives the azimuth in radians.
+The direction is ``(sin(theta)*cos(psi), sin(theta)*sin(psi), cos(theta))``.
+By default ``psi=0`` and the optic axis lies in XZ. The scalar ``S`` ranges
+from −0.5 to 1 and applies to the core and shell fractions of the selected
+materials. Use zero ``Qrr`` for those materials. The exterior stays isotropic.
+Fixed Euler order supports fixed and ordered detector poses, normal 2D
+powder and signed external orders. For annuli and isolated 3D orientation
+averages use spherically covariant order.
+
+Supply a calibrated physical panel or an explicit reciprocal ``shape_yx``
+and ``step_nm_inv=(dq_x,dq_y)``. The detector masks the forward pixel. The
+complex tensor retains the physical forward value. Knot spacing controls the
+radial profile interpolation. Detector sampling and the physical resolution
+of an observed peak are separate constraints.
+
+Prepare or stream finite packings with ``host="exterior"``. A saved response
+can be loaded on CPU, and changing positions under the same observation reuses
+its optical powers. Changing the motif, optics, energy or detector nodes
+requires recapture. The response describes the recorded method, support
+and source. For ideal orders supply explicit lattice vectors in nm. A radial
+profile has no implicit periodic cell. A changed spacing moves the signed
+reciprocal orders and requires new optical evaluations.
+
+Compact and refined powder observations
+---------------------------------------
+
+For Cartesian finite assemblies, ``sf.prepare(..., sampling="compact")``
+selects exact lateral Fourier hits with signed depth when all rays qualify.
+For supported physical detector panels it can instead gather the retained
+lateral Fourier band. Use ``sampling="compact_slab"`` on a fixed physical
+detector with host-resident float32 Euler or isotropic fields when the source
+needs bounded slab memory. An active one-shot uses the matching backend
+option ``structure_sampling``. Exact signed evaluation is the default.
+
+``bank.apply(packing, positional_samples=8192, replay="cupy")`` evaluates
+positions at a separate angular order while interpolating the captured optical
+powers on complete normal-incidence physical 2D powder rings. Set optical
+order with ``powder_azimuth_samples`` during acquisition. Use
+``resolution="check"`` to compare the requested grid with a half-step and
+doubled grid, or ``resolution="strict"`` to refuse an unresolved result. A
+held Cartesian bank can test positional convergence. Independent finer
+optical data are needed to establish Cartesian optical convergence.
+A spherically covariant optical source has exact optical harmonics.
+Annular evaluations refine radial and angular quadrature separately and use
+physical transverse area.
+
+For measured pose stacks use ``NRSS.observations.regrid_pose_qxz`` with
+explicit qx and qz bin edges in nm⁻¹. Optional exposure weights follow the
+recorded pose order. Inspect the intensity numerator and accepted weight
+before using the returned mean. Empty bins have zero accepted weight and
+a masked mean.
+
+The runnable example in ``docs/source/examples/radial_structure.py`` combines
+native radial tensors, fixed Euler order, finite packing, saved replay,
+positional refinement, annuli and ideal orders. Pass ``--cartesian`` to also
+exercise the compact CuPy route.

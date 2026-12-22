@@ -24,7 +24,7 @@ from .backends.cupy_rsoxs import CupyRsoxsBackendRuntime
 
 
 _VERSION = 1
-_PAYLOAD = ("q", "shape", "target_map", "chi", "target_live", "target_omega", "n_angles", "ring_rho", "ring_q")
+_PAYLOAD = ("q", "shape", "target_map", "chi", "target_live", "target_omega", "n_angles", "ring_rho", "ring_q", "reasons")
 _POINT_PAYLOAD = "fixed_ray_power_or_three_powder_terms"
 _ANNULAR_PAYLOAD = "transverse_annulus_optical_harmonics"
 
@@ -316,6 +316,10 @@ class PreparedResponse:
                     ray_geometry = None
             has_geometry_label = isinstance(ray_geometry, dict) and "finite_sampling" in ray_geometry
             if "finite_sampling" in attrs or has_geometry_label:
+                meta["legacy_recorded_sampling"] = {
+                    "result": attrs.get("finite_sampling"),
+                    "ray_geometry": ray_geometry.get("finite_sampling") if has_geometry_label else None,
+                }
                 meta["sampling"] = {"method": "legacy_unverified"}
                 attrs["finite_sampling"] = "legacy_unverified"
                 attrs["finite_provenance"] = json_record(meta["sampling"])

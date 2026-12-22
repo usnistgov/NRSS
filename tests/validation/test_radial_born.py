@@ -125,3 +125,31 @@ def test_fixed_euler_detector_projects_lab_field_and_replays():
     with sf.prepare(radial, host="exterior") as prepared:
         np.testing.assert_allclose(prepared.apply(expected).values[0], power, rtol=2e-10, atol=2e-10)
     np.testing.assert_allclose(radial.run(factor=expected).values[0], power, rtol=2e-10, atol=2e-10)
+
+
+def test_fixed_euler_bare_and_packed_spin_against_rotated_lab_field():
+    from scipy.spatial.transform import Rotation
+    from NRSS import structure as sf
+
+    energy, theta, order = 284.8, .61, .73
+    options = dict(detector=dict(ref.PANEL), powder="2d", powder_azimuth_samples=96)
+    radial = RadialMorphology.from_radial_v1(ref.profile(order=0.), optics=ref.optics(),
+                                           euler_order=dict(theta=theta, S=order, material_ids=("shell",)),
+                                           config={"Energies": [energy, energy]}, backend_options=options)
+    q, h = ref.panel_rays(energy)
+    q, h = q.reshape(-1,3), h.reshape(-1,3)
+    k = 2*np.pi*energy/ref.HC
+    rotations = Rotation.from_euler("z", (np.arange(192)*2*np.pi/192)[:, None]).as_matrix()
+    signed = q @ rotations
+    out = h @ rotations
+    e = rotations[:,0,:]
+    f = np.einsum("rpij,rj->rpi", _euler_shell(energy, signed, theta, order), e)
+    f -= out*(f*out).sum(axis=-1, keepdims=True)
+    powers = (k*k/(4*np.pi))**2 * np.sum(abs(f)**2,axis=-1)
+    phase = abs(np.exp(-1j*(signed @ ref.XYZ.T)).sum(axis=-1))**2/len(ref.XYZ)
+    model = sf.from_coordinates(xyz_nm=ref.XYZ)
+    for measured, expected in ((radial.run(), powers.mean(0)),
+                               (radial.run(factor=model), (powers*phase).mean(0))):
+        expected[~np.any(q, axis=1)] = np.nan
+        np.testing.assert_array_equal(measured.energy, [energy, energy])
+        np.testing.assert_allclose(measured.values[0].ravel(), expected, rtol=2e-10, atol=2e-10)
