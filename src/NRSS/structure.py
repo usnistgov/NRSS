@@ -195,6 +195,20 @@ def _normalize_options(options):
 
 
 def _phase_power(q, positions, xp):
+    count = len(positions)
+    if len(q) and q.dtype == positions.dtype == np.float64:
+        if xp is np and count == 2:
+            # Squared half angle preserves weak peaks near pair extinctions.
+            phase = q @ (positions[1] - positions[0])
+            tau = 2 * np.pi
+            phase -= tau * np.rint(phase / tau)
+            cosine = np.cos(0.5 * phase)
+            return 2.0 * cosine * cosine
+        # Bound the serial device sum to the small motifs tested in full replay.
+        if 2 <= count <= 32 and getattr(xp, "__name__", None) == "cupy":
+            from ._structure_phase_gpu import phase_power
+
+            return phase_power(q, positions)
     # Subtract a common position before generating phases. Its phase cancels
     # in scalar powers, including when the list has very large coordinates.
     positions = positions - positions[0]
