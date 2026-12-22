@@ -561,6 +561,34 @@ After releasing runtime storage, a subsequent call rebuilds the basis.
 The examples compare S and optical edits after release with fresh
 morphologies on identical grids.</p>
 </section>
+<section id="managing-runtime-and-prepared-responses">
+<h2>Managing runtime and prepared responses<a class="headerlink" href="#managing-runtime-and-prepared-responses" title="Link to this heading">#</a></h2>
+<p>Use <code class="docutils literal notranslate"><span class="pre">update_S</span></code> when varying just the Euler S field. It detaches the current
+result, and the next solve rebuilds the affected optical basis. To drop
+morphology-owned runtime storage between solves while keeping shared GPU
+kernels, FFT plans and allocator reservations available, pass
+<code class="docutils literal notranslate"><span class="pre">preserve_cache=True</span></code>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">for</span> <span class="n">next_s</span> <span class="ow">in</span> <span class="n">s_fields</span><span class="p">:</span>
+    <span class="n">morph</span><span class="o">.</span><span class="n">update_S</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">next_s</span><span class="p">)</span>
+    <span class="n">panel</span> <span class="o">=</span> <span class="n">morph</span><span class="o">.</span><span class="n">run</span><span class="p">()</span>
+    <span class="n">morph</span><span class="o">.</span><span class="n">release_runtime</span><span class="p">(</span><span class="n">preserve_cache</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">consume</span><span class="p">(</span><span class="n">panel</span><span class="p">)</span>
+<span class="n">morph</span><span class="o">.</span><span class="n">release_runtime</span><span class="p">()</span>
+</pre></div>
+</div>
+<p>Use <code class="docutils literal notranslate"><span class="pre">release_runtime()</span></code> for full cleanup before another large GPU job.
+Reserved GPU memory may stay high between warm releases. Caller-held results
+and prepared responses have their own lifetimes and can keep allocations live.</p>
+<p>For several packings of the same optical specimen, reuse a prepared response
+through the public structure API. Prepare a new response after editing S.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">NRSS</span><span class="w"> </span><span class="kn">import</span> <span class="n">structure</span> <span class="k">as</span> <span class="n">sf</span>
+
+<span class="k">with</span> <span class="n">sf</span><span class="o">.</span><span class="n">prepare</span><span class="p">(</span><span class="n">morph</span><span class="p">,</span> <span class="n">host</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span> <span class="k">as</span> <span class="n">bank</span><span class="p">:</span>
+    <span class="k">for</span> <span class="n">packing</span> <span class="ow">in</span> <span class="n">packings</span><span class="p">:</span>
+        <span class="n">consume</span><span class="p">(</span><span class="n">bank</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">packing</span><span class="p">))</span>
+</pre></div>
+</div>
+</section>
 <section id="tilted-beams-and-a-calibrated-detector">
 <h2>Tilted beams and a calibrated detector<a class="headerlink" href="#tilted-beams-and-a-calibrated-detector" title="Link to this heading">#</a></h2>
 <p>Set <code class="docutils literal notranslate"><span class="pre">k_in</span></code> in laboratory XYZ and configure the physical panel with
@@ -748,6 +776,7 @@ list before using an order in a capacity-limited run. See
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#fourier-and-azimuth-conventions">Fourier and azimuth conventions</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#field-representations-and-updates">Field representations and updates</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#managing-runtime-and-prepared-responses">Managing runtime and prepared responses</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#tilted-beams-and-a-calibrated-detector">Tilted beams and a calibrated detector</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#sector-intensities-powder-and-particle-populations">Sector intensities, powder and particle populations</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#performance-and-memory">Performance and memory</a></li>

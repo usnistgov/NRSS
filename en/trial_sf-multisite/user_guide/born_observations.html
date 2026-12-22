@@ -720,6 +720,45 @@ projections. Table declarations with insufficient support raise an error.
 Active rays require one incident field and a rectangular untapered motif.
 The continuous-depth and intrinsic section diagnostics remain available
 through ordinary observation calls.</p>
+<section id="integrated-transverse-annuli">
+<h3>Integrated transverse annuli<a class="headerlink" href="#integrated-transverse-annuli" title="Link to this heading">#</a></h3>
+<p>Use <code class="docutils literal notranslate"><span class="pre">sf.annuli</span></code> to describe reciprocal-space edges in nm⁻¹ and a pair of
+opposite wedges about each sector axis. The wedge azimuth is measured
+from the incident electric field. The same declaration works for a direct
+run through the <code class="docutils literal notranslate"><span class="pre">structure_annuli</span></code> backend option, for a saved response,
+or for a sweep delivered through <code class="docutils literal notranslate"><span class="pre">sf.stream</span></code>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">annuli</span> <span class="o">=</span> <span class="n">sf</span><span class="o">.</span><span class="n">annuli</span><span class="p">([</span><span class="mf">0.30</span><span class="p">,</span> <span class="mf">0.38</span><span class="p">,</span> <span class="mf">0.48</span><span class="p">],</span> <span class="n">wedge_deg</span><span class="o">=</span><span class="mi">70</span><span class="p">,</span> <span class="n">wedge_azimuth_deg</span><span class="o">=</span><span class="mi">25</span><span class="p">)</span>
+<span class="k">with</span> <span class="n">sf</span><span class="o">.</span><span class="n">prepare</span><span class="p">(</span><span class="n">morph</span><span class="p">,</span> <span class="n">host</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">annuli</span><span class="o">=</span><span class="n">annuli</span><span class="p">)</span> <span class="k">as</span> <span class="n">response</span><span class="p">:</span>
+    <span class="n">response</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="s2">&quot;annuli.h5&quot;</span><span class="p">)</span>
+
+<span class="k">with</span> <span class="n">sf</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;annuli.h5&quot;</span><span class="p">)</span> <span class="k">as</span> <span class="n">response</span><span class="p">:</span>
+    <span class="n">result</span> <span class="o">=</span> <span class="n">response</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">packings</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+</pre></div>
+</div>
+<p>Annular replay uses saved optical harmonics on refined positional sampling
+grids and reports the refinement drift. It supports normal incidence, a
+single laboratory field and forward exit. A calibrated physical detector
+can clip the annulus. <code class="docutils literal notranslate"><span class="pre">support_fraction</span></code> is the accepted fraction of the
+full requested annulus or wedge. <code class="docutils literal notranslate"><span class="pre">transverse_area_nm_inv2</span></code> gives the
+accepted area at each energy. <code class="docutils literal notranslate"><span class="pre">I</span></code>,
+<code class="docutils literal notranslate"><span class="pre">I_para</span></code> and <code class="docutils literal notranslate"><span class="pre">I_perp</span></code> are means over the supported transverse area.
+The dimensionless <code class="docutils literal notranslate"><span class="pre">integral</span></code> includes the voxel volume squared and the
+transverse area. Detector solid-angle counts use a separate measurement.</p>
+<p><code class="docutils literal notranslate"><span class="pre">requested_area_nm_inv2</span></code> is the full transverse annulus or wedge.
+<code class="docutils literal notranslate"><span class="pre">instrument_area_nm_inv2</span></code> includes forward exit and the calibrated
+detector footprint. <code class="docutils literal notranslate"><span class="pre">transverse_area_nm_inv2</span></code> also applies the numerical
+and requested q limits, and <code class="docutils literal notranslate"><span class="pre">support_fraction</span></code> divides this area by
+the full requested area. <code class="docutils literal notranslate"><span class="pre">A</span></code> uses the difference over the sum of the
+two sector means. The asymmetry of the integrated powers can differ
+when the clipped sectors subtend unequal areas.</p>
+<p>Radial structure tables retain their features by integrating across the
+declared knots. Tables using full <a href="#id1"><span class="problematic" id="id2">|q|</span></a> map the knots separately for each
+energy. Extend incomplete tables or request an explicit unity tail.</p>
+<p>Prepared annuli replay on the CPU by default, including after loading a
+response from disk. On a configured CUDA host, pass <code class="docutils literal notranslate"><span class="pre">replay=&quot;cupy&quot;</span></code> to
+<code class="docutils literal notranslate"><span class="pre">apply</span></code> or <code class="docutils literal notranslate"><span class="pre">iter_apply</span></code> to use the visible GPU for positional replay.
+The returned xarray result is in host memory in either case.</p>
+</section>
 </section>
 </section>
 
@@ -775,7 +814,10 @@ through ordinary observation calls.</p>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#support-and-padding">Support and padding</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#continuous-depth">Continuous depth</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#examples">Examples</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#finite-coherent-assemblies">Finite coherent assemblies</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#finite-coherent-assemblies">Finite coherent assemblies</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#integrated-transverse-annuli">Integrated transverse annuli</a></li>
+</ul>
+</li>
 </ul>
   </nav></div>
 

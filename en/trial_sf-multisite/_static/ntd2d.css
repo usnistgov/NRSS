@@ -79,12 +79,12 @@
 
 /* add menu styling for active variant */
 
-/* note: li.ntd2d_trial_sf-sampling-F8m52fNB doesn't reliably work with dotted names */
+/* note: li.ntd2d_trial_sf-multisite doesn't reliably work with dotted names */
 
-li[class~="ntd2d_trial_sf-sampling-F8m52fNB"] {
+li[class~="ntd2d_trial_sf-multisite"] {
   font-weight: bold;
 }
 
-li[class~="ntd2d_trial_sf-sampling-F8m52fNB"] a:hover {
+li[class~="ntd2d_trial_sf-multisite"] a:hover {
   text-decoration: none;
 }

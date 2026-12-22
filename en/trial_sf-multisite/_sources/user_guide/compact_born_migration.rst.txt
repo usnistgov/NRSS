@@ -72,6 +72,39 @@ After releasing runtime storage, a subsequent call rebuilds the basis.
 The examples compare S and optical edits after release with fresh
 morphologies on identical grids.
 
+Managing runtime and prepared responses
+----------------------------------------
+
+Use ``update_S`` when varying just the Euler S field. It detaches the current
+result, and the next solve rebuilds the affected optical basis. To drop
+morphology-owned runtime storage between solves while keeping shared GPU
+kernels, FFT plans and allocator reservations available, pass
+``preserve_cache=True``.
+
+.. code-block:: python
+
+   for next_s in s_fields:
+       morph.update_S(1, next_s)
+       panel = morph.run()
+       morph.release_runtime(preserve_cache=True)
+       consume(panel)
+   morph.release_runtime()
+
+Use ``release_runtime()`` for full cleanup before another large GPU job.
+Reserved GPU memory may stay high between warm releases. Caller-held results
+and prepared responses have their own lifetimes and can keep allocations live.
+
+For several packings of the same optical specimen, reuse a prepared response
+through the public structure API. Prepare a new response after editing S.
+
+.. code-block:: python
+
+   from NRSS import structure as sf
+
+   with sf.prepare(morph, host=2) as bank:
+       for packing in packings:
+           consume(bank.apply(packing))
+
 Tilted beams and a calibrated detector
 --------------------------------------
 

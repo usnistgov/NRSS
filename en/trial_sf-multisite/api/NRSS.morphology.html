@@ -772,8 +772,15 @@ and its backend execution contract.</p>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="NRSS.morphology.Morphology.release_runtime">
-<span class="sig-name descname"><span class="pre">release_runtime</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#NRSS.morphology.Morphology.release_runtime" title="Link to this definition">#</a></dt>
-<dd></dd></dl>
+<span class="sig-name descname"><span class="pre">release_runtime</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">preserve_cache</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#NRSS.morphology.Morphology.release_runtime" title="Link to this definition">#</a></dt>
+<dd><p>Detach the result and release runtime state owned by this morphology.</p>
+<p>By default also request cleanup of shared CuPy kernels, FFT plans and
+unused memory pool blocks. Pass preserve_cache=True between solves to
+leave that infrastructure warm. Reserved device memory can remain high.
+Neither mode retains a morphology-dependent basis for a later solve.
+Caller-held results and prepared structure responses have independent
+lifetimes. Prepare a new response after changing the optical inputs.</p>
+</dd></dl>
 
 <dl class="py property">
 <dt class="sig sig-object py" id="NRSS.morphology.Morphology.resident_mode">
