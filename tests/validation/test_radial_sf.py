@@ -371,7 +371,8 @@ def test_active_reduction_uses_native_capped_donors(tmp_path, layout, physical, 
         import cupy as cp
 
         payload = {k: cp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in payload.items()}
-    full = RadialMorphology.from_radial_v1(payload, backend_options=opts, **model_args).run(factor=line)
+    full_model = RadialMorphology.from_radial_v1(payload, backend_options=opts, **model_args)
+    full = full_model.run(factor=line)
     m = RadialMorphology.from_radial_v1(payload, backend_options=dict(opts, q_max=cap), **model_args)
     actual = m.run(factor=line)
     want = full.sel(q=full.q <= cap)
@@ -410,6 +411,12 @@ def test_active_reduction_uses_native_capped_donors(tmp_path, layout, physical, 
                 donors = slice(upper-1, upper+1)
                 expected = np.interp(center, native_q[donors], native[donors]*(1+2*native_q[donors]))
                 np.testing.assert_allclose(bank.apply(ramp).values[1, -1], expected, rtol=1e-10)
+                full_coverage = sf.table(q_nm_inv=[0., .8], values=[1., 1.])
+                with sf.prepare(full_model, host="exterior", for_factors=(full_coverage,)) as full_bank:
+                    np.testing.assert_allclose(full_bank.apply(full_coverage), full_bank.apply(sf.unity()),
+                                               rtol=1e-10, atol=1e-11)
+                    np.testing.assert_allclose(full_model.run(factor=full_coverage), full_bank.apply(sf.unity()),
+                                               rtol=1e-10, atol=1e-11)
 
 
 @pytest.mark.parametrize("replay", ["cpu", pytest.param("cupy", marks=pytest.mark.gpu)])

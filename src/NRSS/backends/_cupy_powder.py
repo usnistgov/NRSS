@@ -80,12 +80,13 @@ class PowderOutput:
     native_angles: np.ndarray | None
     q_max: float | None
     omit_forward: bool = False
+    native_support: object | None = None
 
     @classmethod
     def build(cls, runtime, morphology, cp, shape, energies, layout, padding_attrs, output, *, sphere=False, active=False):
         detector = output.detector
         axis_aligned = detector.beam_aligned
-        radial_window = plan = angles = None
+        radial_window = plan = angles = native_support = None
         if output.omit_forward:
             padding_attrs = suppressed_origin_attrs(padding_attrs)
         if layout != "detector":
@@ -115,7 +116,12 @@ class PowderOutput:
                     window_grid = replace(plan, device_q_bounds=None)
                 radial_window = RadialQWindow.plan(window_grid, output.q_max, cp, active=active)
                 plan = replace(plan, source_q_count=radial_window.source_q_count)
-        return cls(detector, plan, radial_window, angles, output.q_max, output.omit_forward)
+                native_support = radial_window.native_support
+            elif active and plan.device_q_bounds is not None:
+                donors = RadialQWindow.plan(plan, math.inf, cp, active=True)
+                native_support = donors.native_support
+                plan = replace(plan, source_q_count=donors.source_q_count)
+        return cls(detector, plan, radial_window, angles, output.q_max, output.omit_forward, native_support)
 
     def polar_rays(self, cp, k, q_values=None):
         plan = self.reduction_plan

@@ -51,9 +51,8 @@ def _polar_targets(cp, output, energy, result_index):
     k = 2*np.pi*energy/HC_EV_NM
     q, h, live, omega, radius, theta, _ = output.polar_rays(cp, k)
     live &= theta != 0.
-    window = output.radial_window
-    if window is not None and window.native_support is not None:
-        live &= window.native_support[result_index]
+    if output.native_support is not None:
+        live &= output.native_support[result_index]
     return q, h, live, omega, radius
 
 

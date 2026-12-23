@@ -110,6 +110,21 @@ def _require_recoverable_support(meta, banks, plan, window):
     if plan is not None:
         if window is not None and (plan.device_q_bounds is not None or window.device_mask is not None):
             raise ValueError("Reprepare this response to establish the native donors of the capped reduction.")
+        if plan.device_q_bounds is not None:
+            # Uncapped archives captured the full native axes. Use their
+            # recorded interpolation plan to remove unused donors at replay.
+            donors = RadialQWindow.plan(plan, math.inf, np, active=True)
+            for energy, bank in zip(dict.fromkeys(meta["energies"]), banks, strict=True):
+                shape = tuple(bank["shape"])
+                if donors.source_q_count > shape[-1]:
+                    raise ValueError("Reprepare this response to recover missing native donors.")
+                mask = np.zeros(shape[-1], dtype=bool)
+                mask[:donors.source_q_count] = donors.native_support[meta["energies"].index(energy)]
+                unused = ~np.broadcast_to(mask, shape).ravel()
+                if bank["n_angles"]:
+                    bank["target_live"][unused] = False
+                else:
+                    bank["power"][unused] = np.nan
         return
     geometry = meta["attrs"].get("ray_geometry", {})
     if isinstance(geometry, str):
