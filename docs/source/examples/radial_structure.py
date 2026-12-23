@@ -42,6 +42,7 @@ def radial_example(bank_path):
 
     radial = RadialMorphology.from_radial_v1(
         payload, optics=optics, config=config,
+        radial_order=dict(theta_r=.6, S=.65, material_ids=("particle",)),
         backend_options=dict(detector=detector, powder="2d", powder_azimuth_samples=25),
     )
     with sf.prepare(radial, host="exterior") as bank:

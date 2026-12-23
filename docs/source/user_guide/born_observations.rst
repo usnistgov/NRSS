@@ -226,16 +226,38 @@ Fixed Euler order supports fixed and ordered detector poses, normal 2D
 powder and signed external orders. For annuli and isolated 3D orientation
 averages use spherically covariant order.
 
+To specify orientations about each local radius, pass
+``radial_order=dict(theta_r=0.6, S=0.65, material_ids=("shell",))``.
+Supply the cone angle in radians from 0 to π/2 and the ordered fraction
+``S`` from 0 to 1. The order applies to the selected shell samples only,
+including when a selected material also occurs in the core or exterior.
+The ordered fraction contributes to the complex optical trace at any angle,
+including the magic angle where the radial moment vanishes. A fixed core
+and a local shell can coexist with disjoint material selections. Use zero
+intrinsic ``Qrr`` wherever either option describes an occupied material.
+
+Use ``to_radial_profile()`` to export ``radial-morph/2`` with local order.
+``from_radial_v1()`` accepts the versioned mapping. The version 1 export
+remains available for profiles without local order. After editing borrowed
+arrays, call ``mark_modified()`` on the edit stream. A failed validation
+blocks the model and its case views until the fields pass revalidation.
+Prepared responses keep their captured powers.
+
 Supply a calibrated physical panel or an explicit reciprocal ``shape_yx``
 and ``step_nm_inv=(dq_x,dq_y)``. The detector masks the forward pixel. The
 complex tensor retains the physical forward value. Knot spacing controls the
 radial profile interpolation. Detector sampling and the physical resolution
-of an observed peak are separate constraints.
+of an observed peak are separate constraints. In reduced output, ``q_max``
+selects common output bins. A native interpolation donor can lie above the
+cap, and a strict structure-factor table must cover it. Specify physical
+``|q|`` or transverse ``rho`` for the table as appropriate for its data.
 
 Prepare or stream finite packings with ``host="exterior"``. A saved response
 can be loaded on CPU, and changing positions under the same observation reuses
 its optical powers. Changing the motif, optics, energy or detector nodes
-requires recapture. The response describes the recorded method, support
+requires recapture. Reprepare earlier archives if loading reports that their
+capped native donors or calibrated direct-beam support cannot be verified.
+The response describes the recorded method, support
 and source. For ideal orders supply explicit lattice vectors in nm. A radial
 profile has no implicit periodic cell. A changed spacing moves the signed
 reciprocal orders and requires new optical evaluations.
@@ -255,8 +277,10 @@ option ``structure_sampling``. Exact signed evaluation is the default.
 positions at a separate angular order while interpolating the captured optical
 powers on complete normal-incidence physical 2D powder rings. Set optical
 order with ``powder_azimuth_samples`` during acquisition. Use
-``resolution="check"`` to compare the requested grid with a half-step and
-doubled grid, or ``resolution="strict"`` to refuse an unresolved result. A
+``resolution="check"`` to compare the requested grid against independently
+refined positional grids based on the pair phase and optical bandwidth.
+The check compares all signed harmonics and sector powers. Use
+``resolution="strict"`` to refuse an unresolved result. A
 held Cartesian bank can test positional convergence. Independent finer
 optical data are needed to establish Cartesian optical convergence.
 A spherically covariant optical source has exact optical harmonics.
@@ -270,6 +294,6 @@ before using the returned mean. Empty bins have zero accepted weight and
 a masked mean.
 
 The runnable example in ``docs/source/examples/radial_structure.py`` combines
-native radial tensors, fixed Euler order, finite packing, saved replay,
+native radial tensors, fixed Euler and local cone order, finite packing, saved replay,
 positional refinement, annuli and ideal orders. Pass ``--cartesian`` to also
 exercise the compact CuPy route.
