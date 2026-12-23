@@ -47,20 +47,28 @@ class _Nodes:
     ring_q: object = None
 
 
-def _polar_targets(cp, output, energy):
+def _polar_targets(cp, output, energy, result_index):
     k = 2*np.pi*energy/HC_EV_NM
-    q, h, live, omega, radius, _, _ = output.polar_rays(cp, k)
+    q, h, live, omega, radius, theta, _ = output.polar_rays(cp, k)
+    live &= theta != 0.
+    window = output.radial_window
+    if window is not None and window.native_support is not None:
+        live &= window.native_support[result_index]
     return q, h, live, omega, radius
 
 
 def _detector_targets(cp, detector, energy):
     q, h, live, omega = detector.rays(energy, cp.arange(math.prod(detector.shape)), cp)
-    return q.reshape((*detector.shape, 3)), h.reshape((*detector.shape, 3)), live.reshape(detector.shape), (
+    live = live.reshape(detector.shape)
+    forward = detector.forward_pixel()
+    if forward is not None:
+        live[forward] = False
+    return q.reshape((*detector.shape, 3)), h.reshape((*detector.shape, 3)), live, (
         None if omega is None else omega.reshape(detector.shape)
     )
 
 
-def _nodes(cp, rays, output, poses, energy, *, nodes, byte_limit):
+def _nodes(cp, rays, output, poses, energy, *, nodes, byte_limit, result_index=0):
     detector = rays.detector
     limit = output.reduction_plan if output else None
     shape = detector.shape if limit is None else (
@@ -72,7 +80,7 @@ def _nodes(cp, rays, output, poses, energy, *, nodes, byte_limit):
     if limit is None:
         q, h, live, omega = _detector_targets(cp, detector, energy)
     else:
-        q, h, live, omega, rings = _polar_targets(cp, output, energy)
+        q, h, live, omega, rings = _polar_targets(cp, output, energy, result_index)
     electric = cp.asarray(detector.beam.electric_field)
     if not detector.pixel_counts:
         omega = None
@@ -85,9 +93,6 @@ def _nodes(cp, rays, output, poses, energy, *, nodes, byte_limit):
         electric = cp.broadcast_to((electric @ rotation)[:, None, None, :], q.shape).reshape(-1, 3)
     if rays.q_max is not None and limit is None:
         live = live & (cp.linalg.norm(q, axis=-1) <= rays.q_max)
-    # The reported direct beam is an observation mask. Raw forward remains valid
-    # in the form response used to correct the finite-volume mean.
-    live = live & cp.any(q != 0., axis=-1)
     shape = live.shape
     if nodes:
         k = 2*np.pi*energy/HC_EV_NM
@@ -106,7 +111,9 @@ def _nodes(cp, rays, output, poses, energy, *, nodes, byte_limit):
         dz = -rings**2/(k + cp.sqrt(cp.maximum(k*k-rings**2, 0.)))
         q_source = cp.concatenate((xy, cp.broadcast_to(dz[:, None, None], (*xy.shape[:2], 1))), axis=2)
         h_source = q_source / k + cp.asarray(detector.beam.k_in)
-        source_live = cp.broadcast_to((rings <= k)[:, None], xy.shape[:2])
+        contributing = cp.zeros(rings.size, dtype=cp.bool_)
+        contributing[inverse[live]] = True
+        source_live = cp.broadcast_to((contributing & (rings <= k))[:, None], xy.shape[:2])
         chi = cp.arctan2(q @ e1, q @ electric)
         return _Nodes(q_source.reshape(-1, 3), h_source.reshape(-1, 3), source_live.ravel(),
                       None, electric, shape, inverse.ravel(), chi.ravel(), live.ravel(),
@@ -139,7 +146,9 @@ def _local_powers(cp, basis, index, energy, endpoints, *, route, workspace, samp
     elif route == "signed_sum":
         xyz, voxel_tensor = occupied_tensor(cp, basis, index, rays.voxel_nm)
     elif route == "ring_sum":
-        ring_tensor = signed_ring_tensor(cp, nodes.q.reshape(-1, nodes.n_angles, 3),
+        ring_live = nodes.live.reshape(-1, nodes.n_angles)[:, 0]
+        ring_index = cp.cumsum(ring_live, dtype=cp.int64) - 1
+        ring_tensor = signed_ring_tensor(cp, nodes.q.reshape(-1, nodes.n_angles, 3)[ring_live],
                                          tensor_rows(cp, basis, index), rays.voxel_nm,
                                          workspace_bytes=workspace)
     else:
@@ -150,18 +159,20 @@ def _local_powers(cp, basis, index, energy, endpoints, *, route, workspace, samp
         span = tile.span
         q = nodes.q[span]
         nodes.reasons[span] = tile.reason
-        live = None
-        if not nodes.n_angles or getattr(sampler, "ring_nodes", False):
-            # Keep masked rays out of compact gathers whose retained columns
-            # cover only propagated source nodes.
-            live = cp.flatnonzero(tile.reason == 0)
-            if live.size < len(q):
-                powers[..., span] = cp.nan
-                if not live.size:
-                    continue
-                q = q[live]
-            else:
-                live = None
+        # Donor and visibility masks also apply to the angular source rays.
+        live = cp.flatnonzero(tile.reason == 0)
+        positions = None
+        if live.size < len(q):
+            powers[..., span] = cp.nan
+            if not live.size:
+                continue
+            q = q[live]
+            if route == "ring_sum" and sampler is None:
+                positions = span.start + live
+        else:
+            live = None
+        if route == "ring_sum" and sampler is None and positions is None:
+            positions = cp.arange(span.start, span.stop)
         if sampler is not None:
             if hasattr(sampler, "tensor_tile"):
                 tensor = sampler.tensor_tile(q, span, live)
@@ -170,7 +181,8 @@ def _local_powers(cp, basis, index, energy, endpoints, *, route, workspace, samp
         elif route == "signed_sum":
             tensor = signed_tensor(cp, q, xyz, voxel_tensor, workspace_bytes=workspace)
         elif route == "ring_sum":
-            tensor = ring_tensor[:, span]
+            ring, angle = divmod(positions, nodes.n_angles)
+            tensor = ring_tensor[:, ring_index[ring] * nodes.n_angles + angle]
         else:
             tensor = signed_ray_tensor(cp, q, rows, rays.voxel_nm, workspace_bytes=workspace)
         if nodes.n_angles:
@@ -242,7 +254,8 @@ def _measure(cp, wavelengths, host_column, runtime, morphology, plan, occupied, 
         source_bytes = _source_bytes(morphology, occupied)
         output_bytes = min(requested,headroom) - byte_limit
         if route == "ring_sum":
-            output_bytes += 96 * max(len(g.q) for g in plan.grid.values())
+            # Six complex tensor components and the packed contributing q rings.
+            output_bytes += max(120 * len(g.q) + 8 * (len(g.q)//g.n_angles) for g in plan.grid.values())
         available = min(requested,headroom) - source_bytes - output_bytes
         workspace = _exact_workspace(route,occupied,available,requested=requested,headroom=headroom,
                                      source_bytes=source_bytes,output_bytes=output_bytes)
@@ -304,6 +317,8 @@ def _check_factors(xp, plan, factors, *, partial):
     if not strict:
         return
     for energy, nodes in plan.grid.items():
+        if not len(nodes.q):
+            continue
         valid = xp.concatenate([tile.reason == 0 for tile in plan.tiles(energy, xp)])
         if nodes.n_angles:
             counts = valid.reshape(-1, nodes.n_angles).sum(axis=1)
@@ -438,13 +453,13 @@ def prepare_response(runtime, morphology, cp, host, *, max_bytes=_DEFAULT_BYTES,
     if min(occupied[1:]) == 1:
         rays.invariant_axes = tuple(i for i in (1, 2) if occupied[i] == 1)
     output = PowderOutput.build(runtime, morphology, cp, shape, energies,
-                                runtime._result_layout(morphology), padding, rays)
+                                runtime._result_layout(morphology), padding, rays, active=True)
     nodes = options.get("powder_azimuth_samples", 180) if options.get("powder") == "2d" else 0
     # Cap the entire collection, including q and all response components.
     headroom = cp.cuda.runtime.memGetInfo()[0]//3
     limit = min(int(max_bytes), headroom)
     grid = {energy: _nodes(cp, rays, output, poses, energy, nodes=nodes,
-                          byte_limit=limit//len(distinct)) for energy in distinct}
+                          byte_limit=limit//len(distinct), result_index=energies.index(energy)) for energy in distinct}
     plan = _Endpoints(rays, grid)
     # The q cap chooses detector pixels or reduced bins. Keep their source donors.
     rays.q_max = None

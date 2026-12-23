@@ -111,8 +111,12 @@ def _detector(options):
 
 
 def _identity(morph):
+    morph._require_valid()
+    cached = morph._identity_cache
+    if cached is not None and cached[0] == morph._state.revision:
+        return cached[1].copy()
     digest = hashlib.sha256(json_record({**morph._config, **morph.backend_options}).encode())
-    data = morph.to_radial_v1()
+    data = morph.to_radial_profile()
     for key, value in data.items():
         digest.update(key.encode())
         if isinstance(value, morph._xp.ndarray):
@@ -123,12 +127,15 @@ def _identity(morph):
     for table in morph._optics:
         for column in table:
             digest.update(np.ascontiguousarray(to_host(column)))
-    return {"origin": "radial_profile_center", "source_sha256": digest.hexdigest(),
-            "case_id": morph.case_ids[0], "tensor_units": "nm^3", "power_units": "nm^2",
-            "normalization": "physical_volume_already_integrated"}
+    identity = {"origin": "radial_profile_center", "source_sha256": digest.hexdigest(),
+                "case_id": morph.case_ids[0], "tensor_units": "nm^3", "power_units": "nm^2",
+                "normalization": "physical_volume_already_integrated"}
+    morph._identity_cache = morph._state.revision, identity
+    return identity.copy()
 
 
-def capture(morph, host, *, max_bytes, factors, packed=True):
+def capture(morph, host, *, max_bytes, factors, packed=True, fingerprint=True):
+    morph._require_valid()
     xp = morph._xp
     if len(morph.case_ids) != 1:
         raise ValueError("Select a radial case with case(case_id) before preparing a measurement.")
@@ -189,9 +196,9 @@ def capture(morph, host, *, max_bytes, factors, packed=True):
             morph.wait_on(stream)
             max_bytes = min(max_bytes, xp.cuda.runtime.memGetInfo()[0] // 3)
         output = PowderOutput.build(runtime, morph, xp, shape, energies, layout, {}, rays,
-                                    sphere=(layout != "detector"))
+                                    sphere=(layout != "detector"), active=True)
         grid = {e: _nodes(xp, rays, output, poses, e, nodes=nodes,
-                          byte_limit=max_bytes//len(distinct)) for e in distinct}
+                          byte_limit=max_bytes//len(distinct), result_index=energies.index(e)) for e in distinct}
         plan = _Endpoints(rays, grid)
         _check_factors(xp, plan, factors, partial=False)
         owned = sum(value.nbytes for node in grid.values() for value in vars(node).values()
@@ -209,4 +216,4 @@ def capture(morph, host, *, max_bytes, factors, packed=True):
                     "calibration_upload_bytes": morph._optics_upload_bytes, "knots": morph._data["phi"].shape[-1],
                     "optical_azimuth_samples": nodes}
         return _Response(runtime, morph, xp, energies, rays, output, poses, {}, grid, powers, owned, sampling,
-                         _identity(morph))
+                         _identity(morph) if fingerprint else {"origin": "radial_profile_center"})

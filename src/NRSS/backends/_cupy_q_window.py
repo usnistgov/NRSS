@@ -177,9 +177,10 @@ class RadialQWindow:
     device_mask: object | None
     source_q_count: int
     cutoff: float
+    native_support: object | None = None
 
     @classmethod
-    def plan(cls, reduction, cutoff, cp):
+    def plan(cls, reduction, cutoff, cp, *, active=False):
         if reduction.attrs.get("radial_coordinate_mode") == "per_slice_q_abs":
             allowed = np.isfinite(reduction.q_abs) & (reduction.q_abs <= cutoff)
             indices = np.flatnonzero(allowed.any(axis=0))
@@ -188,6 +189,21 @@ class RadialQWindow:
             indices = np.flatnonzero(np.isfinite(reduction.q) & (reduction.q <= cutoff))
             device_mask = None
         device_indices = cp.asarray(indices)
+        if active:
+            # The interpolation plan collapses exact hits to a single donor.
+            if reduction.device_q_bounds is None:
+                count = int(indices[-1]) + 1 if indices.size else 0
+                if device_mask is None:
+                    return cls(indices, device_indices, None, count, cutoff)
+                support = cp.zeros((device_mask.shape[0], count), dtype=cp.bool_)
+                support[:, device_indices] = device_mask
+                return cls(indices, device_indices, device_mask, count, cutoff, support)
+            bounds = reduction.device_q_bounds[:, device_indices, :]
+            count = max(0, int(bounds.max().item()) + 1) if indices.size else 0
+            support = cp.zeros((bounds.shape[0], count), dtype=cp.bool_)
+            energies, targets, side = cp.nonzero(bounds >= 0)
+            support[energies, bounds[energies, targets, side]] = True
+            return cls(indices, device_indices, device_mask, count, cutoff, support)
         if not indices.size:
             source_q_count = 0
         elif reduction.device_q_bounds is None:

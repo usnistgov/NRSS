@@ -2,8 +2,9 @@
 
 from collections.abc import Mapping
 from contextlib import nullcontext
-from copy import copy as shallow_copy
-from math import cos, isfinite, sin
+from copy import copy as shallow_copy, deepcopy
+from dataclasses import dataclass
+from math import cos, isfinite, pi, sin
 
 import numpy as np
 
@@ -38,6 +39,35 @@ def _euler_order(specification, materials):
     return dict(theta=theta, psi=psi, S=order, material_ids=selected)
 
 
+def _radial_order(specification, materials):
+    if not isinstance(specification, Mapping) or set(specification) != {"theta_r", "S", "material_ids"}:
+        raise ValueError("radial_order requires theta_r, S and explicit material_ids.")
+    try:
+        theta, order = float(specification["theta_r"]), float(specification["S"])
+    except (TypeError, ValueError) as error:
+        raise ValueError("radial_order requires scalar theta_r and S.") from error
+    if not (0 <= theta <= pi/2 and 0 <= order <= 1):
+        raise ValueError("theta_r must be in [0, pi/2] and local S must lie in [0, 1].")
+    selected = _labels(specification, "material_ids")
+    if not set(selected) <= set(materials):
+        raise ValueError("radial_order material_ids must identify materials in the radial profile.")
+    return dict(theta_r=theta, S=order, material_ids=selected)
+
+
+def _local_moment(specification):
+    legendre = (3 * cos(specification["theta_r"])**2 - 1) / 2
+    return specification["S"] * (0. if abs(legendre) <= np.finfo(float).eps else legendre)
+
+
+@dataclass
+class _ProfileState:
+    data: dict
+    fixed_cases: tuple
+    event: object = None
+    revision: int = 0
+    valid: bool = True
+
+
 def _validate(data, xp):
     phi, order, core, exterior = (data[name] for name in ("phi", "Qrr", "core_phi", "exterior_phi"))
     axes = (len(data["case_ids"]), len(data["material_ids"]))
@@ -63,10 +93,28 @@ def _validate(data, xp):
             valid &= (value <= 1 + 1e-12).all() & (abs(value.sum(axis=1) - 1) <= 1e-7).all()
         checks.append((f"{name} has invalid density or material closure.", valid))
     fixed = data.get("euler_order")
-    if fixed is not None and fixed["S"]:
-        selected = [data["material_ids"].index(label) for label in fixed["material_ids"]]
-        checks.append(("Fixed Euler order and nonzero occupied Qrr cannot describe the same material.",
-                       (abs(order[:, selected] * phi[:, selected]) <= 1e-12).all()))
+    local = data.get("radial_order")
+    if fixed is not None and local is not None and set(fixed["material_ids"]) & set(local["material_ids"]):
+        raise ValueError("Fixed Euler order and local radial order require disjoint materials.")
+    fixed_occupancy = None
+    for specification, name in ((fixed, "Fixed Euler order"), (local, "Local radial order")):
+        if specification is not None:
+            selected = [data["material_ids"].index(label) for label in specification["material_ids"]]
+            occupied = phi[:, selected] > 0
+            checks.append((f"{name} and nonzero occupied Qrr cannot describe the same material.",
+                           ~((order[:, selected] != 0) & occupied).any()))
+            if specification is fixed and fixed["S"]:
+                fixed_occupancy = (core[:, selected] > 0).any(axis=1)
+                if phi.shape[-1] > 1:
+                    fixed_occupancy |= occupied.any(axis=(1, 2))
+            if specification is local:
+                if phi.shape[-1] < 2:
+                    raise ValueError("Local radial order requires an occupied shell interval.")
+                checks.append(("Local radial order requires occupied shell knots for every selected material.",
+                               occupied.any(axis=(0, 2)).all()))
+                if _local_moment(local):
+                    checks.append(("Local radial order requires an isotropic occupied origin.",
+                                   ((flat_radii[:, :1] > 0) | ~occupied[:, :, 0]).all()))
     if "M" in data:
         mass, moment = (data[name] for name in _MOMENTS)
         if mass.shape != phi.shape or moment.shape != phi.shape:
@@ -78,11 +126,14 @@ def _validate(data, xp):
         checks.append(("Qrr must match Grr/M where supported by finite, nonnegative M.",
                        (xp.isfinite(mass) & xp.isfinite(moment) & (mass >= -1e-13) & matches).all()))
     valid = xp.stack([value for _, value in checks])
+    if fixed_occupancy is not None:
+        valid = xp.concatenate((valid, fixed_occupancy))
     if xp is not np:
         valid = valid.get()
-    for (message, _), good in zip(checks, valid, strict=True):
+    for (message, _), good in zip(checks, valid[:len(checks)], strict=True):
         if not good:
             raise ValueError(message)
+    return tuple(label for label, live in zip(data["case_ids"], valid[len(checks):]) if live)
 
 
 class RadialMorphology:
@@ -95,20 +146,35 @@ class RadialMorphology:
 
     @classmethod
     def from_radial_v1(cls, payload, *, optics=None, copy=False, config=None,
-                       backend_options=None, stream=None, producer_event=None, euler_order=None):
+                       backend_options=None, stream=None, producer_event=None,
+                       euler_order=None, radial_order=None):
         """Retain float64 radial fields on their device, or copy them explicitly.
 
         Optional `euler_order` applies one specimen-fixed optic axis to selected
         materials in the core and shell. Give `theta` and optionally `psi` in
         radians, and a scalar `S` in [-0.5, 1]. With psi=0 the axis lies in XZ.
         `material_ids` defaults to all materials. The exterior stays isotropic.
+        Optional `radial_order` gives selected shell materials a local cone
+        angle `theta_r` from the radius in [0, pi/2] and ordered fraction `S`
+        in [0, 1]. Supply explicit `material_ids`. The lossless exchange uses
+        radial-morph/2 and can be restored through this constructor.
         """
         owner = None
         if not isinstance(payload, Mapping):
             owner = payload
-            payload = owner.to_radial_v1()
-        if payload.get("schema") != "radial-morph/1":
-            raise ValueError("Expected schema='radial-morph/1'.")
+            export = getattr(owner, "to_radial_profile", None)
+            payload = owner.to_radial_v1() if export is None else export()
+        schema = payload.get("schema")
+        if schema not in ("radial-morph/1", "radial-morph/2"):
+            raise ValueError("Expected schema='radial-morph/1' or 'radial-morph/2'.")
+        if schema == "radial-morph/2":
+            if "radial_order" not in payload or radial_order is not None:
+                raise ValueError("radial-morph/2 requires its own radial_order specification.")
+            radial_order = payload["radial_order"]
+            if radial_order is None:
+                raise ValueError("radial-morph/2 requires a local radial order specification.")
+        elif "radial_order" in payload:
+            raise ValueError("Use radial-morph/2 to exchange local radial order.")
         if payload.get("radius_units", "nm") != "nm":
             raise ValueError("r_nm must be in absolute nanometres.")
         missing = set(_FIELDS) - payload.keys()
@@ -131,12 +197,13 @@ class RadialMorphology:
             obj._xp = xp = cp
             obj._device = cp.cuda.Device().id
         obj._owner = owner
-        obj._event = None
+        obj._optics_event = None
+        obj._identity_cache = None
         obj._optics = None
         obj._copy_bytes = 0
         obj._optics_upload_bytes = 0
-        obj._config = dict(config or {})
-        obj._backend_options = dict(backend_options or {})
+        obj._config = deepcopy(dict(config or {}))
+        obj._backend_options = deepcopy(dict(backend_options or {}))
         obj._data = {"schema": "radial-morph/1", "radius_units": "nm",
                      "case_ids": _labels(payload, "case_ids"),
                      "material_ids": _labels(payload, "material_ids"), "density_mode": density}
@@ -146,6 +213,9 @@ class RadialMorphology:
             euler_order = payload.get("euler_order")
         if euler_order is not None:
             obj._data["euler_order"] = _euler_order(euler_order, obj.material_ids)
+        if radial_order is not None:
+            obj._data["schema"] = "radial-morph/2"
+            obj._data["radial_order"] = _radial_order(radial_order, obj.material_ids)
         with obj._stream(stream) as active:
             if producer_event is not None:
                 if active is None:
@@ -165,11 +235,10 @@ class RadialMorphology:
                 elif not isinstance(value, xp.ndarray) or value.dtype != xp.float64 or not value.flags.c_contiguous:
                     raise ValueError(f"{name} must be a contiguous float64 array when copy=False.")
                 obj._data[name] = value
-            _validate(obj._data, xp)
+            fixed_cases = _validate(obj._data, xp)
+            obj._state = _ProfileState(obj._data, fixed_cases, active.record() if active is not None else None)
             if optics is not None:
                 obj.bind_optics(optics, stream=active)
-            if active is not None:
-                obj._event = active.record()
         return obj
 
     def _stream(self, stream):
@@ -188,23 +257,34 @@ class RadialMorphology:
             raise ValueError("Producer event belongs to a different CUDA device.")
         stream.wait_event(event)
 
+    def _require_valid(self):
+        if not self._state.valid:
+            raise ValueError("Radial fields are invalid. Correct the fields and call mark_modified().")
+
     def wait_on(self, stream):
-        """Order a CUDA consumer after the latest validated field state."""
-        if self._event is not None:
-            self._stream(stream)
-            self._wait_event(stream, self._event)
+        """Order a CUDA consumer after the validated fields and calibration."""
+        self._require_valid()
+        for event in (self._state.event, self._optics_event):
+            if event is not None:
+                self._stream(stream)
+                self._wait_event(stream, event)
 
     def mark_modified(self, *, stream=None):
-        """Validate a borrowed profile after external edits on the producer stream."""
+        """Validate all shared radial fields after edits on the producer stream."""
+        self._state.valid = False
         with self._stream(stream) as active:
+            if active is not None and self._state.event is not None:
+                self._wait_event(active, self._state.event)
+            fixed_cases = _validate(self._state.data, self._xp)
             if active is not None:
-                self.wait_on(active)
-            _validate(self._data, self._xp)
-            if active is not None:
-                self._event = active.record()
+                self._state.event = active.record()
+        self._state.fixed_cases = fixed_cases
+        self._state.revision += 1
+        self._state.valid = True
 
     def bind_optics(self, tables, *, stream=None):
         """Replace the calibrated material-index tables for subsequent captures."""
+        self._require_valid()
         xp = self._xp
         prepared = []
         uploaded = 0
@@ -234,8 +314,8 @@ class RadialMorphology:
                     raise ValueError(f"Optics for {material!r} require increasing energies and passive indices.")
                 prepared.append((e, ne, no))
             if active is not None:
-                self.wait_on(active)
-                self._event = active.record()
+                self._optics_event = active.record()
+        self._identity_cache = None
         self._optics = tuple(prepared)
         self._optics_upload_bytes = uploaded
 
@@ -248,18 +328,28 @@ class RadialMorphology:
         return self._data["material_ids"]
 
     def to_radial_v1(self):
-        """Expose the retained fields and ordered labels."""
+        """Expose a version 1 profile with its original field references."""
+        if self._data["schema"] != "radial-morph/1":
+            raise ValueError("Use to_radial_profile() for a lossless export of local radial order.")
+        return self.to_radial_profile()
+
+    def to_radial_profile(self):
+        """Expose the versioned profile with retained fields and ordered labels."""
+        self._require_valid()
         data = dict(self._data)
-        if "euler_order" in data:
-            data["euler_order"] = dict(data["euler_order"])
+        for name in ("euler_order", "radial_order"):
+            if name in data:
+                data[name] = dict(data[name])
         return data
 
     def case(self, case_id):
         """Bind one case for a detector observation without copying its fields."""
+        self._require_valid()
         if case_id not in self.case_ids:
             raise ValueError(f"Unknown radial case {case_id!r}.")
         index = self.case_ids.index(case_id)
         selected = shallow_copy(self)
+        selected._identity_cache = None
         selected._data = dict(self._data, case_ids=(case_id,))
         for name in _FIELDS + _MOMENTS:
             field = self._data.get(name)
@@ -269,7 +359,7 @@ class RadialMorphology:
 
     @property
     def _uses_fixed_euler(self):
-        return bool(self._data.get("euler_order", {}).get("S", 0.))
+        return any(label in self._state.fixed_cases for label in self.case_ids)
 
     @property
     def _fixed_axis(self):
@@ -285,12 +375,12 @@ class RadialMorphology:
 
     @property
     def backend_options(self):
-        return {"chi_convention": "centered", **self._backend_options}
+        return {"chi_convention": "centered", **deepcopy(self._backend_options)}
 
     def _backend_provenance(self, **geometry):
         from ._morphology_hdf5 import json_record
 
-        return {"nrss_source": "radial-morph/1", "case_id": self.case_ids[0],
+        return {"nrss_source": self._data["schema"], "case_id": self.case_ids[0],
                 "units": "nm^2", "profile_origin": "radial_profile_center",
                 "nrss_metadata": json_record(geometry)}
 
@@ -298,6 +388,7 @@ class RadialMorphology:
         from ._radial_observation import capture
         from ._structure_response import PreparedResponse
 
+        self._require_valid()
         if annuli is not None:
             from ._structure_annuli import prepare
 
@@ -311,7 +402,8 @@ class RadialMorphology:
         from ._radial_observation import capture
 
         packing = structure.unity() if factor is None else structure._decode(factor)
-        source = capture(self, "exterior", max_bytes=max_bytes, factors=(packing,), packed=packing.kind != "unity")
+        source = capture(self, "exterior", max_bytes=max_bytes, factors=(packing,),
+                         packed=packing.kind != "unity", fingerprint=False)
         result = source.result(packing)
         return result.to_xarray() if return_xarray else result
 
@@ -321,6 +413,7 @@ class RadialMorphology:
         return None
 
     def _columns(self, energy_eV):
+        self._require_valid()
         xp = self._xp
         if self._optics is None:
             raise ValueError("Bind calibrated optics before evaluating a radial tensor.")
@@ -344,6 +437,14 @@ class RadialMorphology:
         scalar += xp.einsum("bmr,em->ber", phi * xp.maximum(order, -2 * order), (2 / 9) * split**2)
         angular = xp.einsum("bmr,em->ber", phi * order, (2 / 3) * split * (extraordinary + ordinary))
         core_scalar = (core - exterior) @ isotropic.T
+        local = self._data.get("radial_order")
+        if local is not None and local["S"]:
+            ids = [self.material_ids.index(label) for label in local["material_ids"]]
+            local_split = split[:, ids]
+            trace = local["S"] * (2/9) * local_split**2
+            coefficient = _local_moment(local) * (2/3) * local_split * (extraordinary + ordinary)[:, ids]
+            scalar += xp.einsum("bmr,em->ber", phi[:, ids], trace)
+            angular += xp.einsum("bmr,em->ber", phi[:, ids], coefficient)
         if not self._uses_fixed_euler:
             return core_scalar, scalar, angular, None
         specification = self._data["euler_order"]

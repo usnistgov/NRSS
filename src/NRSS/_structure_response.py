@@ -104,6 +104,47 @@ def _read(group, allowance):
     return data
 
 
+def _require_recoverable_support(meta, banks, plan, window):
+    if meta.get("measurement_support_version") == 2:
+        return
+    if plan is not None:
+        if window is not None and (plan.device_q_bounds is not None or window.device_mask is not None):
+            raise ValueError("Reprepare this response to establish the native donors of the capped reduction.")
+        return
+    geometry = meta["attrs"].get("ray_geometry", {})
+    if isinstance(geometry, str):
+        try:
+            geometry = json.loads(geometry)
+        except json.JSONDecodeError:
+            return
+    if not isinstance(geometry, dict):
+        return
+    panel = geometry.get("detector", {})
+    beam = geometry.get("beam", {})
+    if panel.get("kind") != "physical" or "k_in" not in beam:
+        return
+    fields = ("shape_yx", "pitch_xy", "center_px_xy", "center_mm_lab", "u_lab", "v_lab", "normal_lab", "pointing")
+    if not set(fields) <= panel.keys():
+        raise ValueError("Reprepare this response to establish its calibrated direct-beam geometry.")
+    from ._detector_geometry import DetectorGeometry
+
+    detector = DetectorGeometry(
+        panel["kind"], tuple(panel["shape_yx"]), panel["pitch_xy"], panel["center_px_xy"],
+        panel["center_mm_lab"], panel["u_lab"], panel["v_lab"], panel["normal_lab"],
+        SimpleNamespace(k_in=beam["k_in"]), False, panel["pointing"],
+    )
+    pixel = detector.forward_pixel()
+    if pixel is None:
+        return
+    for bank in banks:
+        if bank["n_angles"]:
+            accepted = bank["target_live"].reshape(bank["shape"])[..., pixel[0], pixel[1]]
+        else:
+            accepted = np.isfinite(bank["power"].reshape(bank["shape"])[..., pixel[0], pixel[1]])
+        if np.any(accepted):
+            raise ValueError("Reprepare this response to exclude its recorded calibrated direct beam.")
+
+
 class PreparedResponse:
     def __init__(self, meta, payloads, coordinate_data, plan=None, window=None):
         self._meta = meta
@@ -130,6 +171,7 @@ class PreparedResponse:
                     variables=list(template.data_vars) if isinstance(template, xr.Dataset) else [],
                     partial=bool(morph.RotMask), host=host, precision="float64 measurement power",
                     sampling=deepcopy(source.sampling), padding=source.padding, payload=_POINT_PAYLOAD,
+                    measurement_support_version=2,
                     **identity)
         plan = None if plan is None else _ReducedResultPlan(**_freeze(vars(plan)))
         window = source.output.radial_window
@@ -330,4 +372,5 @@ class PreparedResponse:
             if (bank["q"].ndim != 2 or bank["q"].shape[1] != 3 or bank["power"].shape[-1] != len(bank["q"])
                     or not np.isfinite(bank["q"]).all()):
                 raise ValueError("Invalid response node or power shape.")
+        _require_recoverable_support(meta, banks, plan, window)
         return cls(meta, banks, coords, plan, window)

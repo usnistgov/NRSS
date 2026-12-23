@@ -82,6 +82,8 @@ def signed_ray_tensor(cp, q, rows, pitch, *, workspace_bytes=16*2**20):
 
 def signed_ring_tensor(cp, q, tensor, pitch, *, workspace_bytes=16*2**20):
     """Evaluate signed q in rings whose rays share an Ewald depth."""
+    if not len(q):
+        return cp.empty((6, 0), dtype=cp.complex128)
     nz, ny, nx = tensor.shape[1:]
     z, y, x = [(cp.arange(n, dtype=cp.float64) - (n - 1)/2)*pitch for n in (nz, ny, nx)]
     rows = cp.ascontiguousarray(tensor.transpose(1, 2, 3, 0)).reshape(nz, -1)

@@ -82,7 +82,7 @@ class PowderOutput:
     omit_forward: bool = False
 
     @classmethod
-    def build(cls, runtime, morphology, cp, shape, energies, layout, padding_attrs, output, *, sphere=False):
+    def build(cls, runtime, morphology, cp, shape, energies, layout, padding_attrs, output, *, sphere=False, active=False):
         detector = output.detector
         axis_aligned = detector.beam_aligned
         radial_window = plan = angles = None
@@ -111,9 +111,9 @@ class PowderOutput:
                 # Keep the native interpolation bounds on the actual plan for
                 # per-energy support, but exclude them from the prefix length.
                 window_grid = plan
-                if sphere and plan.device_q_common is not None:
+                if sphere and not active and plan.device_q_common is not None:
                     window_grid = replace(plan, device_q_bounds=None)
-                radial_window = RadialQWindow.plan(window_grid, output.q_max, cp)
+                radial_window = RadialQWindow.plan(window_grid, output.q_max, cp, active=active)
                 plan = replace(plan, source_q_count=radial_window.source_q_count)
         return cls(detector, plan, radial_window, angles, output.q_max, output.omit_forward)
 
