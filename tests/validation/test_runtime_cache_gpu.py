@@ -51,7 +51,7 @@ def test_release_preserves_warm_infrastructure_and_rebuilds_ordinary_result(monk
         assert execution["routes"] == ["compact_r2c"]
         snapshot = a.copy(deep=True)
         # An unrelated plan makes a broad clear visible even on tiny morphologies.
-        cp.fft.rfft(cp.arange(1024, dtype=cp.float32))
+        cp.fft.rfft(cp.arange(4093, dtype=cp.float32))
         cp.cuda.get_current_stream().synchronize()
         plans = cp.fft.config.get_plan_cache()
         count = plans.get_curr_size()
