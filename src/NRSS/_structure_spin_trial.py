@@ -25,6 +25,33 @@ def angular_terms(xp, power, order):
                      ((x - y) * s - z * c) / 2))
 
 
+def _harmonic_drift(xp, actual, reference):
+    """Compare measured sectors and bound the signed off-axis error."""
+    if not bool(xp.isfinite(actual).all() & xp.isfinite(reference).all()):
+        raise ValueError("The positional comparison contains nonfinite harmonics.")
+    a, b, c = actual
+    aa, bb, cc = reference
+    sector_scale = 2 / np.pi
+    channels = xp.stack((aa, aa + sector_scale*bb, aa - sector_scale*bb))
+    measured = xp.stack((a, a + sector_scale*b, a - sector_scale*b))
+    peaks = xp.max(abs(channels), axis=1, keepdims=True)
+    resolved = (peaks > 0) & (abs(channels) > 1e-4*peaks)
+    if not bool(resolved[0].any()):
+        if bool((actual != 0).any()):
+            raise ValueError("The positional comparison disagrees with a zero reference.")
+        return 0., 0., False
+    relative = xp.where(resolved, abs(measured-channels), 0.) / xp.where(resolved, abs(channels), 1.)
+    off_axis = abs(a-aa) + xp.hypot(b-bb, c-cc)
+    relative_off_axis = xp.where(resolved[0], off_axis, 0.) / xp.where(resolved[0], abs(aa), 1.)
+    live = resolved[1] & resolved[2] & (aa > 0.)
+    if bool((live & (a <= 0.)).any()):
+        raise ValueError("A resolved reference sector has no positive measured denominator.")
+    denom = xp.where(live, a, 1.)
+    ref_denom = xp.where(live, aa, 1.)
+    drift = sector_scale * xp.hypot(b/denom - bb/ref_denom, c/denom - cc/ref_denom)
+    return max(float(relative.max()), float(relative_off_axis.max())), float(xp.where(live, drift, 0.).max()), True
+
+
 class RingSpin:
     def __init__(self, nodes, power, count, shift, xp):
         self.xp = xp
@@ -161,43 +188,56 @@ class SpinReplay:
                       max_relative_I_drift=None, max_absolute_A_drift=None, probes=[])
         if self.resolution == "unchecked":
             return report
-        if factor.kind in _RADIAL:
+        report["required_rings"] = [self.rings[e].rings for e in self.energies]
+        report["energies_eV"] = self.energies
+        if not any(report["required_rings"]):
+            report.update(positional="unresolved", positional_reason="The bank contains no contributing rings.")
+        elif factor.kind in _RADIAL:
+            if not all(bool(self.xp.isfinite(h).all()) for h in baseline.values()):
+                raise ValueError("The recorded rings contain nonfinite harmonics.")
             report.update(positional="passed", max_relative_I_drift=0., max_absolute_A_drift=0.,
                           positional_reason="The structure factor is constant in angle on each required ring.")
         else:
-            larger = 2 * self.count
-            error_I, error_A = 0., 0.
             try:
+                optical_order = max(ring.order for ring in self.rings.values())
+                # The pair phase and the measured optical interpolant both
+                # contribute angular frequencies to their product. Compare two
+                # independently offset odd grids above these scales.
+                trial_order = max(65, optical_order + math.ceil(2 * phase_span) + 16) | 1
+                fine_order = (trial_order + max(12, trial_order // 4)) | 1
+                if fine_order > 32768:
+                    raise ValueError("The optical bandwidth and positional phase require too many reference angles.")
                 overhead = self.estimate - self.bank.describe()["retained_bytes"]
-                for count, shift in ((self.count, .5), (larger, 0.)):
+                references = []
+                for count, shift in ((trial_order, .317), (fine_order, .743)):
                     test = SpinReplay(self.bank, count=count, shift=shift, xp=self.xp,
                                       max_bytes=self.max_bytes-overhead)
-                    for energy, ring in test.rings.items():
-                        a, b, _ = baseline[energy]
-                        aa, bb, _ = ring.harmonics(factor)
-                        if not a.size:
-                            continue
-                        xp = self.xp
-                        sector = 2*b/np.pi
-                        other_sector = 2*bb/np.pi
-                        intensities = xp.stack((a, a+sector, a-sector))
-                        refined = xp.stack((aa, aa+other_sector, aa-other_sector))
-                        reference_peak = xp.max(xp.abs(refined), axis=1, keepdims=True)
-                        resolved = (reference_peak > 0.) & (xp.abs(refined) > 1e-4*reference_peak)
-                        drift = xp.where(resolved, abs(intensities-refined), 0.) / xp.where(resolved, abs(refined), 1.)
-                        error_I = max(error_I, float(drift.max()))
-                        live = resolved[1] & resolved[2] & (a > 0.) & (aa > 0.)
-                        aa_drift = abs(sector/xp.where(live, a, 1.) - other_sector/xp.where(live, aa, 1.))
-                        error_A = max(error_A, float(xp.where(live, aa_drift, 0.).max()))
+                    references.append({e: ring.harmonics(factor) for e, ring in test.rings.items()})
                     report["probes"].append({"positional_order": count, "origin_fraction": shift})
                     del test
-            except (MemoryError, ValueError) as error:
+                first, refined = references
+                error_I, error_A, ref_I, ref_A = 0., 0., 0., 0.
+                resolved = False
+                for energy, h in refined.items():
+                    if not h.size:
+                        continue
+                    di, da, signal = _harmonic_drift(self.xp, baseline[energy], h)
+                    ri, ra, _ = _harmonic_drift(self.xp, first[energy], h)
+                    error_I, error_A = max(di, error_I), max(da, error_A)
+                    ref_I, ref_A = max(ri, ref_I), max(ra, ref_A)
+                    resolved |= signal
+                if not resolved:
+                    raise ValueError("The positional reference has no resolved intensity on the contributing rings.")
+            except (MemoryError, ValueError, OverflowError) as error:
                 report.update(positional="unresolved", positional_reason=str(error))
             else:
-                passed = error_I <= .005 and error_A <= .002
+                converged = ref_I <= .001 and ref_A <= .0004
+                passed = converged and error_I + ref_I <= .005 and error_A + ref_A <= .002
+                reason = ("Compared H0, Hc, Hs and sector powers with independently refined positional grids."
+                          if converged else "The independent positional grids did not converge.")
                 report.update(positional="passed" if passed else "unresolved", max_relative_I_drift=error_I,
-                              max_absolute_A_drift=error_A,
-                              positional_reason="Compared all required rings at a half-step and doubled order.")
+                              max_absolute_A_drift=error_A, reference_relative_I_drift=ref_I,
+                              reference_absolute_A_drift=ref_A, positional_reason=reason)
         report["state"] = "passed" if report["positional"] == optical == "passed" else "unresolved"
         if self.resolution == "strict" and report["state"] != "passed":
             raise ValueError(f"Split powder resolution remains unresolved. {json_record(report)}")
