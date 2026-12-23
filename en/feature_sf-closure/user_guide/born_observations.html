@@ -760,6 +760,93 @@ response from disk. On a configured CUDA host, pass <code class="docutils litera
 The returned xarray result is in host memory in either case.</p>
 </section>
 </section>
+<section id="native-radial-morphology">
+<h2>Native radial morphology<a class="headerlink" href="#native-radial-morphology" title="Link to this heading">#</a></h2>
+<p>Use <code class="docutils literal notranslate"><span class="pre">NRSS.radial.RadialMorphology.from_radial_v1(payload,</span> <span class="pre">optics=...)</span></code> for a
+spherical composition profile. Radii are absolute nm, and <code class="docutils literal notranslate"><span class="pre">phi</span></code> and <code class="docutils literal notranslate"><span class="pre">Qrr</span></code>
+are float64 arrays indexed by case, material and radius. The first radius
+bounds the core. The last radius bounds the shell. The fractions must sum to
+one for volume-fraction profiles. The declared isotropic exterior supplies the
+optical contrast. Supply calibrated energy in eV and complex indices with the
+passive sign <code class="docutils literal notranslate"><span class="pre">1</span> <span class="pre">-</span> <span class="pre">δ</span> <span class="pre">+</span> <span class="pre">iβ</span></code>. Select a case with <code class="docutils literal notranslate"><span class="pre">.case(case_id)</span></code> before a
+detector observation. <code class="docutils literal notranslate"><span class="pre">form_tensor</span></code> returns complex nm³ tensors in
+<code class="docutils literal notranslate"><span class="pre">(case,</span> <span class="pre">energy,</span> <span class="pre">q_node,</span> <span class="pre">3,</span> <span class="pre">3)</span></code> order on signed XYZ q in nm⁻¹.</p>
+<p>For radial order, <code class="docutils literal notranslate"><span class="pre">Qrr</span></code> describes the orientation distribution relative to
+the local radius. To assign a fixed optic axis add
+<code class="docutils literal notranslate"><span class="pre">euler_order=dict(theta=0.6,</span> <span class="pre">S=0.65,</span> <span class="pre">material_ids=(&quot;particle&quot;,))</span></code>
+to the constructor. The optional <code class="docutils literal notranslate"><span class="pre">psi</span></code> gives the azimuth in radians.
+The direction is <code class="docutils literal notranslate"><span class="pre">(sin(theta)*cos(psi),</span> <span class="pre">sin(theta)*sin(psi),</span> <span class="pre">cos(theta))</span></code>.
+By default <code class="docutils literal notranslate"><span class="pre">psi=0</span></code> and the optic axis lies in XZ. The scalar <code class="docutils literal notranslate"><span class="pre">S</span></code> ranges
+from −0.5 to 1 and applies to the core and shell fractions of the selected
+materials. Use zero <code class="docutils literal notranslate"><span class="pre">Qrr</span></code> for those materials. The exterior stays isotropic.
+Fixed Euler order supports fixed and ordered detector poses, normal 2D
+powder and signed external orders. For annuli and isolated 3D orientation
+averages use spherically covariant order.</p>
+<p>To specify orientations about each local radius, pass
+<code class="docutils literal notranslate"><span class="pre">radial_order=dict(theta_r=0.6,</span> <span class="pre">S=0.65,</span> <span class="pre">material_ids=(&quot;shell&quot;,))</span></code>.
+Supply the cone angle in radians from 0 to π/2 and the ordered fraction
+<code class="docutils literal notranslate"><span class="pre">S</span></code> from 0 to 1. The order applies to the selected shell samples only,
+including when a selected material also occurs in the core or exterior.
+The ordered fraction contributes to the complex optical trace at any angle,
+including the magic angle where the radial moment vanishes. A fixed core
+and a local shell can coexist with disjoint material selections. Use zero
+intrinsic <code class="docutils literal notranslate"><span class="pre">Qrr</span></code> wherever either option describes an occupied material.</p>
+<p>Use <code class="docutils literal notranslate"><span class="pre">to_radial_profile()</span></code> to export <code class="docutils literal notranslate"><span class="pre">radial-morph/2</span></code> with local order.
+<code class="docutils literal notranslate"><span class="pre">from_radial_v1()</span></code> accepts the versioned mapping. The version 1 export
+remains available for profiles without local order. After editing borrowed
+arrays, call <code class="docutils literal notranslate"><span class="pre">mark_modified()</span></code> on the edit stream. A failed validation
+blocks the model and its case views until the fields pass revalidation.
+Prepared responses keep their captured powers.</p>
+<p>Supply a calibrated physical panel or an explicit reciprocal <code class="docutils literal notranslate"><span class="pre">shape_yx</span></code>
+and <code class="docutils literal notranslate"><span class="pre">step_nm_inv=(dq_x,dq_y)</span></code>. The detector masks the forward pixel. The
+complex tensor retains the physical forward value. Knot spacing controls the
+radial profile interpolation. Detector sampling and the physical resolution
+of an observed peak are separate constraints. In reduced output, <code class="docutils literal notranslate"><span class="pre">q_max</span></code>
+selects common output bins. A native interpolation donor can lie above the
+cap, and a strict structure-factor table must cover it. Specify physical
+<code class="docutils literal notranslate"><span class="pre">|q|</span></code> or transverse <code class="docutils literal notranslate"><span class="pre">rho</span></code> for the table as appropriate for its data.</p>
+<p>Prepare or stream finite packings with <code class="docutils literal notranslate"><span class="pre">host=&quot;exterior&quot;</span></code>. A saved response
+can be loaded on CPU, and changing positions under the same observation reuses
+its optical powers. Changing the motif, optics, energy or detector nodes
+requires recapture. Reprepare earlier archives if loading reports that their
+capped native donors or calibrated direct-beam support cannot be verified.
+The response describes the recorded method, support
+and source. For ideal orders supply explicit lattice vectors in nm. A radial
+profile has no implicit periodic cell. A changed spacing moves the signed
+reciprocal orders and requires new optical evaluations.</p>
+</section>
+<section id="compact-and-refined-powder-observations">
+<h2>Compact and refined powder observations<a class="headerlink" href="#compact-and-refined-powder-observations" title="Link to this heading">#</a></h2>
+<p>For Cartesian finite assemblies, <code class="docutils literal notranslate"><span class="pre">sf.prepare(...,</span> <span class="pre">sampling=&quot;compact&quot;)</span></code>
+selects exact lateral Fourier hits with signed depth when all rays qualify.
+For supported physical detector panels it can instead gather the retained
+lateral Fourier band. Use <code class="docutils literal notranslate"><span class="pre">sampling=&quot;compact_slab&quot;</span></code> on a fixed physical
+detector with host-resident float32 Euler or isotropic fields when the source
+needs bounded slab memory. An active one-shot uses the matching backend
+option <code class="docutils literal notranslate"><span class="pre">structure_sampling</span></code>. Exact signed evaluation is the default.</p>
+<p><code class="docutils literal notranslate"><span class="pre">bank.apply(packing,</span> <span class="pre">positional_samples=8192,</span> <span class="pre">replay=&quot;cupy&quot;)</span></code> evaluates
+positions at a separate angular order while interpolating the captured optical
+powers on complete normal-incidence physical 2D powder rings. Set optical
+order with <code class="docutils literal notranslate"><span class="pre">powder_azimuth_samples</span></code> during acquisition. Use
+<code class="docutils literal notranslate"><span class="pre">resolution=&quot;check&quot;</span></code> to compare the requested grid against independently
+refined positional grids based on the pair phase and optical bandwidth.
+The check compares all signed harmonics and sector powers. Use
+<code class="docutils literal notranslate"><span class="pre">resolution=&quot;strict&quot;</span></code> to refuse an unresolved result. A
+held Cartesian bank can test positional convergence. Independent finer
+optical data are needed to establish Cartesian optical convergence.
+A spherically covariant optical source has exact optical harmonics.
+Annular evaluations refine radial and angular quadrature separately and use
+physical transverse area.</p>
+<p>For measured pose stacks use <code class="docutils literal notranslate"><span class="pre">NRSS.observations.regrid_pose_qxz</span></code> with
+explicit qx and qz bin edges in nm⁻¹. Optional exposure weights follow the
+recorded pose order. Inspect the intensity numerator and accepted weight
+before using the returned mean. Empty bins have zero accepted weight and
+a masked mean.</p>
+<p>The runnable example in <code class="docutils literal notranslate"><span class="pre">docs/source/examples/radial_structure.py</span></code> combines
+native radial tensors, fixed Euler and local cone order, finite packing, saved replay,
+positional refinement, annuli and ideal orders. Pass <code class="docutils literal notranslate"><span class="pre">--cartesian</span></code> to also
+exercise the compact CuPy route.</p>
+</section>
 </section>
 
 
@@ -818,6 +905,8 @@ The returned xarray result is in host memory in either case.</p>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#integrated-transverse-annuli">Integrated transverse annuli</a></li>
 </ul>
 </li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#native-radial-morphology">Native radial morphology</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#compact-and-refined-powder-observations">Compact and refined powder observations</a></li>
 </ul>
   </nav></div>
 
